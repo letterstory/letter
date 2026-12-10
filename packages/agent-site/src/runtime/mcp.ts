@@ -31,8 +31,8 @@ export async function handleMcpRequest(options: {
   const id = body.id ?? null;
   const method = body.method ?? "";
 
-  // MCP Streamable HTTP notifications (e.g. notifications/initialized) expect HTTP 202 with empty body.
-  if (method.startsWith("notifications/") || (body.id === undefined && method !== "")) {
+  // JSON-RPC 2.0 notifications omit `id` (e.g. notifications/initialized) and expect HTTP 202.
+  if (body.id === undefined && method !== "") {
     return new Response(null, { status: 202 });
   }
 
