@@ -51,6 +51,7 @@ const BUILTIN_ACTIONS = [
 
 function routeToMarkdownPath(route: string): string {
   if (route === "/") return "pages/index.md";
+  if (route === "/index") return "pages/index/index.md";
   return `pages/${route.replace(/^\/+|\/+$/g, "")}.md`;
 }
 
