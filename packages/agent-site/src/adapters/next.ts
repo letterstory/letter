@@ -28,7 +28,9 @@ async function readBoundedBody(request: Request, maxBodyBytes: number): Promise<
     if (!value) continue;
     total += value.byteLength;
     if (total > maxBodyBytes) {
-      await reader.cancel();
+      // Do not await cancel() on a tee'd clone: it can block waiting for the unread original branch.
+      void reader.cancel().catch(() => {});
+      reader.releaseLock();
       return "too_large";
     }
     chunks.push(value);
