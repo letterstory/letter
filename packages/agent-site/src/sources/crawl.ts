@@ -34,7 +34,7 @@ const NAMED_ENTITIES: Record<string, string> = {
 };
 
 function decodeHtmlEntities(text: string): string {
-  return text.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(nbsp|amp|lt|gt|quot|apos));/gi, (match, hex, dec, named) => {
+  return text.replace(/&(?:#[xX]([0-9a-fA-F]+)|#(\d+)|(nbsp|amp|lt|gt|quot|apos));/g, (match, hex, dec, named) => {
     if (hex) {
       const cp = Number.parseInt(hex, 16);
       return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
@@ -44,7 +44,7 @@ function decodeHtmlEntities(text: string): string {
       return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
     }
     if (named) {
-      return NAMED_ENTITIES[named.toLowerCase()] ?? match;
+      return NAMED_ENTITIES[named] ?? match;
     }
     return match;
   });
@@ -71,12 +71,23 @@ function htmlPageToMarkdown(html: string, title: string): string {
     .replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, "\n$1\n")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<[^>]+>/g, " ");
+  let inFence = false;
   const cleaned = decodeHtmlEntities(withMarkers)
     .replace(/[ \t]+/g, " ")
-    .replace(/^[ \t]*(#{1,6}\s+)/gm, "\\$1")
-    .replace(/^[ \t]*\u0000H1\u0000[ \t]*/gm, "# ")
-    .replace(/^[ \t]*\u0000H2\u0000[ \t]*/gm, "## ")
-    .replace(/^[ \t]*\u0000H3\u0000[ \t]*/gm, "### ")
+    .split("\n")
+    .map((line) => {
+      if (/^[ \t]*```/.test(line)) {
+        inFence = !inFence;
+        return line;
+      }
+      if (inFence) return line;
+      return line
+        .replace(/^[ \t]*(#{1,6}\s+)/, "\\$1")
+        .replace(/^[ \t]*\u0000H1\u0000[ \t]*/, "# ")
+        .replace(/^[ \t]*\u0000H2\u0000[ \t]*/, "## ")
+        .replace(/^[ \t]*\u0000H3\u0000[ \t]*/, "### ");
+    })
+    .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
