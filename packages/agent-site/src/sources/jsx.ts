@@ -305,6 +305,10 @@ function findMatchingCloseTag(src: string, from: number, limit: number, tagName:
           i += closeMatch[0].length;
           continue;
         }
+      } else if (lowerTag === "" && src.startsWith("<>", i)) {
+        depth++;
+        i += 2;
+        continue;
       } else {
         const openMatch = /^<([A-Za-z][A-Za-z0-9_.:-]*)(?=[\s/>]|$)/.exec(src.slice(i, limit));
         if (openMatch) {
