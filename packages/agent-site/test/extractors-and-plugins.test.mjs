@@ -589,6 +589,20 @@ test("protocol & security contract: /healthz, GET /mcp 405, POST /ask Markdown, 
     assert.match(postMdRes.headers.get("content-type") ?? "", /text\/markdown/);
     assert.match(await postMdRes.text(), /10,000 requests per month/);
 
+    // 3b. POST /ask respects Accept q-values (prefers JSON over lower-q or q=0 Markdown)
+    const postJsonPrefRes = await handler(
+      new Request("https://letter.acme.com/ask", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/markdown;q=0.5",
+        },
+        body: JSON.stringify({ query: { text: "How many requests are included in the Starter plan?" } }),
+      }),
+    );
+    assert.equal(postJsonPrefRes.status, 200);
+    assert.match(postJsonPrefRes.headers.get("content-type") ?? "", /application\/json/);
+
     // 4. Citation includes origin and source_hash
     const askRes = await answerQuestion({
       question: "How many requests are included in the Starter plan?",
@@ -630,6 +644,15 @@ test("protocol & security contract: /healthz, GET /mcp 405, POST /ask Markdown, 
     assert.equal(forwardedHeaders?.get("proxy-authorization"), null);
     assert.equal(forwardedHeaders?.get("x-api-key"), null);
     assert.equal(forwardedHeaders?.get("x-forwarded-for"), null);
+
+    // 5b. Next.js proxy preserves 405 Method Not Allowed (with Allow: POST) for GET /mcp
+    const proxy405 = createNextAgentSiteProxy({
+      agentOrigin: "https://letter.acme.com",
+      fetchImpl: async () => new Response("Method Not Allowed", { status: 405, headers: { allow: "POST" } }),
+    });
+    const mcp405Res = await proxy405(new Request("https://acme.com/mcp", { method: "GET" }));
+    assert.equal(mcp405Res?.status, 405);
+    assert.equal(mcp405Res?.headers.get("allow"), "POST");
 
     // 6. signActionWebhook deterministic HMAC-SHA256
     const body = JSON.stringify({ tool: "book_demo", email: "dev@acme.com" });

@@ -20,14 +20,36 @@ export interface RuntimeHandlerOptions {
   actionHandlers?: Record<string, (args: Record<string, unknown>) => Promise<unknown>>;
 }
 
-function wantsMarkdown(request: Request): boolean {
-  const accept = (request.headers.get("accept") ?? "").toLowerCase();
-  return accept.includes("text/markdown");
+function acceptQuality(acceptHeader: string, target: string): number {
+  let best = 0;
+  for (const part of acceptHeader.toLowerCase().split(",")) {
+    const segments = part.trim().split(";").map((s) => s.trim());
+    const mediaType = segments[0];
+    if (mediaType !== target) continue;
+    let q = 1;
+    for (const param of segments.slice(1)) {
+      if (param.startsWith("q=")) {
+        const parsed = Number.parseFloat(param.slice(2));
+        if (Number.isFinite(parsed)) q = Math.max(0, Math.min(1, parsed));
+      }
+    }
+    if (q > best) best = q;
+  }
+  return best;
 }
 
-function wantsJson(request: Request): boolean {
-  const accept = (request.headers.get("accept") ?? "").toLowerCase();
-  return accept.includes("application/json");
+function wantsMarkdown(request: Request): boolean {
+  const accept = request.headers.get("accept") ?? "";
+  return acceptQuality(accept, "text/markdown") > 0;
+}
+
+function prefersMarkdownOverJson(request: Request, defaultJson: boolean): boolean {
+  const accept = request.headers.get("accept") ?? "";
+  const mdQ = acceptQuality(accept, "text/markdown");
+  const jsonQ = acceptQuality(accept, "application/json");
+  if (mdQ === 0 && jsonQ === 0) return !defaultJson;
+  if (mdQ === jsonQ) return !defaultJson;
+  return mdQ > jsonQ;
 }
 
 export function createAgentSiteHandler(options: RuntimeHandlerOptions): (request: Request) => Promise<Response> {
@@ -114,7 +136,7 @@ export function createAgentSiteHandler(options: RuntimeHandlerOptions): (request
         timestamp: new Date().toISOString(),
       });
 
-      if (wantsMarkdown(request)) {
+      if (prefersMarkdownOverJson(request, isPost)) {
         return new Response(result.answer, {
           status: 200,
           headers: {
@@ -124,19 +146,9 @@ export function createAgentSiteHandler(options: RuntimeHandlerOptions): (request
           },
         });
       }
-      if (isPost || wantsJson(request)) {
-        return Response.json(formatNlwebResponse(question, result), {
-          status: 200,
-          headers: { "x-letter-served": "1", "vary": "Accept" },
-        });
-      }
-      return new Response(result.answer, {
+      return Response.json(formatNlwebResponse(question, result), {
         status: 200,
-        headers: {
-          "content-type": "text/markdown; charset=utf-8",
-          "x-letter-served": "1",
-          "vary": "Accept",
-        },
+        headers: { "x-letter-served": "1", "vary": "Accept" },
       });
     }
 
