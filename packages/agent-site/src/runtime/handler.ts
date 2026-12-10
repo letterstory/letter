@@ -1,0 +1,194 @@
+import type { CompiledBundle } from "../compiler.js";
+import type { EventStore } from "../stores/interface.js";
+import { answerQuestion, formatNlwebResponse, type AskSynthesizer } from "./ask.js";
+import { handleMcpRequest } from "./mcp.js";
+
+const DISCOVERY_CONTENT_TYPES: Record<string, string> = {
+  "/llms.txt": "text/plain; charset=utf-8",
+  "/agents.md": "text/markdown; charset=utf-8",
+  "/openapi.json": "application/json; charset=utf-8",
+  "/.well-known/mcp.json": "application/json; charset=utf-8",
+  "/mcp/server-card": "application/mcp-server-card+json; charset=utf-8",
+  "/.well-known/ai-catalog.json": "application/ai-catalog+json; charset=utf-8",
+  "/.well-known/poppy.json": "application/json; charset=utf-8",
+};
+
+export interface RuntimeHandlerOptions {
+  bundle: CompiledBundle;
+  eventStore?: EventStore;
+  synthesizer?: AskSynthesizer;
+  actionHandlers?: Record<string, (args: Record<string, unknown>) => Promise<unknown>>;
+}
+
+function wantsMarkdown(request: Request): boolean {
+  const accept = (request.headers.get("accept") ?? "").toLowerCase();
+  return accept.includes("text/markdown");
+}
+
+function wantsJson(request: Request): boolean {
+  const accept = (request.headers.get("accept") ?? "").toLowerCase();
+  return accept.includes("application/json");
+}
+
+export function createAgentSiteHandler(options: RuntimeHandlerOptions): (request: Request) => Promise<Response> {
+  const { bundle, eventStore, synthesizer, actionHandlers } = options;
+  const pageByRoute = new Map(bundle.manifest.pages.map((p) => [p.route, p]));
+
+  return async (request: Request): Promise<Response> => {
+    const start = Date.now();
+    const url = new URL(request.url);
+    const pathname = url.pathname === "/" ? "/" : url.pathname.replace(/\/+$/, "");
+
+    const emitRead = (status: number, representation: string) => {
+      void eventStore?.recordRead({
+        host: url.hostname || bundle.manifest.agentHost,
+        path: pathname,
+        status,
+        userAgent: request.headers.get("user-agent") ?? "",
+        representation,
+        latencyMs: Date.now() - start,
+        timestamp: new Date().toISOString(),
+      });
+    };
+
+    // 1. Discovery artifacts
+    if (pathname in DISCOVERY_CONTENT_TYPES) {
+      const fileKey = pathname.replace(/^\//, "");
+      const content = bundle.files[fileKey];
+      if (content !== undefined) {
+        emitRead(200, "discovery");
+        return new Response(content, {
+          status: 200,
+          headers: {
+            "content-type": DISCOVERY_CONTENT_TYPES[pathname],
+            "x-letter-served": "1",
+            "cache-control": "public, max-age=300",
+          },
+        });
+      }
+    }
+
+    // 2. Grounded /ask (GET ?q=... or POST NLWeb JSON)
+    if (pathname === "/ask") {
+      let question = "";
+      let isPost = request.method === "POST";
+      if (isPost) {
+        try {
+          const body = (await request.json()) as { query?: { text?: string } | string; question?: string };
+          question =
+            typeof body.query === "string"
+              ? body.query
+              : body.query?.text ?? body.question ?? "";
+        } catch {
+          return Response.json({ error: "Invalid JSON body" }, { status: 400 });
+        }
+      } else {
+        question = url.searchParams.get("q") ?? url.searchParams.get("question") ?? "";
+      }
+
+      const result = await answerQuestion({ question, passages: bundle.passages, synthesizer });
+      void eventStore?.recordConversation({
+        host: url.hostname || bundle.manifest.agentHost,
+        door: isPost ? "ask_nlweb" : "ask_http",
+        questionOrTool: question,
+        outcome: result.outcome,
+        answerFrom: result.answerFrom,
+        citations: result.citations.map((c) => c.canonicalUrl),
+        latencyMs: result.latencyMs,
+        userAgent: request.headers.get("user-agent") ?? "",
+        timestamp: new Date().toISOString(),
+      });
+
+      if (isPost || wantsJson(request)) {
+        return Response.json(formatNlwebResponse(question, result), {
+          status: 200,
+          headers: { "x-letter-served": "1" },
+        });
+      }
+      return new Response(result.answer, {
+        status: 200,
+        headers: {
+          "content-type": "text/markdown; charset=utf-8",
+          "x-letter-served": "1",
+        },
+      });
+    }
+
+    // 3. Streamable HTTP /mcp
+    if (pathname === "/mcp" && request.method === "POST") {
+      return handleMcpRequest({
+        request,
+        manifest: bundle.manifest,
+        passages: bundle.passages,
+        eventStore,
+        synthesizer,
+        actionHandlers,
+      });
+    }
+
+    // 4. Explicit Markdown twin (/index.md or /<route>.md)
+    if (pathname.endsWith(".md")) {
+      const targetRoute = pathname === "/index.md" ? "/" : pathname.slice(0, -3);
+      const entry = pageByRoute.get(targetRoute);
+      if (entry && bundle.files[entry.markdownPath] !== undefined) {
+        emitRead(200, "markdown");
+        return new Response(bundle.files[entry.markdownPath], {
+          status: 200,
+          headers: {
+            "content-type": "text/markdown; charset=utf-8",
+            "x-letter-served": "1",
+            "x-letter-representation": "markdown",
+            "link": `<${entry.canonicalUrl}>; rel="canonical"`,
+            "vary": "Accept, Accept-Encoding",
+          },
+        });
+      }
+    }
+
+    // 5. Content-negotiated Markdown (Accept: text/markdown)
+    const entry = pageByRoute.get(pathname);
+    if (entry && wantsMarkdown(request) && bundle.files[entry.markdownPath] !== undefined) {
+      emitRead(200, "markdown");
+      return new Response(bundle.files[entry.markdownPath], {
+        status: 200,
+        headers: {
+          "content-type": "text/markdown; charset=utf-8",
+          "x-letter-served": "1",
+          "x-letter-representation": "markdown",
+          "link": `<${entry.canonicalUrl}>; rel="canonical"`,
+          "vary": "Accept, Accept-Encoding",
+        },
+      });
+    }
+
+    // 6. HTML directory on /
+    if (pathname === "/" && bundle.files["index.html"]) {
+      emitRead(200, "html");
+      return new Response(bundle.files["index.html"], {
+        status: 200,
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "x-letter-served": "1",
+          "vary": "Accept, Accept-Encoding",
+        },
+      });
+    }
+
+    // 7. Direct route fallback to Markdown twin if present
+    if (entry && bundle.files[entry.markdownPath] !== undefined) {
+      emitRead(200, "markdown");
+      return new Response(bundle.files[entry.markdownPath], {
+        status: 200,
+        headers: {
+          "content-type": "text/markdown; charset=utf-8",
+          "x-letter-served": "1",
+          "x-letter-representation": "markdown",
+          "link": `<${entry.canonicalUrl}>; rel="canonical"`,
+        },
+      });
+    }
+
+    emitRead(404, "not_found");
+    return new Response("Not found", { status: 404, headers: { "x-letter-served": "1" } });
+  };
+}
