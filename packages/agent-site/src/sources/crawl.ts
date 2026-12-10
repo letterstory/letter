@@ -78,12 +78,16 @@ const MAX_REDIRECTS = 5;
 
 async function fetchPublicWithSafeRedirects(
   startUrl: string,
+  expectedOrigin: string,
   fetchFn: typeof fetch,
 ): Promise<{ res: Response; finalUrl: string }> {
   let currentUrl = startUrl;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     if (!isSafePublicUrl(currentUrl)) {
       throw new Error(`Refusing to follow redirect to non-public URL: ${currentUrl}`);
+    }
+    if (new URL(currentUrl).origin !== expectedOrigin) {
+      throw new Error(`Refusing to follow cross-origin redirect to ${currentUrl}`);
     }
     const res = await fetchFn(currentUrl, {
       headers: { "user-agent": "LetterAgentSiteCompiler/0.1 (+https://letter.dev)" },
@@ -124,7 +128,7 @@ export async function crawlPublicSite(options: {
     let res: Response;
     let finalUrl: string;
     try {
-      const fetched = await fetchPublicWithSafeRedirects(nextUrl, fetchFn);
+      const fetched = await fetchPublicWithSafeRedirects(nextUrl, originUrl.origin, fetchFn);
       res = fetched.res;
       finalUrl = fetched.finalUrl;
     } catch (err) {
@@ -148,8 +152,9 @@ export async function crawlPublicSite(options: {
     }
 
     const raw = await res.text();
-    const parsed = new URL(finalUrl);
-    const route = parsed.pathname === "/" ? "/" : parsed.pathname.replace(/\/+$/, "");
+    const requestUrl = new URL(nextUrl);
+    const resolvedUrl = new URL(finalUrl);
+    const route = requestUrl.pathname === "/" ? "/" : requestUrl.pathname.replace(/\/+$/, "");
     const title = extractHtmlTitle(raw, route === "/" ? originUrl.hostname : route);
     const markdown = contentType.includes("text/markdown") ? raw.trim() : htmlPageToMarkdown(raw, title);
 
@@ -164,7 +169,7 @@ export async function crawlPublicSite(options: {
     });
 
     if (contentType.includes("text/html")) {
-      for (const link of extractInternalLinks(raw, parsed)) {
+      for (const link of extractInternalLinks(raw, resolvedUrl)) {
         if (!visited.has(link) && queue.length + visited.size < options.maxPages * 3) {
           queue.push(link);
         }
