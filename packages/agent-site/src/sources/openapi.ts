@@ -358,13 +358,18 @@ function parseOpenApiSpec(raw: string, ext: string): OpenApiDocument | null {
   }
 }
 
-function summarizeSchemaType(doc: OpenApiDocument, schema: Record<string, unknown> | undefined): string {
+function summarizeSchemaType(
+  doc: OpenApiDocument,
+  schema: Record<string, unknown> | undefined,
+  seen = new Set<object>(),
+): string {
   if (!schema) return "any";
   const resolved = resolveRef<Record<string, unknown>>(doc, schema);
-  if (!resolved) return "any";
+  if (!resolved || seen.has(resolved)) return "any";
+  seen.add(resolved);
   if (typeof resolved.type === "string") {
     if (resolved.type === "array" && resolved.items && typeof resolved.items === "object") {
-      return `${summarizeSchemaType(doc, resolved.items as Record<string, unknown>)}[]`;
+      return `${summarizeSchemaType(doc, resolved.items as Record<string, unknown>, seen)}[]`;
     }
     return resolved.format ? `${resolved.type} (${String(resolved.format)})` : resolved.type;
   }
