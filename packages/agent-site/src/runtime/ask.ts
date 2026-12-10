@@ -32,6 +32,7 @@ function tokenize(text: string): string[] {
     .toLowerCase()
     .replace(/[^a-z0-9\s.-]/g, " ")
     .split(/\s+/)
+    .map((w) => w.replace(/^[.-]+|[.-]+$/g, ""))
     .filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
 }
 
