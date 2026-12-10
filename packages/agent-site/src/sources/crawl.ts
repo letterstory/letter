@@ -71,18 +71,26 @@ function htmlPageToMarkdown(html: string, title: string): string {
     .replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, "\n$1\n")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<[^>]+>/g, " ");
-  let inFence = false;
+  let fenceLen = 0;
   const cleaned = decodeHtmlEntities(withMarkers)
     .replace(/[ \t]+/g, " ")
     .split("\n")
     .map((line) => {
-      if (/^[ \t]*```/.test(line)) {
-        inFence = !inFence;
-        return line;
+      const fenceMatch = line.match(/^[ \t]*(`{3,})([^\n]*)$/);
+      if (fenceMatch) {
+        const ticks = fenceMatch[1].length;
+        const rest = fenceMatch[2].trim();
+        if (fenceLen === 0) {
+          fenceLen = ticks;
+          return line;
+        }
+        if (ticks >= fenceLen && rest === "") {
+          fenceLen = 0;
+          return line;
+        }
       }
-      if (inFence) return line;
-      return line
-        .replace(/^[ \t]*(#{1,6}\s+)/, "\\$1")
+      const escaped = fenceLen > 0 ? line : line.replace(/^[ \t]*(#{1,6}\s+)/, "\\$1");
+      return escaped
         .replace(/^[ \t]*\u0000H1\u0000[ \t]*/, "# ")
         .replace(/^[ \t]*\u0000H2\u0000[ \t]*/, "## ")
         .replace(/^[ \t]*\u0000H3\u0000[ \t]*/, "### ");
