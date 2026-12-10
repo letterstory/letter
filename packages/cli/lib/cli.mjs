@@ -198,6 +198,7 @@ export function buildDeployPayload(config, bundle) {
     }
   }
 
+  const { "manifest.json": _omittedManifest, ...deployFiles } = bundle.files;
   return {
     domain,
     manifest: {
@@ -218,7 +219,7 @@ export function buildDeployPayload(config, bundle) {
         input_schema: a.inputSchema,
       })),
     },
-    files: bundle.files,
+    files: deployFiles,
   };
 }
 
