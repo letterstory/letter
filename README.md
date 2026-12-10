@@ -21,8 +21,15 @@ npx @letterstory/letter deploy --target node
 
 ## Packages
 
-- **`packages/agent-site` (`@letterstory/agent-site`):** Zero-dependency TypeScript core — config schema, repo/build and public-URL source adapters, anti-drift content-hash compiler, grounded `/ask` + `/mcp` runtime, and subpath adapters (`/next`, `/worker`, `/vercel`, `/node`, `/stores/jsonl`, `/stores/clickhouse`).
+- **`packages/agent-site` (`@letterstory/agent-site`):** Zero-dependency TypeScript core — config schema, repo-native extractors (Markdown/MDX, Next.js App & Pages Router, Astro, OpenAPI 3.x + optional read-only `GET` MCP tools), public-URL crawler, anti-drift content-hash compiler, grounded `/ask` + `/mcp` runtime, and subpath adapters (`/next`, `/worker`, `/vercel`, `/node`, `/stores/jsonl`, `/stores/clickhouse`).
 - **`packages/cli` (`@letterstory/letter`):** Standalone zero-dependency ESM CLI exposing the `letter` binary (`init`, `build`, `dev`, `deploy`, `connect`, `test`, `check`, `login`).
+
+## Coding Agent Plugins
+
+Install the bundled skill/plugin to let Claude Code or Codex run `init -> build -> check -> deploy` (and optional fail-open Next.js `createNextAgentSiteProxy` middleware wiring):
+
+- **Claude Code:** Load `plugins/claude-code` as a local plugin directory (`claude --plugin-dir ./plugins/claude-code`) or copy `plugins/claude-code/SKILL.md` and `plugins/claude-code/commands/agent-site.md` into `.claude/`.
+- **Codex:** Copy `plugins/codex` into `~/.codex/skills/letter-agent-site` (or `.agents/skills/letter-agent-site` in your repo).
 
 ## Anti-Drift Contract
 

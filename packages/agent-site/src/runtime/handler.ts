@@ -20,19 +20,42 @@ export interface RuntimeHandlerOptions {
   actionHandlers?: Record<string, (args: Record<string, unknown>) => Promise<unknown>>;
 }
 
-function wantsMarkdown(request: Request): boolean {
-  const accept = (request.headers.get("accept") ?? "").toLowerCase();
-  return accept.includes("text/markdown");
+function acceptQuality(acceptHeader: string, target: string): number {
+  let best = 0;
+  for (const part of acceptHeader.toLowerCase().split(",")) {
+    const segments = part.trim().split(";").map((s) => s.trim());
+    const mediaType = segments[0];
+    if (mediaType !== target) continue;
+    let q = 1;
+    for (const param of segments.slice(1)) {
+      if (param.startsWith("q=")) {
+        const parsed = Number.parseFloat(param.slice(2));
+        if (Number.isFinite(parsed)) q = Math.max(0, Math.min(1, parsed));
+      }
+    }
+    if (q > best) best = q;
+  }
+  return best;
 }
 
-function wantsJson(request: Request): boolean {
-  const accept = (request.headers.get("accept") ?? "").toLowerCase();
-  return accept.includes("application/json");
+function wantsMarkdown(request: Request): boolean {
+  const accept = request.headers.get("accept") ?? "";
+  return acceptQuality(accept, "text/markdown") > 0;
+}
+
+function prefersMarkdownOverJson(request: Request, defaultJson: boolean): boolean {
+  const accept = request.headers.get("accept") ?? "";
+  const mdQ = acceptQuality(accept, "text/markdown");
+  const jsonQ = acceptQuality(accept, "application/json");
+  if (mdQ === 0 && jsonQ === 0) return !defaultJson;
+  if (mdQ === jsonQ) return !defaultJson;
+  return mdQ > jsonQ;
 }
 
 export function createAgentSiteHandler(options: RuntimeHandlerOptions): (request: Request) => Promise<Response> {
   const { bundle, eventStore, synthesizer, actionHandlers } = options;
   const pageByRoute = new Map(bundle.manifest.pages.map((p) => [p.route, p]));
+  const pageByMarkdownPath = new Map(bundle.manifest.pages.map((p) => [p.markdownPath, p]));
 
   return async (request: Request): Promise<Response> => {
     const start = Date.now();
@@ -50,6 +73,20 @@ export function createAgentSiteHandler(options: RuntimeHandlerOptions): (request
         timestamp: new Date().toISOString(),
       });
     };
+
+    // 0. Health check
+    if (pathname === "/healthz" && (request.method === "GET" || request.method === "HEAD")) {
+      return Response.json(
+        { ok: true },
+        {
+          status: 200,
+          headers: {
+            "x-letter-served": "1",
+            "cache-control": "no-store",
+          },
+        },
+      );
+    }
 
     // 1. Discovery artifacts
     if (pathname in DISCOVERY_CONTENT_TYPES) {
@@ -99,23 +136,33 @@ export function createAgentSiteHandler(options: RuntimeHandlerOptions): (request
         timestamp: new Date().toISOString(),
       });
 
-      if (isPost || wantsJson(request)) {
-        return Response.json(formatNlwebResponse(question, result), {
+      if (prefersMarkdownOverJson(request, isPost)) {
+        return new Response(result.answer, {
           status: 200,
-          headers: { "x-letter-served": "1" },
+          headers: {
+            "content-type": "text/markdown; charset=utf-8",
+            "x-letter-served": "1",
+            "vary": "Accept",
+          },
         });
       }
-      return new Response(result.answer, {
+      return Response.json(formatNlwebResponse(question, result), {
         status: 200,
-        headers: {
-          "content-type": "text/markdown; charset=utf-8",
-          "x-letter-served": "1",
-        },
+        headers: { "x-letter-served": "1", "vary": "Accept" },
       });
     }
 
     // 3. Streamable HTTP /mcp
-    if (pathname === "/mcp" && request.method === "POST") {
+    if (pathname === "/mcp") {
+      if (request.method !== "POST") {
+        return new Response("Method Not Allowed", {
+          status: 405,
+          headers: {
+            allow: "POST",
+            "x-letter-served": "1",
+          },
+        });
+      }
       return handleMcpRequest({
         request,
         manifest: bundle.manifest,
@@ -129,7 +176,7 @@ export function createAgentSiteHandler(options: RuntimeHandlerOptions): (request
     // 4. Explicit Markdown twin (/index.md or /<route>.md)
     if (pathname.endsWith(".md")) {
       const targetRoute = pathname === "/index.md" ? "/" : pathname.slice(0, -3);
-      const entry = pageByRoute.get(targetRoute);
+      const entry = pageByRoute.get(targetRoute) ?? pageByMarkdownPath.get(`pages${pathname}`);
       if (entry && bundle.files[entry.markdownPath] !== undefined) {
         emitRead(200, "markdown");
         return new Response(bundle.files[entry.markdownPath], {

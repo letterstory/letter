@@ -1,4 +1,4 @@
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -21,10 +21,10 @@ Usage:
   letter init [url]              Create letter.config.mjs (repo mode or public URL crawl)
   letter build                   Compile .letter/dist (Markdown twins, discovery files, index)
   letter dev [--port 4321]       Run local Agent Site server (/ask, /mcp, Markdown twins)
-  letter deploy [--target ...]   Deploy to Letter (default, zero-auth preview) or self-host target
+  letter deploy [--target ...]   Deploy to Letter (default, zero-auth preview) or self-host (docker, node, worker, vercel)
   letter connect <domain>        Print DNS/CAA setup for a custom domain (e.g. letter.acme.com)
   letter test "<question>"       Test grounded /ask locally against the compiled bundle
-  letter check                   Verify source-hash lineage and flag stale curated overrides
+  letter check [--offline]       Verify source-hash lineage and flag stale curated overrides offline
   letter login --key <ls_...>    Save a Letter API key to ~/.letter/config.json
 `);
 }
@@ -86,7 +86,7 @@ async function cmdInit(cwd, positional, flags) {
   siteUrl: ${JSON.stringify(siteUrl)},
   agentHost: ${JSON.stringify(agentHost)},
   source: ${JSON.stringify(isCrawl ? "crawl" : "repo")},
-  contentDirs: ["docs", "content", "src/content"],
+  contentDirs: ["docs", "content", "src/content", "pages", "src/pages", "app", "src/app"],
   overridesDir: "agent-site",
   outDir: ".letter/dist",
 };
@@ -119,8 +119,23 @@ async function cmdBuild(cwd) {
   return 0;
 }
 
-async function cmdCheck(cwd) {
+async function cmdCheck(cwd, flags = {}) {
   const config = await loadProjectConfig(cwd);
+  if (flags.offline && config.source === "crawl") {
+    const manifestPath = path.resolve(cwd, config.outDir, "manifest.json");
+    try {
+      const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+      if (!manifest || !Array.isArray(manifest.pages)) {
+        console.error(`Invalid manifest at ${manifestPath}`);
+        return 1;
+      }
+      console.log(`OK (offline): verified ${manifest.pages.length} built page(s) in ${config.outDir}/manifest.json.`);
+      return 0;
+    } catch {
+      console.error(`OFFLINE CHECK FAILED: no built manifest found at ${manifestPath}. Run \`letter build\` first.`);
+      return 1;
+    }
+  }
   const bundle = await compileAgentSite({ config, rootDir: cwd, writeToDisk: false });
   if (bundle.drift.ok) {
     console.log("OK: no source drift or stale curated overrides detected.");
@@ -168,10 +183,125 @@ async function cmdDev(cwd, flags) {
   return 0;
 }
 
+export function buildDeployPayload(config, bundle) {
+  const domain = new URL(config.siteUrl).hostname;
+  const sourceHashes = {};
+  const overrides = {};
+  for (const page of bundle.manifest.pages) {
+    if (page.sourceHashes) {
+      Object.assign(sourceHashes, page.sourceHashes);
+    }
+    if (page.owner === "curated" || page.basedOnHashes) {
+      overrides[page.route] = {
+        based_on_hashes: page.basedOnHashes ?? {},
+      };
+    }
+  }
+
+  return {
+    domain,
+    manifest: {
+      version: 1,
+      site_domain: domain,
+      source_mode: bundle.manifest.source,
+      source_hashes: sourceHashes,
+      overrides,
+      routes: bundle.manifest.pages.map((p) => ({
+        path: p.route,
+        file: p.markdownPath,
+        canonical_url: p.canonicalUrl,
+        owner: p.owner,
+      })),
+      mcp_tools: bundle.manifest.actions.map((a) => ({
+        name: a.name,
+        description: a.description,
+        input_schema: a.inputSchema,
+      })),
+    },
+    files: bundle.files,
+  };
+}
+
+async function emitDockerArtifacts(cwd, config) {
+  const dockerDir = path.join(cwd, ".letter", "docker");
+  await mkdir(dockerDir, { recursive: true });
+  const absDist = path.resolve(cwd, config.outDir);
+  const relFromCwd = path.relative(cwd, absDist).replace(/\\/g, "/");
+  let copySrc = relFromCwd;
+  if (!relFromCwd || relFromCwd.startsWith("..") || path.isAbsolute(relFromCwd)) {
+    const stagedDist = path.join(dockerDir, "dist");
+    await cp(absDist, stagedDist, { recursive: true, force: true });
+    copySrc = ".letter/docker/dist";
+  }
+
+  const serverSource = `import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import { createNodeServer } from "@letterstory/agent-site/node";
+
+const distDir = path.resolve(process.env.LETTER_DIST_DIR || "/app/dist");
+const port = Number(process.env.PORT || 4321);
+const host = process.env.HOST || "0.0.0.0";
+
+async function loadFiles(dir, prefix = "", out = {}) {
+  const entries = await readdir(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    const rel = prefix ? \`\${prefix}/\${entry.name}\` : entry.name;
+    if (entry.isDirectory()) {
+      await loadFiles(full, rel, out);
+    } else {
+      out[rel] = await readFile(full, "utf8");
+    }
+  }
+  return out;
+}
+
+const files = await loadFiles(distDir);
+const manifest = JSON.parse(files["manifest.json"]);
+const passages = JSON.parse(files["index/passages.json"] || "[]");
+const server = createNodeServer({
+  bundle: { manifest, files, passages, drift: { ok: true, staleOverrides: [], missingRoutes: [], changedSources: [] } },
+});
+
+server.listen(port, host, () => {
+  console.log(\`Agent Site listening on http://\${host}:\${port}\`);
+});
+`;
+
+  const dockerfile = `FROM node:22-alpine
+WORKDIR /app
+
+ENV NODE_ENV=production
+ENV PORT=4321
+ENV LETTER_DIST_DIR=/app/dist
+
+RUN npm init -y && npm install --omit=dev @letterstory/agent-site
+COPY [${JSON.stringify(copySrc)}, "/app/dist"]
+COPY [".letter/docker/server.mjs", "/app/server.mjs"]
+
+EXPOSE 4321
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s CMD wget -qO- "http://127.0.0.1:\${PORT}/healthz" || exit 1
+CMD ["node", "/app/server.mjs"]
+`;
+
+  const dockerfilePath = path.join(dockerDir, "Dockerfile");
+  const serverPath = path.join(dockerDir, "server.mjs");
+  await writeFile(serverPath, serverSource, "utf8");
+  await writeFile(dockerfilePath, dockerfile, "utf8");
+  return { dockerfilePath, serverPath };
+}
+
 async function cmdDeploy(cwd, flags) {
   const target = String(flags.target || "letter");
   const config = await loadProjectConfig(cwd);
   const bundle = await compileAgentSite({ config, rootDir: cwd, writeToDisk: true });
+
+  if (target === "docker") {
+    const { dockerfilePath } = await emitDockerArtifacts(cwd, config);
+    console.log(`Generated inspectable Docker setup at ${dockerfilePath}`);
+    console.log(`Build & run: docker build -f .letter/docker/Dockerfile -t ${config.agentHost} . && docker run -p 4321:4321 -e PORT=4321 ${config.agentHost}`);
+    return 0;
+  }
 
   if (target !== "letter") {
     console.log(`Bundle ready for self-hosted target "${target}" at ${path.resolve(cwd, config.outDir)}.`);
@@ -187,18 +317,24 @@ async function cmdDeploy(cwd, flags) {
   const res = await fetch(`${apiUrl}/api/agent-sites/deploy`, {
     method: "POST",
     headers,
-    body: JSON.stringify({
-      manifest: bundle.manifest,
-      files: bundle.files,
-    }),
+    body: JSON.stringify(buildDeployPayload(config, bundle)),
   });
   const payload = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(`Deploy failed (${res.status}): ${payload.error || res.statusText}`);
   }
   console.log(`Deployed: ${payload.url || `https://${config.agentHost}`}`);
-  if (payload.claimUrl) {
-    console.log(`Anonymous preview — claim permanently at: ${payload.claimUrl}`);
+  const rawClaimUrl = payload.claim_url || payload.claimUrl;
+  const isApiClaimUrl = typeof rawClaimUrl === "string" && /\/api\//.test(rawClaimUrl);
+  const claimUrl =
+    !isApiClaimUrl && rawClaimUrl
+      ? rawClaimUrl
+      : payload.slug && payload.claim_token
+        ? `${apiUrl}/agent-sites/claim?slug=${encodeURIComponent(payload.slug)}&token=${encodeURIComponent(payload.claim_token)}`
+        : rawClaimUrl || null;
+  if (claimUrl) {
+    const expiryNote = payload.expires_at ? ` (expires ${payload.expires_at})` : "";
+    console.log(`Anonymous preview — claim permanently at: ${claimUrl}${expiryNote}`);
   }
   return 0;
 }
@@ -243,7 +379,7 @@ export async function runCli(argv, cwd = process.cwd()) {
     case "build":
       return cmdBuild(cwd);
     case "check":
-      return cmdCheck(cwd);
+      return cmdCheck(cwd, flags);
     case "test":
       return cmdTest(cwd, positional);
     case "dev":

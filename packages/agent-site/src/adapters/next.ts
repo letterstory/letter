@@ -101,7 +101,15 @@ export function createNextAgentSiteProxy(options: NextProxyOptions): (request: R
     try {
       const targetUrl = `${origin}${url.pathname}${url.search}`;
       const headers = new Headers();
-      for (const h of ["accept", "content-type", "user-agent", "accept-language"]) {
+      for (const h of [
+        "accept",
+        "content-type",
+        "user-agent",
+        "accept-language",
+        "signature",
+        "signature-input",
+        "signature-agent",
+      ]) {
         const val = request.headers.get(h);
         if (val) headers.set(h, val);
       }
@@ -115,7 +123,7 @@ export function createNextAgentSiteProxy(options: NextProxyOptions): (request: R
         signal: controller.signal,
       });
 
-      if (!upstream.ok && upstream.status !== 304) return null;
+      if (!upstream.ok && upstream.status !== 304 && upstream.status !== 405) return null;
       const outHeaders = new Headers(upstream.headers);
       // fetch() transparently decompresses the response body, so drop stale encoding/length headers.
       outHeaders.delete("content-encoding");

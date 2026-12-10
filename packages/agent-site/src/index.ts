@@ -6,6 +6,7 @@ export {
   type AgentSiteConfig,
   type ResolvedAgentSiteConfig,
   type CustomActionConfig,
+  type OpenApiConfig,
   type SourceMode,
   type InferenceProviderName,
 } from "./config.js";
@@ -20,6 +21,20 @@ export {
 } from "./drift.js";
 
 export { extractRepoSources, sha256, type SourceDocument } from "./sources/repo.js";
+export {
+  extractNextJsxPage,
+  extractNextMetadata,
+  extractAstroPage,
+  jsxFragmentToMarkdown,
+  type ExtractedPage,
+} from "./sources/jsx.js";
+export {
+  extractOpenApiSources,
+  extractOpenApiGetTools,
+  parseSimpleYaml,
+  type OpenApiSourceOptions,
+  type OpenApiExtractionResult,
+} from "./sources/openapi.js";
 export { crawlPublicSite, isSafePublicUrl } from "./sources/crawl.js";
 export { loadCuratedOverrides } from "./sources/overrides.js";
 
@@ -33,6 +48,7 @@ export {
 } from "./runtime/ask.js";
 export { handleMcpRequest } from "./runtime/mcp.js";
 export { createAgentSiteHandler, type RuntimeHandlerOptions } from "./runtime/handler.js";
+export { signActionWebhook, type SignedWebhookHeaders } from "./runtime/webhook.js";
 
 export type { EventStore, ReadEvent, ConversationEvent } from "./stores/interface.js";
 export { createJsonlEventStore } from "./stores/jsonl.js";

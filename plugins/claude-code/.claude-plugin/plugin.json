@@ -1,0 +1,12 @@
+{
+  "name": "letter-agent-site",
+  "version": "0.1.0",
+  "description": "Set up, verify, and deploy an Agent Site (Markdown twins, /ask, /mcp, and discovery files) using @letterstory/letter.",
+  "author": {
+    "name": "Letterstory",
+    "url": "https://github.com/letterstory/letter"
+  },
+  "repository": "https://github.com/letterstory/letter",
+  "license": "MIT",
+  "commands": "./commands"
+}

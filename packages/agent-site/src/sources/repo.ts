@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { cleanMdxBody, extractAstroPage, extractNextJsxPage, extractNextMetadata } from "./jsx.js";
+import { extractOpenApiSources, type OpenApiSourceOptions } from "./openapi.js";
 
 export interface SourceDocument {
   /** Normalized route path, e.g. "/" or "/pricing". */
@@ -17,20 +19,24 @@ export interface SourceDocument {
   basedOnHashes?: Record<string, string>;
 }
 
-const SUPPORTED_EXTENSIONS = new Set([".md", ".mdx", ".txt", ".html"]);
-const IGNORED_DIRS = new Set(["node_modules", ".git", ".next", ".letter", "dist", "build", ".vercel"]);
+const CONTENT_EXTENSIONS = new Set([".md", ".mdx", ".txt", ".html"]);
+const NEXT_APP_PAGE_FILES = new Set(["page.tsx", "page.jsx", "page.mdx"]);
+const PAGES_ROUTER_EXTENSIONS = new Set([".tsx", ".jsx", ".mdx", ".md", ".astro", ".html", ".txt"]);
+const IGNORED_DIRS = new Set(["node_modules", ".git", ".next", ".letter", "dist", "build", ".vercel", ".astro"]);
 
 export function sha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-function stripFrontmatter(raw: string): { title?: string; body: string } {
+function stripFrontmatter(raw: string): { title?: string; description?: string; body: string } {
   const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
   if (!match) return { body: raw };
   const fm = match[1];
   const titleMatch = fm.match(/^title:\s*["']?(.+?)["']?\s*$/m);
+  const descMatch = fm.match(/^description:\s*["']?(.+?)["']?\s*$/m);
   return {
     title: titleMatch?.[1]?.trim(),
+    description: descMatch?.[1]?.trim(),
     body: raw.slice(match[0].length),
   };
 }
@@ -60,15 +66,55 @@ function extractTitle(markdown: string, fallback: string): string {
   return fallback;
 }
 
-function filePathToRoute(relFromDir: string, dirPrefix: string): string {
-  const withoutExt = relFromDir.replace(/\.(md|mdx|txt|html)$/i, "");
-  const normalized = withoutExt.replace(/\\/g, "/").replace(/\/index$|^index$/i, "");
+type DirKind = "next-app" | "pages-or-astro" | "content";
+
+function classifyDir(relDir: string): DirKind {
+  const normalized = relDir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  if (normalized === "app" || normalized === "src/app") return "next-app";
+  if (normalized === "pages" || normalized === "src/pages") return "pages-or-astro";
+  return "content";
+}
+
+function hasDynamicSegment(segments: string[]): boolean {
+  return segments.some((seg) => /^\[.*\]$/.test(seg));
+}
+
+function filePathToRoute(relFromDir: string, dirPrefix: string, kind: DirKind): string | null {
+  const normalizedPath = relFromDir.replace(/\\/g, "/");
+  const rawSegments = normalizedPath.split("/").filter(Boolean);
+  if (rawSegments.length === 0) return null;
+
+  if (kind === "next-app") {
+    const fileName = rawSegments[rawSegments.length - 1].toLowerCase();
+    if (!NEXT_APP_PAGE_FILES.has(fileName)) return null;
+    const dirSegments = rawSegments.slice(0, -1);
+    if (dirSegments.some((seg) => seg.startsWith("_") || seg.startsWith("@"))) return null;
+    if (hasDynamicSegment(dirSegments)) return null;
+    // Strip Next.js route groups like `(marketing)`
+    const routeSegments = dirSegments.filter((seg) => !/^\([^)]+\)$/.test(seg));
+    return routeSegments.length ? `/${routeSegments.join("/")}` : "/";
+  }
+
+  if (kind === "pages-or-astro") {
+    if (rawSegments[0].toLowerCase() === "api") return null;
+    const lastBase = rawSegments[rawSegments.length - 1].replace(/\.[^.]+$/, "");
+    if (lastBase.startsWith("_")) return null;
+    if (rawSegments.some((seg) => seg.startsWith("_"))) return null;
+    const withoutExt = normalizedPath.replace(/\.(tsx|jsx|mdx|md|astro|txt|html)$/i, "");
+    const segs = withoutExt.split("/").filter(Boolean);
+    if (hasDynamicSegment(segs)) return null;
+    const normalized = withoutExt.replace(/\/index$|^index$/i, "");
+    return normalized ? `/${normalized}` : "/";
+  }
+
+  const withoutExt = normalizedPath.replace(/\.(md|mdx|txt|html)$/i, "");
+  const normalized = withoutExt.replace(/\/index$|^index$/i, "");
   const prefix = dirPrefix.replace(/^\/+|\/+$/g, "");
   const joined = [prefix, normalized].filter(Boolean).join("/");
   return joined ? `/${joined}` : "/";
 }
 
-async function walkFiles(dir: string, out: string[]): Promise<void> {
+async function walkFiles(dir: string, kind: DirKind, out: string[], depth = 0): Promise<void> {
   let entries;
   try {
     entries = await readdir(dir, { withFileTypes: true });
@@ -79,9 +125,19 @@ async function walkFiles(dir: string, out: string[]): Promise<void> {
     if (IGNORED_DIRS.has(entry.name) || entry.name.startsWith(".")) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      await walkFiles(full, out);
-    } else if (SUPPORTED_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
-      out.push(full);
+      if (kind === "next-app" && (entry.name.startsWith("_") || entry.name.startsWith("@"))) continue;
+      if (kind === "pages-or-astro" && depth === 0 && entry.name.toLowerCase() === "api") continue;
+      await walkFiles(full, kind, out, depth + 1);
+    } else {
+      const lowerName = entry.name.toLowerCase();
+      const ext = path.extname(lowerName);
+      if (kind === "next-app") {
+        if (NEXT_APP_PAGE_FILES.has(lowerName)) out.push(full);
+      } else if (kind === "pages-or-astro") {
+        if (PAGES_ROUTER_EXTENSIONS.has(ext)) out.push(full);
+      } else if (CONTENT_EXTENSIONS.has(ext)) {
+        out.push(full);
+      }
     }
   }
 }
@@ -90,6 +146,7 @@ export async function extractRepoSources(options: {
   rootDir: string;
   siteUrl: string;
   contentDirs: string[];
+  openApi?: OpenApiSourceOptions;
 }): Promise<SourceDocument[]> {
   const docs: SourceDocument[] = [];
   const seenRoutes = new Set<string>();
@@ -103,23 +160,46 @@ export async function extractRepoSources(options: {
       continue;
     }
 
+    const kind = classifyDir(relDir);
     const files: string[] = [];
-    await walkFiles(absDir, files);
+    await walkFiles(absDir, kind, files);
     files.sort();
 
-    const dirPrefix = ["content", "src/content", "pages", "app"].includes(relDir) ? "" : relDir;
+    const normalizedRelDir = relDir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    const dirPrefix = ["content", "src/content", "pages", "src/pages", "app", "src/app"].includes(normalizedRelDir)
+      ? ""
+      : normalizedRelDir;
+
     for (const file of files) {
+      const relFromDir = path.relative(absDir, file);
+      const route = filePathToRoute(relFromDir, dirPrefix, kind);
+      if (!route || seenRoutes.has(route)) continue;
+
       const raw = await readFile(file, "utf8");
       const ext = path.extname(file).toLowerCase();
-      const relFromDir = path.relative(absDir, file);
-      const route = filePathToRoute(relFromDir, dirPrefix);
-      if (seenRoutes.has(route)) continue;
-      seenRoutes.add(route);
 
       let title: string | undefined;
       let markdown: string;
       if (ext === ".html") {
         markdown = htmlToMarkdown(raw);
+      } else if (ext === ".tsx" || ext === ".jsx") {
+        const extracted = extractNextJsxPage(raw);
+        title = extracted.title;
+        markdown = extracted.markdown;
+      } else if (ext === ".astro") {
+        const extracted = extractAstroPage(raw);
+        title = extracted.title;
+        markdown = extracted.markdown;
+      } else if (ext === ".mdx") {
+        const stripped = stripFrontmatter(raw);
+        const nextMeta = extractNextMetadata(stripped.body);
+        title = stripped.title || nextMeta.title;
+        markdown = cleanMdxBody(stripped.body);
+        if (stripped.description && !markdown.includes(stripped.description)) {
+          markdown = markdown.startsWith("# ")
+            ? markdown.replace(/^(# .+)$/m, `$1\n\n${stripped.description}`)
+            : `${stripped.description}\n\n${markdown}`;
+        }
       } else {
         const stripped = stripFrontmatter(raw);
         title = stripped.title;
@@ -127,6 +207,7 @@ export async function extractRepoSources(options: {
       }
       if (!markdown) continue;
 
+      seenRoutes.add(route);
       const resolvedTitle = title || extractTitle(markdown, route === "/" ? "Home" : path.basename(route));
       const relRef = path.relative(options.rootDir, file).replace(/\\/g, "/");
       docs.push({
@@ -139,6 +220,17 @@ export async function extractRepoSources(options: {
         owner: "generated",
       });
     }
+  }
+
+  const openApiResult = await extractOpenApiSources({
+    rootDir: options.rootDir,
+    siteUrl: options.siteUrl,
+    openApi: options.openApi,
+  });
+  for (const doc of openApiResult.docs) {
+    if (seenRoutes.has(doc.route)) continue;
+    seenRoutes.add(doc.route);
+    docs.push(doc);
   }
 
   return docs;
