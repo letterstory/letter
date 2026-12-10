@@ -308,3 +308,36 @@ test("review regressions: crawl SSRF redirect, empty crawl error, MCP 202, Next 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("crawl decodes hex/numeric HTML entities and JSX paragraphs starting with # do not hijack page H1", async () => {
+  const { crawlPublicSite, extractNextJsxPage } = await import("../dist/index.js");
+
+  // 1. Hex & decimal HTML entities in crawled title and body
+  const docs = await crawlPublicSite({
+    siteUrl: "https://example.com",
+    maxPages: 1,
+    fetchImpl: async () =>
+      new Response(
+        `<!doctype html><html><head><title>Acme&#x27;s &quot;Docs&quot;</title></head><body><main><p>There&#x27;s a catch: it&#39;s free &amp; open.</p></main></body></html>`,
+        { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+      ),
+  });
+  assert.equal(docs.length, 1);
+  assert.equal(docs[0].title, `Acme's "Docs"`);
+  assert.match(docs[0].markdown, /There's a catch: it's free & open\./);
+  assert.doesNotMatch(docs[0].markdown, /&#x27;|&#39;/);
+
+  // 2. JSX <p># comment</p> does not become H1 title
+  const jsxPage = extractNextJsxPage(`
+    export default function Page() {
+      return (
+        <main>
+          <p># add Supabase URL + keys</p>
+          <h1>Track AI Visibility</h1>
+        </main>
+      );
+    }
+  `);
+  assert.match(jsxPage.markdown, /\\# add Supabase URL \+ keys/);
+  assert.match(jsxPage.markdown, /^# Track AI Visibility$/m);
+});
