@@ -448,14 +448,15 @@ test("review regressions: JSX apostrophes, arrow exports, indentless YAML, recur
     await mkdir(path.join(dir, "docs"), { recursive: true });
     await mkdir(path.join(dir, "v2"), { recursive: true });
 
-    // 1. Apostrophe in parenthesized JSX without metadata description + helper return + arrow default export
+    // 1. Apostrophe + unmatched paren in JSX prose, string code example, helper return, and arrow default export
     await writeFile(
       path.join(dir, "app", "page.tsx"),
-      `function Badge() { return <span>Beta</span>; }
+      `const snippet = \`const Example = () => (<h1>Snippet Heading</h1>);\`;
+function Badge() { return <span>Beta</span>; }
 export default () => (
   <main>
     <h1>Home Page</h1>
-    <p>We're building agent-native sites that don't lose content.</p>
+    <p>We're building agent-native sites (see "note (" for details) that don't lose content.</p>
   </main>
 );
 `,
@@ -518,10 +519,17 @@ components:
     });
     const bundle = await compileAgentSite({ config, rootDir: dir, writeToDisk: false });
 
-    // Home page extracted cleanly despite apostrophes & helper return, and not overwritten by /index
+    // Home page extracted cleanly despite apostrophes, unmatched parens, & string code examples; not overwritten by /index
     assert.match(bundle.files["pages/index.md"], /# Home Page/);
     assert.match(bundle.files["pages/index.md"], /We're building agent-native sites/);
+    assert.doesNotMatch(bundle.files["pages/index.md"], /Snippet Heading/);
     assert.match(bundle.files["pages/index/index.md"], /# Directory Index/);
+
+    // Explicit /index/index.md twin advertised by llms.txt must return 200
+    const handler = createAgentSiteHandler({ bundle });
+    const idxTwinRes = await handler(new Request("https://letter.acme.com/index/index.md"));
+    assert.equal(idxTwinRes.status, 200);
+    assert.match(await idxTwinRes.text(), /# Directory Index/);
 
     // All three OpenAPI specs kept at distinct routes, with indentless YAML + recursive array handled
     const apiRoutes = bundle.manifest.pages.filter((p) => p.route.startsWith("/api-reference")).map((p) => p.route);

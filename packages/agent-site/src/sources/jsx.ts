@@ -536,98 +536,85 @@ function cleanupMarkdown(raw: string): string {
     .trim();
 }
 
-function findMatchingJsxParen(src: string, openParen: number): number {
-  let depth = 0;
-  let i = openParen;
-  while (i < src.length) {
-    const ch = src[i];
-    if (ch === "{") {
-      const close = findMatchingDelimiter(src, i, "{", "}");
-      i = close === -1 ? src.length : close + 1;
-      continue;
-    }
-    if (src.startsWith("<!--", i)) {
-      const end = src.indexOf("-->", i + 4);
-      i = end === -1 ? src.length : end + 3;
-      continue;
-    }
-    if (ch === "<" && src[i + 1] !== "/") {
-      const openMatch = /^<([A-Za-z][A-Za-z0-9_.:-]*)(?=[\s/>]|$)/.exec(src.slice(i));
-      if (openMatch) {
-        const parsed = parseTagEnd(src, i + openMatch[0].length);
-        if (parsed) {
-          i = parsed.end + 1;
-          continue;
-        }
-      }
-    }
-    if (ch === "(") depth++;
-    else if (ch === ")") {
-      depth--;
-      if (depth === 0) return i;
-    }
-    i++;
+function parseRootJsxElement(source: string, start: number): { end: number; text: string } | null {
+  if (source.startsWith("<>", start)) {
+    const closing = findMatchingCloseTag(source, start + 2, source.length, "");
+    if (!closing) return null;
+    return { end: closing.closeEnd, text: source.slice(start, closing.closeEnd) };
   }
-  return -1;
+  const openMatch = /^<([A-Za-z][A-Za-z0-9_.:-]*)(?=[\s/>]|$)/.exec(source.slice(start));
+  if (!openMatch) return null;
+  const parsed = parseTagEnd(source, start + openMatch[0].length);
+  if (!parsed) return null;
+  if (parsed.selfClosing) {
+    return { end: parsed.end + 1, text: source.slice(start, parsed.end + 1) };
+  }
+  const closing = findMatchingCloseTag(source, parsed.end + 1, source.length, openMatch[1]);
+  if (!closing) return null;
+  return { end: closing.closeEnd, text: source.slice(start, closing.closeEnd) };
 }
 
 /**
- * Finds JSX return expressions inside a TSX/JSX module and renders them to Markdown.
+ * Finds JSX return expressions inside a TSX/JSX module and renders them to Markdown,
+ * skipping JS strings and comments so code examples inside strings are not treated as page markup.
  */
 function extractJsxBodiesFromModule(source: string): string[] {
-  const spans: Array<{ start: number; end: number; text: string }> = [];
-  const collectByPattern = (re: RegExp) => {
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(source)) !== null) {
-      const afterMatch = m.index + m[0].length;
-      if (source[afterMatch - 1] === "(") {
-        const closeParen = findMatchingJsxParen(source, afterMatch - 1);
-        if (closeParen !== -1) {
-          const candidate = source.slice(afterMatch, closeParen).trim();
-          if (candidate.startsWith("<")) {
-            spans.push({ start: afterMatch, end: closeParen, text: candidate });
-            re.lastIndex = closeParen + 1;
-          }
-        }
-      } else if (source[afterMatch] === "<") {
-        const openMatch = /^<([A-Za-z][A-Za-z0-9_.:-]*)(?=[\s/>]|$)/.exec(source.slice(afterMatch));
-        if (openMatch) {
-          const parsed = parseTagEnd(source, afterMatch + openMatch[0].length);
-          if (parsed) {
-            if (parsed.selfClosing) {
-              spans.push({ start: afterMatch, end: parsed.end + 1, text: source.slice(afterMatch, parsed.end + 1) });
-              re.lastIndex = parsed.end + 1;
-            } else {
-              const closing = findMatchingCloseTag(source, parsed.end + 1, source.length, openMatch[1]);
-              if (closing) {
-                spans.push({ start: afterMatch, end: closing.closeEnd, text: source.slice(afterMatch, closing.closeEnd) });
-                re.lastIndex = closing.closeEnd;
-              }
-            }
-          }
-        } else if (source.startsWith("<>", afterMatch)) {
-          const closing = findMatchingCloseTag(source, afterMatch + 2, source.length, "");
-          if (closing) {
-            spans.push({ start: afterMatch, end: closing.closeEnd, text: source.slice(afterMatch, closing.closeEnd) });
-            re.lastIndex = closing.closeEnd;
-          }
+  const bodies: string[] = [];
+  let i = 0;
+
+  while (i < source.length) {
+    const ch = source[i];
+    // Skip JS comments
+    if (ch === "/" && source[i + 1] === "/") {
+      const nl = source.indexOf("\n", i + 2);
+      i = nl === -1 ? source.length : nl + 1;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "*") {
+      const end = source.indexOf("*/", i + 2);
+      i = end === -1 ? source.length : end + 2;
+      continue;
+    }
+    // Skip JS string/template literals
+    if (ch === '"' || ch === "'" || ch === "`") {
+      i = skipQuotedString(source, i) + 1;
+      continue;
+    }
+
+    let exprStart = -1;
+    if (
+      source.startsWith("return", i) &&
+      (i === 0 || !/[A-Za-z0-9_$]/.test(source[i - 1])) &&
+      !/[A-Za-z0-9_$]/.test(source[i + 6] ?? "")
+    ) {
+      exprStart = i + 6;
+    } else if (ch === "=" && source[i + 1] === ">") {
+      exprStart = i + 2;
+    }
+
+    if (exprStart !== -1) {
+      let j = exprStart;
+      while (j < source.length && /\s/.test(source[j])) j++;
+      if (source[j] === "(") {
+        j++;
+        while (j < source.length && /\s/.test(source[j])) j++;
+      }
+      if (source[j] === "<") {
+        const root = parseRootJsxElement(source, j);
+        if (root) {
+          bodies.push(root.text);
+          i = root.end;
+          continue;
         }
       }
+      i = exprStart;
+      continue;
     }
-  };
 
-  collectByPattern(/\breturn\s*(?:\(|(?=<))/g);
-  collectByPattern(/=>\s*(?:\(|(?=<))/g);
-
-  // Drop inner spans nested inside an already-captured outer JSX body (e.g. `.map(x => <li/>)`).
-  spans.sort((a, b) => a.start - b.start || b.end - a.end);
-  const topLevel: Array<{ start: number; end: number; text: string }> = [];
-  for (const span of spans) {
-    const prev = topLevel[topLevel.length - 1];
-    if (prev && span.start >= prev.start && span.end <= prev.end) continue;
-    topLevel.push(span);
+    i++;
   }
-  return topLevel.map((s) => s.text);
+
+  return bodies;
 }
 
 function extractTopLevelStringConsts(source: string): Record<string, string> {
