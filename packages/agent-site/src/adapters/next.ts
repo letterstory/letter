@@ -7,7 +7,39 @@ export interface NextProxyOptions {
   passthroughPrefixes?: string[];
   /** Timeout in milliseconds before failing open to origin (default: 4000). */
   timeoutMs?: number;
+  /** Maximum request body size in bytes for proxied POSTs (default: 1 MiB). */
+  maxBodyBytes?: number;
   fetchImpl?: typeof fetch;
+}
+
+const DEFAULT_MAX_PROXY_BODY_BYTES = 1024 * 1024;
+
+async function readBoundedBody(request: Request, maxBodyBytes: number): Promise<Uint8Array | "too_large"> {
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBodyBytes) return "too_large";
+  const cloned = request.clone();
+  if (!cloned.body) return new Uint8Array(0);
+  const reader = cloned.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.byteLength;
+    if (total > maxBodyBytes) {
+      await reader.cancel();
+      return "too_large";
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
 }
 
 const PROXY_EXACT_PATHS = new Set([
@@ -42,6 +74,7 @@ export function createNextAgentSiteProxy(options: NextProxyOptions): (request: R
   const origin = options.agentOrigin.replace(/\/+$/, "");
   const prefixes = options.passthroughPrefixes ?? DEFAULT_PASSTHROUGH_PREFIXES;
   const timeoutMs = options.timeoutMs ?? 4000;
+  const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_PROXY_BODY_BYTES;
   const fetchFn = options.fetchImpl ?? fetch;
 
   return async (request: Request): Promise<Response | null> => {
@@ -51,6 +84,15 @@ export function createNextAgentSiteProxy(options: NextProxyOptions): (request: R
 
     if (isPassthrough(pathname, prefixes)) return null;
     if (!shouldProxy(request, pathname)) return null;
+
+    let reqBody: Uint8Array | undefined;
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      const bounded = await readBoundedBody(request, maxBodyBytes);
+      if (bounded === "too_large") {
+        return new Response("Payload Too Large", { status: 413 });
+      }
+      if (bounded.byteLength > 0) reqBody = bounded;
+    }
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -63,13 +105,10 @@ export function createNextAgentSiteProxy(options: NextProxyOptions): (request: R
       }
       headers.set("x-letter-origin-fetch", "1");
 
-      const reqBody =
-        request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer();
-
       const upstream = await fetchFn(targetUrl, {
         method: request.method,
         headers,
-        body: reqBody && reqBody.byteLength > 0 ? reqBody : undefined,
+        body: reqBody ? (reqBody as BodyInit) : undefined,
         redirect: "manual",
         signal: controller.signal,
       });
