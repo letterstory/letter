@@ -258,7 +258,11 @@ export function parseSimpleYaml(source: string): unknown {
         } else if (valPart) {
           obj[key] = parseYamlScalar(valPart);
           i++;
-        } else if (i + 1 < lines.length && lines[i + 1].indent > itemIndent) {
+        } else if (
+          i + 1 < lines.length &&
+          (lines[i + 1].indent > itemIndent ||
+            (lines[i + 1].indent === itemIndent && (lines[i + 1].text === "-" || lines[i + 1].text.startsWith("- "))))
+        ) {
           const child = parseNode(i + 1, lines[i + 1].indent);
           obj[key] = child.value;
           i = child.nextIdx;
@@ -304,7 +308,11 @@ export function parseSimpleYaml(source: string): unknown {
       } else if (valPart) {
         obj[key] = parseYamlScalar(valPart);
         i++;
-      } else if (i + 1 < lines.length && lines[i + 1].indent > mapIndent) {
+      } else if (
+        i + 1 < lines.length &&
+        (lines[i + 1].indent > mapIndent ||
+          (lines[i + 1].indent === mapIndent && (lines[i + 1].text === "-" || lines[i + 1].text.startsWith("- "))))
+      ) {
         const child = parseNode(i + 1, lines[i + 1].indent);
         obj[key] = child.value;
         i = child.nextIdx;
