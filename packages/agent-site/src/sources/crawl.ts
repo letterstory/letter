@@ -80,7 +80,7 @@ function htmlPageToMarkdown(html: string, title: string): string {
       if (fenceMatch) {
         const ticks = fenceMatch[1].length;
         const rest = fenceMatch[2].trim();
-        if (fenceLen === 0) {
+        if (fenceLen === 0 && !rest.includes("`")) {
           fenceLen = ticks;
           return line;
         }
