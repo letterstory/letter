@@ -24,22 +24,30 @@ export function isSafePublicUrl(rawUrl: string): boolean {
   return !BLOCKED_HOST_PATTERNS.some((re) => re.test(host));
 }
 
+const NAMED_ENTITIES: Record<string, string> = {
+  nbsp: " ",
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: "\"",
+  apos: "'",
+};
+
 function decodeHtmlEntities(text: string): string {
-  return text
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+  return text.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(nbsp|amp|lt|gt|quot|apos));/gi, (match, hex, dec, named) => {
+    if (hex) {
       const cp = Number.parseInt(hex, 16);
-      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
-    })
-    .replace(/&#(\d+);/g, (_, dec) => {
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+    }
+    if (dec) {
       const cp = Number.parseInt(dec, 10);
-      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
-    })
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, "\"")
-    .replace(/&apos;/g, "'");
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+    }
+    if (named) {
+      return NAMED_ENTITIES[named.toLowerCase()] ?? match;
+    }
+    return match;
+  });
 }
 
 function extractHtmlTitle(html: string, fallback: string): string {
@@ -53,22 +61,26 @@ function extractHtmlTitle(html: string, fallback: string): string {
 function htmlPageToMarkdown(html: string, title: string): string {
   const mainMatch = html.match(/<main[^>]*>([\s\S]*?)<\/main>/i);
   const body = mainMatch ? mainMatch[1] : html.replace(/^[\s\S]*?<body[^>]*>/i, "").replace(/<\/body>[\s\S]*$/i, "");
-  const cleaned = decodeHtmlEntities(
-    body
-      .replace(/<(script|style|noscript|svg|nav|footer)[^>]*>[\s\S]*?<\/\1>/gi, "")
-      .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, "\n# $1\n")
-      .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, "\n## $1\n")
-      .replace(/<h3[^>]*>([\s\S]*?)<\/h3>/gi, "\n### $1\n")
-      .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, "- $1\n")
-      .replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, "\n$1\n")
-      .replace(/<br\s*\/?>/gi, "\n")
-      .replace(/<[^>]+>/g, " ")
-  )
+  const stripped = body.replace(/<(script|style|noscript|svg|nav|footer)[^>]*>[\s\S]*?<\/\1>/gi, "");
+  const hasExplicitH1 = /<h1[^>]*>[\s\S]*?<\/h1>/i.test(stripped);
+  const withMarkers = stripped
+    .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, "\n\u0000H1\u0000 $1\n")
+    .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, "\n\u0000H2\u0000 $1\n")
+    .replace(/<h3[^>]*>([\s\S]*?)<\/h3>/gi, "\n\u0000H3\u0000 $1\n")
+    .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, "- $1\n")
+    .replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, "\n$1\n")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]+>/g, " ");
+  const cleaned = decodeHtmlEntities(withMarkers)
     .replace(/[ \t]+/g, " ")
+    .replace(/^[ \t]*(#{1,6}\s+)/gm, "\\$1")
+    .replace(/^[ \t]*\u0000H1\u0000[ \t]*/gm, "# ")
+    .replace(/^[ \t]*\u0000H2\u0000[ \t]*/gm, "## ")
+    .replace(/^[ \t]*\u0000H3\u0000[ \t]*/gm, "### ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
-  return cleaned.startsWith("# ") ? cleaned : `# ${title}\n\n${cleaned}`;
+  return hasExplicitH1 && cleaned.startsWith("# ") ? cleaned : `# ${title}\n\n${cleaned}`;
 }
 
 function extractInternalLinks(html: string, baseUrl: URL): string[] {
