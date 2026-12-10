@@ -74,6 +74,32 @@ function extractInternalLinks(html: string, baseUrl: URL): string[] {
   return [...links];
 }
 
+const MAX_REDIRECTS = 5;
+
+async function fetchPublicWithSafeRedirects(
+  startUrl: string,
+  fetchFn: typeof fetch,
+): Promise<{ res: Response; finalUrl: string }> {
+  let currentUrl = startUrl;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    if (!isSafePublicUrl(currentUrl)) {
+      throw new Error(`Refusing to follow redirect to non-public URL: ${currentUrl}`);
+    }
+    const res = await fetchFn(currentUrl, {
+      headers: { "user-agent": "LetterAgentSiteCompiler/0.1 (+https://letter.dev)" },
+      redirect: "manual",
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
+      if (!location) return { res, finalUrl: currentUrl };
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+    return { res, finalUrl: currentUrl };
+  }
+  throw new Error(`Too many redirects while crawling ${startUrl}`);
+}
+
 export async function crawlPublicSite(options: {
   siteUrl: string;
   maxPages: number;
@@ -84,9 +110,11 @@ export async function crawlPublicSite(options: {
   }
   const fetchFn = options.fetchImpl ?? fetch;
   const originUrl = new URL(options.siteUrl);
-  const queue: string[] = [originUrl.origin + "/"];
+  const startUrl = originUrl.origin + "/";
+  const queue: string[] = [startUrl];
   const visited = new Set<string>();
   const docs: SourceDocument[] = [];
+  let startError: string | null = null;
 
   while (queue.length > 0 && docs.length < options.maxPages) {
     const nextUrl = queue.shift()!;
@@ -94,20 +122,33 @@ export async function crawlPublicSite(options: {
     visited.add(nextUrl);
 
     let res: Response;
+    let finalUrl: string;
     try {
-      res = await fetchFn(nextUrl, {
-        headers: { "user-agent": "LetterAgentSiteCompiler/0.1 (+https://letter.dev)" },
-        redirect: "follow",
-      });
-    } catch {
+      const fetched = await fetchPublicWithSafeRedirects(nextUrl, fetchFn);
+      res = fetched.res;
+      finalUrl = fetched.finalUrl;
+    } catch (err) {
+      if (nextUrl === startUrl) {
+        startError = err instanceof Error ? err.message : String(err);
+      }
       continue;
     }
-    if (!res.ok) continue;
+    if (!res.ok) {
+      if (nextUrl === startUrl) {
+        startError = `HTTP ${res.status} ${res.statusText}`.trim();
+      }
+      continue;
+    }
     const contentType = res.headers.get("content-type") ?? "";
-    if (!contentType.includes("text/html") && !contentType.includes("text/markdown")) continue;
+    if (!contentType.includes("text/html") && !contentType.includes("text/markdown")) {
+      if (nextUrl === startUrl) {
+        startError = `Unsupported content-type: ${contentType || "unknown"}`;
+      }
+      continue;
+    }
 
     const raw = await res.text();
-    const parsed = new URL(nextUrl);
+    const parsed = new URL(finalUrl);
     const route = parsed.pathname === "/" ? "/" : parsed.pathname.replace(/\/+$/, "");
     const title = extractHtmlTitle(raw, route === "/" ? originUrl.hostname : route);
     const markdown = contentType.includes("text/markdown") ? raw.trim() : htmlPageToMarkdown(raw, title);
@@ -116,8 +157,8 @@ export async function crawlPublicSite(options: {
       route,
       title,
       markdown,
-      canonicalUrl: nextUrl,
-      sourceRef: nextUrl,
+      canonicalUrl: finalUrl,
+      sourceRef: finalUrl,
       sourceHash: sha256(raw),
       owner: "generated",
     });
@@ -129,6 +170,12 @@ export async function crawlPublicSite(options: {
         }
       }
     }
+  }
+
+  if (docs.length === 0) {
+    throw new Error(
+      `Failed to crawl ${options.siteUrl}: ${startError || "no HTML or Markdown pages were retrieved"}`,
+    );
   }
 
   return docs;
