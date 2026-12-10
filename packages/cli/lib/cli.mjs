@@ -1,4 +1,4 @@
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -210,13 +210,20 @@ export function buildDeployPayload(config, bundle) {
 async function emitDockerArtifacts(cwd, config) {
   const dockerDir = path.join(cwd, ".letter", "docker");
   await mkdir(dockerDir, { recursive: true });
-  const distRel = config.outDir.replace(/\\/g, "/").replace(/^\.\//, "");
+  const absDist = path.resolve(cwd, config.outDir);
+  const relFromCwd = path.relative(cwd, absDist).replace(/\\/g, "/");
+  let copySrc = relFromCwd;
+  if (!relFromCwd || relFromCwd.startsWith("..") || path.isAbsolute(relFromCwd)) {
+    const stagedDist = path.join(dockerDir, "dist");
+    await cp(absDist, stagedDist, { recursive: true, force: true });
+    copySrc = ".letter/docker/dist";
+  }
 
   const serverSource = `import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { createNodeServer } from "@letterstory/agent-site/node";
 
-const distDir = path.resolve(process.env.LETTER_DIST_DIR || ${JSON.stringify(distRel)});
+const distDir = path.resolve(process.env.LETTER_DIST_DIR || "/app/dist");
 const port = Number(process.env.PORT || 4321);
 const host = process.env.HOST || "0.0.0.0";
 
@@ -251,11 +258,11 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=4321
-ENV LETTER_DIST_DIR=/app/${distRel}
+ENV LETTER_DIST_DIR=/app/dist
 
 RUN npm init -y && npm install --omit=dev @letterstory/agent-site
-COPY ${distRel} /app/${distRel}
-COPY .letter/docker/server.mjs /app/server.mjs
+COPY [${JSON.stringify(copySrc)}, "/app/dist"]
+COPY [".letter/docker/server.mjs", "/app/server.mjs"]
 
 EXPOSE 4321
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s CMD wget -qO- "http://127.0.0.1:\${PORT}/healthz" || exit 1
