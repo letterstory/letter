@@ -123,7 +123,7 @@ export function createNextAgentSiteProxy(options: NextProxyOptions): (request: R
         signal: controller.signal,
       });
 
-      if (!upstream.ok && upstream.status !== 304) return null;
+      if (!upstream.ok && upstream.status !== 304 && upstream.status !== 405) return null;
       const outHeaders = new Headers(upstream.headers);
       // fetch() transparently decompresses the response body, so drop stale encoding/length headers.
       outHeaders.delete("content-encoding");
