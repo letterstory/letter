@@ -439,3 +439,98 @@ test("Claude Code and Codex plugin manifests and skills are valid and complete",
   assert.equal(typeof codexMeta.interface?.short_description, "string");
   assert.equal(typeof codexMeta.interface?.default_prompt, "string");
 });
+
+test("review regressions: JSX apostrophes, arrow exports, indentless YAML, recursive OpenAPI arrays, route collisions", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-regressions-"));
+  try {
+    await mkdir(path.join(dir, "app", "about"), { recursive: true });
+    await mkdir(path.join(dir, "app", "index"), { recursive: true });
+    await mkdir(path.join(dir, "docs"), { recursive: true });
+    await mkdir(path.join(dir, "v2"), { recursive: true });
+
+    // 1. Apostrophe in parenthesized JSX without metadata description + helper return + arrow default export
+    await writeFile(
+      path.join(dir, "app", "page.tsx"),
+      `function Badge() { return <span>Beta</span>; }
+export default () => (
+  <main>
+    <h1>Home Page</h1>
+    <p>We're building agent-native sites that don't lose content.</p>
+  </main>
+);
+`,
+      "utf8",
+    );
+
+    // 2. App Router /index route must not overwrite / (pages/index.md)
+    await writeFile(
+      path.join(dir, "app", "index", "page.tsx"),
+      `export default function IndexDirectoryPage() { return <main><h1>Directory Index</h1></main>; }`,
+      "utf8",
+    );
+
+    // 3. OpenAPI with indentless YAML sequence + recursive array schema
+    const indentlessYaml = `openapi: 3.1.0
+info:
+  title: Indentless API
+  version: 1.0.0
+servers:
+- url: https://api.example.com
+paths:
+  /nodes:
+    get:
+      summary: List tree nodes
+      parameters:
+      - name: filter
+        in: query
+        schema:
+          $ref: "#/components/schemas/NodeList"
+      responses:
+        "200":
+          description: OK
+components:
+  schemas:
+    NodeList:
+      type: array
+      items:
+        $ref: "#/components/schemas/NodeList"
+`;
+    await writeFile(path.join(dir, "openapi.yaml"), indentlessYaml, "utf8");
+    await writeFile(
+      path.join(dir, "docs", "openapi.yaml"),
+      `openapi: 3.1.0\ninfo:\n  title: Docs Spec\n  version: 1.0.0\npaths:\n  /ping:\n    get:\n      summary: Ping\n      responses:\n        "200":\n          description: Pong\n`,
+      "utf8",
+    );
+    await writeFile(
+      path.join(dir, "v2", "openapi.yaml"),
+      `openapi: 3.1.0\ninfo:\n  title: V2 Spec\n  version: 2.0.0\npaths:\n  /v2/ping:\n    get:\n      summary: V2 Ping\n      responses:\n        "200":\n          description: Pong\n`,
+      "utf8",
+    );
+
+    const config = resolveConfig({
+      name: "Acme",
+      siteUrl: "https://acme.com",
+      source: "repo",
+      contentDirs: ["app"],
+      openApi: {
+        specPaths: ["openapi.yaml", "docs/openapi.yaml", "v2/openapi.yaml"],
+      },
+    });
+    const bundle = await compileAgentSite({ config, rootDir: dir, writeToDisk: false });
+
+    // Home page extracted cleanly despite apostrophes & helper return, and not overwritten by /index
+    assert.match(bundle.files["pages/index.md"], /# Home Page/);
+    assert.match(bundle.files["pages/index.md"], /We're building agent-native sites/);
+    assert.match(bundle.files["pages/index/index.md"], /# Directory Index/);
+
+    // All three OpenAPI specs kept at distinct routes, with indentless YAML + recursive array handled
+    const apiRoutes = bundle.manifest.pages.filter((p) => p.route.startsWith("/api-reference")).map((p) => p.route);
+    assert.equal(apiRoutes.length, 3);
+    assert.equal(new Set(apiRoutes).size, 3);
+    const rootApi = bundle.manifest.pages.find((p) => p.route === "/api-reference");
+    assert.ok(rootApi);
+    assert.match(bundle.files[rootApi.markdownPath], /### GET \/nodes/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
