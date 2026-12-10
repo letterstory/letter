@@ -119,8 +119,23 @@ async function cmdBuild(cwd) {
   return 0;
 }
 
-async function cmdCheck(cwd) {
+async function cmdCheck(cwd, flags = {}) {
   const config = await loadProjectConfig(cwd);
+  if (flags.offline && config.source === "crawl") {
+    const manifestPath = path.resolve(cwd, config.outDir, "manifest.json");
+    try {
+      const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+      if (!manifest || !Array.isArray(manifest.pages)) {
+        console.error(`Invalid manifest at ${manifestPath}`);
+        return 1;
+      }
+      console.log(`OK (offline): verified ${manifest.pages.length} built page(s) in ${config.outDir}/manifest.json.`);
+      return 0;
+    } catch {
+      console.error(`OFFLINE CHECK FAILED: no built manifest found at ${manifestPath}. Run \`letter build\` first.`);
+      return 1;
+    }
+  }
   const bundle = await compileAgentSite({ config, rootDir: cwd, writeToDisk: false });
   if (bundle.drift.ok) {
     console.log("OK: no source drift or stale curated overrides detected.");
@@ -364,7 +379,7 @@ export async function runCli(argv, cwd = process.cwd()) {
     case "build":
       return cmdBuild(cwd);
     case "check":
-      return cmdCheck(cwd);
+      return cmdCheck(cwd, flags);
     case "test":
       return cmdTest(cwd, positional);
     case "dev":
