@@ -86,7 +86,7 @@ async function cmdInit(cwd, positional, flags) {
   siteUrl: ${JSON.stringify(siteUrl)},
   agentHost: ${JSON.stringify(agentHost)},
   source: ${JSON.stringify(isCrawl ? "crawl" : "repo")},
-  contentDirs: ["docs", "content", "src/content"],
+  contentDirs: ["docs", "content", "src/content", "pages", "src/pages", "app", "src/app"],
   overridesDir: "agent-site",
   outDir: ".letter/dist",
 };

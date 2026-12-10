@@ -1,8 +1,9 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { ResolvedAgentSiteConfig } from "./config.js";
+import type { CustomActionConfig, ResolvedAgentSiteConfig } from "./config.js";
 import { detectSourceDrift, type AgentSiteManifest, type DriftReport, type ManifestPageEntry } from "./drift.js";
 import { crawlPublicSite } from "./sources/crawl.js";
+import { extractOpenApiSources } from "./sources/openapi.js";
 import { loadCuratedOverrides } from "./sources/overrides.js";
 import { extractRepoSources, sha256, type SourceDocument } from "./sources/repo.js";
 
@@ -86,9 +87,26 @@ function splitIntoPassages(doc: SourceDocument, maxChars = 900): PassageRecord[]
   return passages;
 }
 
-function buildDiscoveryFiles(config: ResolvedAgentSiteConfig, pages: ManifestPageEntry[]): Record<string, string> {
+function mergeActionSchemas(
+  configActions: CustomActionConfig[],
+  openApiTools: CustomActionConfig[],
+): Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> {
+  const seen = new Set<string>();
+  const out: Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> = [];
+  for (const a of [...BUILTIN_ACTIONS, ...configActions, ...openApiTools]) {
+    if (seen.has(a.name)) continue;
+    seen.add(a.name);
+    out.push({ name: a.name, description: a.description, inputSchema: a.inputSchema });
+  }
+  return out;
+}
+
+function buildDiscoveryFiles(
+  config: ResolvedAgentSiteConfig,
+  pages: ManifestPageEntry[],
+  actions: Array<{ name: string; description: string; inputSchema: Record<string, unknown> }>,
+): Record<string, string> {
   const agentOrigin = `https://${config.agentHost}`;
-  const actions = [...BUILTIN_ACTIONS, ...config.actions.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }))];
 
   const llmsTxt = [
     `# ${config.name}`,
@@ -254,10 +272,30 @@ export async function compileAgentSite(options: {
   fetchImpl?: typeof fetch;
 }): Promise<CompiledBundle> {
   const { config, rootDir } = options;
-  const primaryDocs =
-    config.source === "repo"
-      ? await extractRepoSources({ rootDir, siteUrl: config.siteUrl, contentDirs: config.contentDirs })
-      : await crawlPublicSite({ siteUrl: config.siteUrl, maxPages: config.maxPages, fetchImpl: options.fetchImpl });
+  let primaryDocs: SourceDocument[];
+  let openApiTools: CustomActionConfig[] = [];
+  if (config.source === "repo") {
+    const repoDocs = await extractRepoSources({
+      rootDir,
+      siteUrl: config.siteUrl,
+      contentDirs: config.contentDirs,
+      openApi: { enabled: false },
+    });
+    const openApiResult = await extractOpenApiSources({
+      rootDir,
+      siteUrl: config.siteUrl,
+      openApi: config.openApi,
+    });
+    const seenRoutes = new Set(repoDocs.map((d) => d.route));
+    primaryDocs = [...repoDocs, ...openApiResult.docs.filter((d) => !seenRoutes.has(d.route))];
+    openApiTools = openApiResult.tools;
+  } else {
+    primaryDocs = await crawlPublicSite({
+      siteUrl: config.siteUrl,
+      maxPages: config.maxPages,
+      fetchImpl: options.fetchImpl,
+    });
+  }
 
   const overrides = await loadCuratedOverrides({
     rootDir,
@@ -303,12 +341,12 @@ export async function compileAgentSite(options: {
     passages.push(...splitIntoPassages(doc));
   }
 
-  const discovery = buildDiscoveryFiles(config, pages);
+  const actions = mergeActionSchemas(config.actions, openApiTools);
+  const discovery = buildDiscoveryFiles(config, pages, actions);
   Object.assign(files, discovery);
   files["index.html"] = buildDirectoryHtml(config, pages);
   files["index/passages.json"] = JSON.stringify(passages, null, 2);
 
-  const actions = [...BUILTIN_ACTIONS, ...config.actions.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }))];
   const bundleHash = sha256(
     Object.keys(files)
       .sort()

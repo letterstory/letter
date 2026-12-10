@@ -16,6 +16,19 @@ export interface CustomActionConfig {
   webhookUrl?: string;
 }
 
+export interface OpenApiConfig {
+  /** Enable OpenAPI 3.x spec discovery in repo mode (default: true). */
+  enabled?: boolean;
+  /** Explicit spec paths relative to rootDir (default: auto-discover openapi.{json,yaml,yml} in root and docs/). */
+  specPaths?: string[];
+  /** Route for the generated Markdown API reference page (default: "/api-reference"). */
+  route?: string;
+  /** Auto-register read-only MCP tool schemas from GET endpoints (default: false). */
+  registerGetTools?: boolean;
+  /** Optional prefix for auto-registered MCP tool names (default: ""). */
+  toolPrefix?: string;
+}
+
 export interface AgentSiteConfig {
   /** Human-readable site/product name. */
   name: string;
@@ -37,6 +50,8 @@ export interface AgentSiteConfig {
   passthroughPrefixes?: string[];
   /** Custom MCP actions exposed alongside built-in `ask` and `send_feedback`. */
   actions?: CustomActionConfig[];
+  /** Optional OpenAPI 3.x extraction and read-only GET MCP tool registration. */
+  openApi?: OpenApiConfig;
   /** Optional BYOK inference configuration. */
   inference?: {
     provider: InferenceProviderName;
@@ -51,6 +66,9 @@ export interface ResolvedAgentSiteConfig extends Required<
     "name" | "siteUrl" | "agentHost" | "source" | "contentDirs" | "overridesDir" | "outDir" | "maxPages" | "passthroughPrefixes" | "actions"
   >
 > {
+  openApi: Required<Pick<OpenApiConfig, "enabled" | "route" | "registerGetTools" | "toolPrefix">> & {
+    specPaths?: string[];
+  };
   inference: NonNullable<AgentSiteConfig["inference"]>;
 }
 
@@ -96,12 +114,21 @@ export function resolveConfig(raw: AgentSiteConfig): ResolvedAgentSiteConfig {
     siteUrl: normalizedSiteUrl,
     agentHost: raw.agentHost?.trim() || defaultAgentHost(normalizedSiteUrl),
     source: raw.source,
-    contentDirs: raw.contentDirs?.length ? raw.contentDirs : ["docs", "content", "src/content", "pages", "app"],
+    contentDirs: raw.contentDirs?.length
+      ? raw.contentDirs
+      : ["docs", "content", "src/content", "pages", "src/pages", "app", "src/app"],
     overridesDir: raw.overridesDir || "agent-site",
     outDir: raw.outDir || ".letter/dist",
     maxPages: raw.maxPages ?? 100,
     passthroughPrefixes: raw.passthroughPrefixes?.length ? raw.passthroughPrefixes : DEFAULT_PASSTHROUGH_PREFIXES,
     actions: raw.actions ?? [],
+    openApi: {
+      enabled: raw.openApi?.enabled ?? true,
+      route: raw.openApi?.route || "/api-reference",
+      registerGetTools: raw.openApi?.registerGetTools ?? false,
+      toolPrefix: raw.openApi?.toolPrefix ?? "",
+      ...(raw.openApi?.specPaths?.length ? { specPaths: raw.openApi.specPaths } : {}),
+    },
     inference: raw.inference ?? { provider: "extractive" },
   };
 }

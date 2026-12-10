@@ -1,0 +1,441 @@
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  compileAgentSite,
+  createAgentSiteHandler,
+  extractRepoSources,
+  parseSimpleYaml,
+  resolveConfig,
+} from "../dist/index.js";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+
+test("extracts Next.js App Router & Pages Router TSX/JSX/MDX with metadata and animated hero spans", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-nextjs-"));
+  try {
+    await mkdir(path.join(dir, "app", "(marketing)"), { recursive: true });
+    await mkdir(path.join(dir, "app", "_components"), { recursive: true });
+    await mkdir(path.join(dir, "app", "blog", "[slug]"), { recursive: true });
+    await mkdir(path.join(dir, "app", "docs"), { recursive: true });
+    await mkdir(path.join(dir, "pages", "api"), { recursive: true });
+
+    // Non-page files that must be ignored
+    await writeFile(
+      path.join(dir, "app", "layout.tsx"),
+      `export default function RootLayout({ children }: { children: React.ReactNode }) { return <html><body>{children}</body></html>; }`,
+      "utf8",
+    );
+    await writeFile(
+      path.join(dir, "app", "_components", "Nav.tsx"),
+      `export function Nav() { return <nav>Internal Nav</nav>; }`,
+      "utf8",
+    );
+    await writeFile(
+      path.join(dir, "app", "blog", "[slug]", "page.tsx"),
+      `export default function BlogPost() { return <article><h1>Dynamic</h1></article>; }`,
+      "utf8",
+    );
+
+    // Next.js App Router page with metadata, animated hero spans, and arrow-function props
+    await writeFile(
+      path.join(dir, "app", "(marketing)", "page.tsx"),
+      `import type { Metadata } from "next";
+import { motion } from "framer-motion";
+
+export const metadata: Metadata = {
+  title: "Acme — Agent Infrastructure",
+  description: "Ship clean Markdown twins and MCP servers directly from your repo.",
+};
+
+export default function HomePage() {
+  return (
+    <main>
+      {/* Hero section */}
+      <section className="hero">
+        <h1 className="text-6xl font-bold">
+          <span className="inline-block">Build</span>{" "}
+          <motion.span initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}>
+            agent-native
+          </motion.span>{" "}
+          <span>websites</span>
+        </h1>
+        <p>Zero scrape loss for modern frameworks.</p>
+        <button onClick={() => console.log("clicked")}>Get Started</button>
+      </section>
+      <section>
+        <h2>Why Acme</h2>
+        <ul>
+          <li>Clean Markdown twins</li>
+          <li>Grounded <strong>/ask</strong> answers</li>
+        </ul>
+        <p>Read the <a href="/docs">documentation</a>.</p>
+      </section>
+    </main>
+  );
+}
+`,
+      "utf8",
+    );
+
+    // Next.js App Router MDX page
+    await writeFile(
+      path.join(dir, "app", "docs", "page.mdx"),
+      `import { Callout } from "../_components/Callout";
+
+export const metadata = {
+  title: "Documentation",
+  description: "Quickstart guide for Acme.",
+};
+
+# Getting Started
+
+Run \`npx @letterstory/letter init\` in your repo.
+`,
+      "utf8",
+    );
+
+    // Next.js Pages Router page + ignored _app and api route
+    await writeFile(
+      path.join(dir, "pages", "_app.tsx"),
+      `export default function App({ Component, pageProps }: any) { return <Component {...pageProps} />; }`,
+      "utf8",
+    );
+    await writeFile(
+      path.join(dir, "pages", "api", "secret.ts"),
+      `export default function handler(_req: any, res: any) { res.status(200).json({ secret: true }); }`,
+      "utf8",
+    );
+    await writeFile(
+      path.join(dir, "pages", "pricing.jsx"),
+      `import Head from "next/head";
+
+export default function PricingPage() {
+  return (
+    <>
+      <Head>
+        <title>Pricing — Acme</title>
+        <meta name="description" content="Free up to 10,000 agent requests per month." />
+      </Head>
+      <main>
+        <h1>Simple Pricing</h1>
+        <p>Start free, then scale with BYOK.</p>
+      </main>
+    </>
+  );
+}
+`,
+      "utf8",
+    );
+
+    const docs = await extractRepoSources({
+      rootDir: dir,
+      siteUrl: "https://acme.com",
+      contentDirs: ["app", "pages"],
+    });
+
+    const routes = docs.map((d) => d.route).sort();
+    assert.deepEqual(routes, ["/", "/docs", "/pricing"]);
+
+    const home = docs.find((d) => d.route === "/");
+    assert.ok(home);
+    assert.equal(home.title, "Acme — Agent Infrastructure");
+    assert.match(home.markdown, /^# Build agent-native websites/m);
+    assert.match(home.markdown, /Ship clean Markdown twins and MCP servers directly from your repo\./);
+    assert.match(home.markdown, /## Why Acme/);
+    assert.match(home.markdown, /- Clean Markdown twins/);
+    assert.match(home.markdown, /- Grounded \*\*\/ask\*\* answers/);
+    assert.match(home.markdown, /\[documentation\]\(\/docs\)/);
+    assert.doesNotMatch(home.markdown, /Hero section/);
+
+    const docsPage = docs.find((d) => d.route === "/docs");
+    assert.ok(docsPage);
+    assert.equal(docsPage.title, "Documentation");
+    assert.doesNotMatch(docsPage.markdown, /import \{ Callout \}/);
+    assert.match(docsPage.markdown, /Quickstart guide for Acme\./);
+
+    const pricing = docs.find((d) => d.route === "/pricing");
+    assert.ok(pricing);
+    assert.equal(pricing.title, "Pricing — Acme");
+    assert.match(pricing.markdown, /Free up to 10,000 agent requests per month\./);
+    assert.match(pricing.markdown, /Start free, then scale with BYOK\./);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("extracts Astro src/pages/*.astro and src/pages/*.md(x) routes", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-astro-"));
+  try {
+    await mkdir(path.join(dir, "src", "pages", "guides"), { recursive: true });
+
+    await writeFile(
+      path.join(dir, "src", "pages", "index.astro"),
+      `---
+import Layout from "../layouts/Layout.astro";
+const title = "Astro Acme";
+const description = "Fast static sites with agent-ready Markdown twins.";
+---
+<Layout title={title}>
+  <main>
+    <h1><span>Welcome</span> <span>to</span> {title}</h1>
+    <p>Zero-JS islands with clean documentation.</p>
+    <ul>
+      <li>Static HTML output</li>
+      <li>Built-in MDX support</li>
+    </ul>
+  </main>
+</Layout>
+`,
+      "utf8",
+    );
+
+    await writeFile(
+      path.join(dir, "src", "pages", "guides", "deploy.md"),
+      `---\ntitle: Deploying Astro\n---\n# Deploying Astro\n\nDeploy to Cloudflare Workers or Letter.\n`,
+      "utf8",
+    );
+
+    const docs = await extractRepoSources({
+      rootDir: dir,
+      siteUrl: "https://astro-acme.com",
+      contentDirs: ["src/pages"],
+    });
+
+    assert.deepEqual(
+      docs.map((d) => d.route).sort(),
+      ["/", "/guides/deploy"],
+    );
+    const home = docs.find((d) => d.route === "/");
+    assert.ok(home);
+    assert.equal(home.title, "Astro Acme");
+    assert.match(home.markdown, /# Welcome to Astro Acme/);
+    assert.match(home.markdown, /Fast static sites with agent-ready Markdown twins\./);
+    assert.match(home.markdown, /- Static HTML output/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("extracts OpenAPI 3.x YAML & JSON specs to Markdown and auto-registers read-only GET MCP tools", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-openapi-"));
+  try {
+    await mkdir(path.join(dir, "docs"), { recursive: true });
+
+    const openApiYaml = `openapi: 3.1.0
+info:
+  title: Acme Developer API
+  version: 2.1.0
+  description: REST API for managing Acme projects and deployments.
+servers:
+  - url: https://api.acme.com/v2
+    description: Production API
+paths:
+  /projects:
+    get:
+      operationId: listProjects
+      summary: List all projects
+      parameters:
+        - $ref: "#/components/parameters/LimitParam"
+        - name: status
+          in: query
+          required: false
+          description: Filter by deployment status
+          schema:
+            type: string
+            enum: [active, archived]
+      responses:
+        "200":
+          description: Paginated list of projects
+    post:
+      operationId: createProject
+      summary: Create a new project
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  description: Project slug
+      responses:
+        "201":
+          description: Project created
+  /projects/{projectId}:
+    get:
+      operationId: getProject
+      summary: Fetch a single project by ID
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          description: Unique project identifier
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Project record
+    delete:
+      operationId: deleteProject
+      summary: Delete a project
+      responses:
+        "204":
+          description: Deleted
+components:
+  parameters:
+    LimitParam:
+      name: limit
+      in: query
+      required: false
+      description: Max items per page
+      schema:
+        type: integer
+        default: 20
+`;
+
+    await writeFile(path.join(dir, "docs", "openapi.yaml"), openApiYaml, "utf8");
+
+    // 1. Default config: generates API reference Markdown, does NOT register MCP tools unless enabled
+    const defaultConfig = resolveConfig({
+      name: "Acme",
+      siteUrl: "https://acme.com",
+      source: "repo",
+    });
+    const defaultBundle = await compileAgentSite({ config: defaultConfig, rootDir: dir, writeToDisk: false });
+    const apiPage = defaultBundle.manifest.pages.find((p) => p.route === "/api-reference");
+    assert.ok(apiPage);
+    assert.equal(apiPage.title, "Acme Developer API");
+    assert.equal(apiPage.sourceRef, "docs/openapi.yaml");
+
+    const apiMd = defaultBundle.files[apiPage.markdownPath];
+    assert.match(apiMd, /# Acme Developer API/);
+    assert.match(apiMd, /### GET \/projects/);
+    assert.match(apiMd, /### POST \/projects/);
+    assert.match(apiMd, /### GET \/projects\/\{projectId\}/);
+    assert.match(apiMd, /`limit` \(query, integer, optional\) — Max items per page/);
+    assert.deepEqual(
+      defaultBundle.manifest.actions.map((a) => a.name),
+      ["ask", "send_feedback"],
+    );
+
+    // 2. With openApi.registerGetTools = true: auto-registers read-only GET tools only
+    const toolsConfig = resolveConfig({
+      name: "Acme",
+      siteUrl: "https://acme.com",
+      source: "repo",
+      openApi: {
+        registerGetTools: true,
+        toolPrefix: "acme_",
+      },
+    });
+    const toolsBundle = await compileAgentSite({ config: toolsConfig, rootDir: dir, writeToDisk: false });
+    const toolNames = toolsBundle.manifest.actions.map((a) => a.name);
+    assert.deepEqual(toolNames, ["ask", "send_feedback", "acme_list_projects", "acme_get_project"]);
+
+    const getProjectTool = toolsBundle.manifest.actions.find((a) => a.name === "acme_get_project");
+    assert.ok(getProjectTool);
+    assert.match(getProjectTool.description, /Read-only GET \/projects\/\{projectId\}/);
+    assert.deepEqual(getProjectTool.inputSchema, {
+      type: "object",
+      properties: {
+        projectId: {
+          type: "string",
+          description: "Unique project identifier",
+          format: "uuid",
+        },
+      },
+      required: ["projectId"],
+    });
+
+    // Verify /mcp tools/list serves the auto-registered read-only GET tools
+    const handler = createAgentSiteHandler({ bundle: toolsBundle });
+    const mcpRes = await handler(
+      new Request("https://letter.acme.com/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      }),
+    );
+    const mcpJson = await mcpRes.json();
+    assert.deepEqual(
+      mcpJson.result.tools.map((t) => t.name),
+      ["ask", "send_feedback", "acme_list_projects", "acme_get_project"],
+    );
+
+    // 3. Also verify root openapi.json discovery works
+    await rm(path.join(dir, "docs", "openapi.yaml"));
+    await writeFile(
+      path.join(dir, "openapi.json"),
+      JSON.stringify({
+        openapi: "3.0.3",
+        info: { title: "JSON Spec API", version: "1.0.0" },
+        paths: {
+          "/health": {
+            get: {
+              summary: "Health check",
+              responses: { "200": { description: "Healthy" } },
+            },
+          },
+        },
+      }),
+      "utf8",
+    );
+    const jsonBundle = await compileAgentSite({ config: toolsConfig, rootDir: dir, writeToDisk: false });
+    assert.ok(jsonBundle.manifest.pages.some((p) => p.route === "/api-reference" && p.title === "JSON Spec API"));
+    assert.ok(jsonBundle.manifest.actions.some((a) => a.name === "acme_get_health"));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("Claude Code and Codex plugin manifests and skills are valid and complete", async () => {
+  // 1. Claude Code plugin manifest
+  const claudeManifestPath = path.join(REPO_ROOT, "plugins", "claude-code", ".claude-plugin", "plugin.json");
+  const claudeManifest = JSON.parse(await readFile(claudeManifestPath, "utf8"));
+  assert.equal(typeof claudeManifest.name, "string");
+  assert.ok(claudeManifest.name.length > 0);
+  assert.match(claudeManifest.version, /^\d+\.\d+\.\d+/);
+  assert.equal(typeof claudeManifest.description, "string");
+  assert.equal(claudeManifest.commands, "./commands");
+
+  const claudeCmdPath = path.join(REPO_ROOT, "plugins", "claude-code", "commands", "agent-site.md");
+  const claudeCmdInfo = await stat(claudeCmdPath);
+  assert.ok(claudeCmdInfo.isFile());
+
+  // 2. Both SKILL.md files have frontmatter and cover required CLI commands + safe Next.js middleware wiring
+  for (const relSkill of ["plugins/claude-code/SKILL.md", "plugins/codex/SKILL.md"]) {
+    const raw = await readFile(path.join(REPO_ROOT, relSkill), "utf8");
+    const fmMatch = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    assert.ok(fmMatch, `${relSkill} must have YAML frontmatter`);
+    const fm = parseSimpleYaml(fmMatch[1]);
+    assert.equal(typeof fm.name, "string", `${relSkill} frontmatter must define name`);
+    assert.equal(typeof fm.description, "string", `${relSkill} frontmatter must define description`);
+
+    for (const requiredToken of [
+      "npx @letterstory/letter init",
+      "npx @letterstory/letter build",
+      "npx @letterstory/letter check",
+      "npx @letterstory/letter deploy",
+      "createNextAgentSiteProxy",
+      "/api",
+      "/auth",
+      "/dashboard",
+    ]) {
+      assert.ok(raw.includes(requiredToken), `${relSkill} must mention ${requiredToken}`);
+    }
+  }
+
+  // 3. Codex agents/openai.yaml metadata manifest
+  const codexMetaRaw = await readFile(path.join(REPO_ROOT, "plugins", "codex", "agents", "openai.yaml"), "utf8");
+  const codexMeta = parseSimpleYaml(codexMetaRaw);
+  assert.equal(typeof codexMeta.interface?.display_name, "string");
+  assert.equal(typeof codexMeta.interface?.short_description, "string");
+  assert.equal(typeof codexMeta.interface?.default_prompt, "string");
+});
