@@ -575,7 +575,7 @@ function findMatchingJsxParen(src: string, openParen: number): number {
  * Finds JSX return expressions inside a TSX/JSX module and renders them to Markdown.
  */
 function extractJsxBodiesFromModule(source: string): string[] {
-  const bodies: string[] = [];
+  const spans: Array<{ start: number; end: number; text: string }> = [];
   const collectByPattern = (re: RegExp) => {
     let m: RegExpExecArray | null;
     while ((m = re.exec(source)) !== null) {
@@ -585,7 +585,7 @@ function extractJsxBodiesFromModule(source: string): string[] {
         if (closeParen !== -1) {
           const candidate = source.slice(afterMatch, closeParen).trim();
           if (candidate.startsWith("<")) {
-            bodies.push(candidate);
+            spans.push({ start: afterMatch, end: closeParen, text: candidate });
             re.lastIndex = closeParen + 1;
           }
         }
@@ -595,12 +595,12 @@ function extractJsxBodiesFromModule(source: string): string[] {
           const parsed = parseTagEnd(source, afterMatch + openMatch[0].length);
           if (parsed) {
             if (parsed.selfClosing) {
-              bodies.push(source.slice(afterMatch, parsed.end + 1));
+              spans.push({ start: afterMatch, end: parsed.end + 1, text: source.slice(afterMatch, parsed.end + 1) });
               re.lastIndex = parsed.end + 1;
             } else {
               const closing = findMatchingCloseTag(source, parsed.end + 1, source.length, openMatch[1]);
               if (closing) {
-                bodies.push(source.slice(afterMatch, closing.closeEnd));
+                spans.push({ start: afterMatch, end: closing.closeEnd, text: source.slice(afterMatch, closing.closeEnd) });
                 re.lastIndex = closing.closeEnd;
               }
             }
@@ -608,7 +608,7 @@ function extractJsxBodiesFromModule(source: string): string[] {
         } else if (source.startsWith("<>", afterMatch)) {
           const closing = findMatchingCloseTag(source, afterMatch + 2, source.length, "");
           if (closing) {
-            bodies.push(source.slice(afterMatch, closing.closeEnd));
+            spans.push({ start: afterMatch, end: closing.closeEnd, text: source.slice(afterMatch, closing.closeEnd) });
             re.lastIndex = closing.closeEnd;
           }
         }
@@ -617,10 +617,17 @@ function extractJsxBodiesFromModule(source: string): string[] {
   };
 
   collectByPattern(/\breturn\s*(?:\(|(?=<))/g);
-  if (bodies.length === 0) {
-    collectByPattern(/=>\s*(?:\(|(?=<))/g);
+  collectByPattern(/=>\s*(?:\(|(?=<))/g);
+
+  // Drop inner spans nested inside an already-captured outer JSX body (e.g. `.map(x => <li/>)`).
+  spans.sort((a, b) => a.start - b.start || b.end - a.end);
+  const topLevel: Array<{ start: number; end: number; text: string }> = [];
+  for (const span of spans) {
+    const prev = topLevel[topLevel.length - 1];
+    if (prev && span.start >= prev.start && span.end <= prev.end) continue;
+    topLevel.push(span);
   }
-  return bodies;
+  return topLevel.map((s) => s.text);
 }
 
 function extractTopLevelStringConsts(source: string): Record<string, string> {
