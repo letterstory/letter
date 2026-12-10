@@ -577,6 +577,7 @@ export async function extractOpenApiSources(options: {
   const candidates = options.openApi?.specPaths?.length ? options.openApi.specPaths : DEFAULT_CANDIDATE_FILES;
   const baseRoute = (options.openApi?.route || "/api-reference").replace(/\/+$/, "") || "/api-reference";
   const seenFiles = new Set<string>();
+  const usedRoutes = new Set<string>();
   const docs: SourceDocument[] = [];
   const tools: CustomActionConfig[] = [];
 
@@ -598,13 +599,22 @@ export async function extractOpenApiSources(options: {
 
     const { title, markdown } = renderOpenApiMarkdown(spec);
     const relRef = path.relative(options.rootDir, absPath).replace(/\\/g, "/");
-    const route =
-      docs.length === 0
-        ? baseRoute
-        : `${baseRoute}/${path
-            .basename(absPath, ext)
-            .replace(/[^a-zA-Z0-9-]+/g, "-")
-            .toLowerCase()}`;
+    let route: string;
+    if (!usedRoutes.has(baseRoute)) {
+      route = baseRoute;
+    } else {
+      const relWithoutExt = relRef.slice(0, relRef.length - ext.length);
+      const slug = relWithoutExt
+        .replace(/[^a-zA-Z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .toLowerCase();
+      route = `${baseRoute}/${slug || "spec"}`;
+      let suffix = 2;
+      while (usedRoutes.has(route)) {
+        route = `${baseRoute}/${slug || "spec"}-${suffix++}`;
+      }
+    }
+    usedRoutes.add(route);
 
     docs.push({
       route,
