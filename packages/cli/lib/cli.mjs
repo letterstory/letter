@@ -93,6 +93,15 @@ async function cmdInit(cwd, positional, flags) {
 `;
 
   const outPath = path.join(cwd, CONFIG_FILE);
+  if (!flags.force) {
+    try {
+      await stat(outPath);
+      console.error(`${CONFIG_FILE} already exists. Pass --force to overwrite.`);
+      return 1;
+    } catch {
+      // File does not exist; safe to create.
+    }
+  }
   await writeFile(outPath, template, "utf8");
   console.log(`Created ${CONFIG_FILE} (source: ${isCrawl ? "crawl" : "repo"}, agentHost: ${agentHost})`);
   return 0;
@@ -146,15 +155,16 @@ async function cmdTest(cwd, positional) {
 
 async function cmdDev(cwd, flags) {
   const port = Number(flags.port || 4321);
+  const host = String(flags.host || "127.0.0.1");
   const config = await loadProjectConfig(cwd);
   const bundle = await compileAgentSite({ config, rootDir: cwd, writeToDisk: true });
   const store = createJsonlEventStore(path.join(cwd, ".letter", "events.jsonl"));
   const server = createNodeServer({ bundle, eventStore: store });
-  await new Promise((resolve) => server.listen(port, resolve));
-  console.log(`Agent Site dev server listening at http://localhost:${port}`);
-  console.log(`  GET  http://localhost:${port}/llms.txt`);
-  console.log(`  GET  http://localhost:${port}/ask?q=hello`);
-  console.log(`  POST http://localhost:${port}/mcp`);
+  await new Promise((resolve) => server.listen(port, host, resolve));
+  console.log(`Agent Site dev server listening at http://${host}:${port}`);
+  console.log(`  GET  http://${host}:${port}/llms.txt`);
+  console.log(`  GET  http://${host}:${port}/ask?q=hello`);
+  console.log(`  POST http://${host}:${port}/mcp`);
   return 0;
 }
 
