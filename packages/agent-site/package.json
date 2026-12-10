@@ -45,6 +45,12 @@
   "engines": {
     "node": ">=20"
   },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/letterstory/letter.git",
+    "directory": "packages/agent-site"
+  },
+  "homepage": "https://github.com/letterstory/letter",
   "publishConfig": {
     "access": "public"
   }

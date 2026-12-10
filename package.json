@@ -1,7 +1,12 @@
 {
-  "name": "agent-site-monorepo",
+  "name": "letter-monorepo",
   "private": true,
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/letterstory/letter.git"
+  },
+  "homepage": "https://github.com/letterstory/letter",
   "workspaces": [
     "packages/*"
   ],

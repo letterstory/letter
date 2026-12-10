@@ -1,0 +1,68 @@
+name: Publish Packages
+
+# Publishes @letterstory/agent-site and @letterstory/letter via npm Trusted Publishing (OIDC).
+# One-time setup on npmjs.com for each package:
+#   Package -> Settings -> Trusted Publisher -> GitHub Actions:
+#     Organization: letterstory
+#     Repository:   letter
+#     Workflow:     publish.yml
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packages/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish-packages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish to npm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Ensure npm supports trusted publishing
+        run: npm install -g npm@11.6.2
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+      - name: Publish @letterstory/agent-site if version is unpublished
+        working-directory: packages/agent-site
+        run: |
+          set -euo pipefail
+          name="$(node -p "require('./package.json').name")"
+          version="$(node -p "require('./package.json').version")"
+          if npm view "${name}@${version}" version >/dev/null 2>&1; then
+            echo "${name}@${version} is already published."
+          else
+            npm publish --access public
+          fi
+
+      - name: Publish @letterstory/letter if version is unpublished
+        working-directory: packages/cli
+        run: |
+          set -euo pipefail
+          name="$(node -p "require('./package.json').name")"
+          version="$(node -p "require('./package.json').version")"
+          if npm view "${name}@${version}" version >/dev/null 2>&1; then
+            echo "${name}@${version} is already published."
+          else
+            npm publish --access public
+          fi
