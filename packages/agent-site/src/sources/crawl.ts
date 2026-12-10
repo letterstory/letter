@@ -78,7 +78,7 @@ const MAX_REDIRECTS = 5;
 
 async function fetchPublicWithSafeRedirects(
   startUrl: string,
-  expectedOrigin: string,
+  expectedHostname: string,
   fetchFn: typeof fetch,
 ): Promise<{ res: Response; finalUrl: string }> {
   let currentUrl = startUrl;
@@ -86,8 +86,8 @@ async function fetchPublicWithSafeRedirects(
     if (!isSafePublicUrl(currentUrl)) {
       throw new Error(`Refusing to follow redirect to non-public URL: ${currentUrl}`);
     }
-    if (new URL(currentUrl).origin !== expectedOrigin) {
-      throw new Error(`Refusing to follow cross-origin redirect to ${currentUrl}`);
+    if (new URL(currentUrl).hostname.toLowerCase() !== expectedHostname.toLowerCase()) {
+      throw new Error(`Refusing to follow cross-host redirect to ${currentUrl}`);
     }
     const res = await fetchFn(currentUrl, {
       headers: { "user-agent": "LetterAgentSiteCompiler/0.1 (+https://letter.dev)" },
@@ -128,7 +128,7 @@ export async function crawlPublicSite(options: {
     let res: Response;
     let finalUrl: string;
     try {
-      const fetched = await fetchPublicWithSafeRedirects(nextUrl, originUrl.origin, fetchFn);
+      const fetched = await fetchPublicWithSafeRedirects(nextUrl, originUrl.hostname, fetchFn);
       res = fetched.res;
       finalUrl = fetched.finalUrl;
     } catch (err) {
