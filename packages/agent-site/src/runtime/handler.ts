@@ -33,6 +33,7 @@ function wantsJson(request: Request): boolean {
 export function createAgentSiteHandler(options: RuntimeHandlerOptions): (request: Request) => Promise<Response> {
   const { bundle, eventStore, synthesizer, actionHandlers } = options;
   const pageByRoute = new Map(bundle.manifest.pages.map((p) => [p.route, p]));
+  const pageByMarkdownPath = new Map(bundle.manifest.pages.map((p) => [p.markdownPath, p]));
 
   return async (request: Request): Promise<Response> => {
     const start = Date.now();
@@ -129,7 +130,7 @@ export function createAgentSiteHandler(options: RuntimeHandlerOptions): (request
     // 4. Explicit Markdown twin (/index.md or /<route>.md)
     if (pathname.endsWith(".md")) {
       const targetRoute = pathname === "/index.md" ? "/" : pathname.slice(0, -3);
-      const entry = pageByRoute.get(targetRoute);
+      const entry = pageByRoute.get(targetRoute) ?? pageByMarkdownPath.get(`pages${pathname}`);
       if (entry && bundle.files[entry.markdownPath] !== undefined) {
         emitRead(200, "markdown");
         return new Response(bundle.files[entry.markdownPath], {
