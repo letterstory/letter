@@ -1,12 +1,15 @@
 #!/usr/bin/env node
-import { runCli } from "../lib/cli.mjs";
+import { main } from "../lib/main.mjs";
 
-runCli(process.argv.slice(2)).then(
-  (code) => {
-    if (typeof code === "number" && code !== 0) process.exit(code);
-  },
-  (err) => {
-    console.error(err instanceof Error ? err.message : String(err));
-    process.exit(1);
-  },
-);
+// `letter | head` closes stdout early; that is not an error. Any other write error is one line, not a trace.
+process.stdout.on("error", (error) => {
+  if (error.code !== "EPIPE") process.stderr.write(`${error.message}\n`);
+  process.exit(error.code === "EPIPE" ? 0 : 1);
+});
+
+try {
+  process.exitCode = await main(process.argv.slice(2));
+} catch (error) {
+  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+  process.exitCode = 1;
+}
