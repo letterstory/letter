@@ -61,7 +61,8 @@ function htmlToMarkdown(html: string): string {
 }
 
 function extractTitle(markdown: string, fallback: string): string {
-  const h1 = markdown.match(/^#\s+(.+)$/m);
+  const withoutCodeFences = markdown.replace(/^[ \t]*```[^\n]*\r?\n[\s\S]*?^[ \t]*```[ \t]*$/gm, "");
+  const h1 = withoutCodeFences.match(/^#\s+(.+)$/m);
   if (h1) return h1[1].trim();
   return fallback;
 }

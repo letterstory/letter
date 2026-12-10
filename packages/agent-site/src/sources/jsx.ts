@@ -493,7 +493,8 @@ function formatTag(lower: string, attrs: string, inner: string): string {
     return `\n\n${"#".repeat(level)} ${singleLine}\n\n`;
   }
   if (lower === "p") {
-    return singleLine ? `\n\n${singleLine}\n\n` : "";
+    const escaped = singleLine.replace(/^(#{1,6}\s+)/, "\\$1");
+    return escaped ? `\n\n${escaped}\n\n` : "";
   }
   if (lower === "li") {
     const cleaned = inner
