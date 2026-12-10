@@ -21,9 +21,10 @@ export interface AskSynthesizer {
 }
 
 const STOP_WORDS = new Set([
-  "a", "an", "and", "are", "as", "at", "be", "by", "do", "does", "for", "from", "how",
-  "in", "is", "it", "of", "on", "or", "that", "the", "this", "to", "what", "when", "where",
-  "which", "who", "why", "with", "you", "your",
+  "a", "about", "an", "and", "are", "as", "at", "be", "by", "can", "could", "do", "does",
+  "for", "from", "had", "has", "have", "how", "in", "is", "it", "many", "me", "much", "of",
+  "on", "or", "should", "tell", "that", "the", "this", "to", "what", "when", "where",
+  "which", "who", "why", "will", "with", "would", "you", "your",
 ]);
 
 function tokenize(text: string): string[] {
@@ -35,27 +36,55 @@ function tokenize(text: string): string[] {
 }
 
 export function retrievePassages(question: string, passages: PassageRecord[], limit = 6): PassageRecord[] {
-  const qTokens = tokenize(question);
+  const qTokens = [...new Set(tokenize(question))];
   if (qTokens.length === 0) return [];
   const qLower = question.toLowerCase();
+  const minMatchedTokens = qTokens.length === 1 ? 1 : Math.max(2, Math.ceil(qTokens.length * 0.5));
 
   const scored = passages
     .map((p) => {
       const hay = `${p.title}\n${p.text}`.toLowerCase();
+      const hayTokens = new Set(tokenize(hay));
+      const titleTokens = new Set(tokenize(p.title));
+      let matchedTokens = 0;
+      let titleMatchedTokens = 0;
       let score = 0;
       for (const tok of qTokens) {
-        if (hay.includes(tok)) score += 2;
-        if (p.title.toLowerCase().includes(tok)) score += 1.5;
+        if (hayTokens.has(tok)) {
+          matchedTokens += 1;
+          score += 2;
+        }
+        if (titleTokens.has(tok)) {
+          titleMatchedTokens += 1;
+          score += 1.5;
+        }
       }
-      if (hay.includes(qLower)) score += 5;
+      const exactPhrase = hay.includes(qLower);
+      if (exactPhrase) score += 5;
       // Curated overrides and signed evidence rank ahead of generated pages on ties.
       if (p.owner === "curated" || p.owner === "evidence") score += 0.5;
-      return { passage: p, score };
+      const strongTitleCoverage = titleMatchedTokens >= 1 && matchedTokens / qTokens.length >= 0.5;
+      return { passage: p, score, matchedTokens, exactPhrase, strongTitleCoverage };
     })
-    .filter((s) => s.score >= 2)
+    .filter((s) => s.exactPhrase || s.matchedTokens >= minMatchedTokens || s.strongTitleCoverage)
     .sort((a, b) => b.score - a.score);
 
   return scored.slice(0, limit).map((s) => s.passage);
+}
+
+function isSynthesizedAnswerGrounded(synthesized: string, passages: PassageRecord[]): boolean {
+  const sourceText = passages.map((p) => `${p.title}\n${p.text}`).join("\n");
+  const sourceTokens = new Set(tokenize(sourceText));
+  const answerTokens = [...new Set(tokenize(synthesized))];
+  if (answerTokens.length === 0) return false;
+
+  // Every numeric claim (prices, limits, versions) in the synthesized answer must appear in sources.
+  const sourceNumbers = new Set((sourceText.match(/\d+(?:[.,]\d+)*/g) ?? []).map((n) => n.replace(/,/g, "")));
+  const answerNumbers = (synthesized.match(/\d+(?:[.,]\d+)*/g) ?? []).map((n) => n.replace(/,/g, ""));
+  if (answerNumbers.some((n) => !sourceNumbers.has(n))) return false;
+
+  const supported = answerTokens.filter((t) => sourceTokens.has(t)).length;
+  return supported / answerTokens.length >= 0.6;
 }
 
 function bestQuote(passage: PassageRecord, question: string): string {
@@ -124,7 +153,7 @@ export async function answerQuestion(options: {
   if (options.synthesizer) {
     try {
       const synthesized = await options.synthesizer(q, hits);
-      if (synthesized && synthesized.trim().length > 0) {
+      if (synthesized && synthesized.trim().length > 0 && isSynthesizedAnswerGrounded(synthesized.trim(), hits)) {
         answer = synthesized.trim();
       }
     } catch {
