@@ -73,15 +73,25 @@ export function retrievePassages(question: string, passages: PassageRecord[], li
   return scored.slice(0, limit).map((s) => s.passage);
 }
 
+function extractSignedNumbers(text: string): string[] {
+  const out: string[] = [];
+  const regex = /(?:^|[^a-z0-9])(-?\d+(?:[.,]\d+)*)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text)) !== null) {
+    out.push(match[1].replace(/,/g, ""));
+  }
+  return out;
+}
+
 function isSynthesizedAnswerGrounded(synthesized: string, passages: PassageRecord[]): boolean {
   const sourceText = passages.map((p) => `${p.title}\n${p.text}`).join("\n");
   const sourceTokens = new Set(tokenize(sourceText));
   const answerTokens = [...new Set(tokenize(synthesized))];
   if (answerTokens.length === 0) return false;
 
-  // Every numeric claim (prices, limits, versions) in the synthesized answer must appear in sources.
-  const sourceNumbers = new Set((sourceText.match(/\d+(?:[.,]\d+)*/g) ?? []).map((n) => n.replace(/,/g, "")));
-  const answerNumbers = (synthesized.match(/\d+(?:[.,]\d+)*/g) ?? []).map((n) => n.replace(/,/g, ""));
+  // Every signed numeric claim (prices, limits, deltas, versions) must appear in sources with the same sign.
+  const sourceNumbers = new Set(extractSignedNumbers(sourceText));
+  const answerNumbers = extractSignedNumbers(synthesized);
   if (answerNumbers.some((n) => !sourceNumbers.has(n))) return false;
 
   const supported = answerTokens.filter((t) => sourceTokens.has(t)).length;
