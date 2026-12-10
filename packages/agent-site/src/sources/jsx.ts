@@ -224,8 +224,15 @@ function extractHeadMetadata(source: string): { title?: string; description?: st
   };
 }
 
+function skipTypeArgs(src: string, start: number): number {
+  if (src[start] !== "<") return start;
+  const end = findMatchingDelimiter(src, start, "<", ">");
+  return end === -1 ? start : end + 1;
+}
+
 function parseTagEnd(src: string, start: number): { end: number; selfClosing: boolean; attrs: string } | null {
-  let i = start;
+  let i = skipTypeArgs(src, start);
+  const attrStart = i;
   while (i < src.length) {
     const ch = src[i];
     if (ch === '"' || ch === "'" || ch === "`") {
@@ -239,10 +246,10 @@ function parseTagEnd(src: string, start: number): { end: number; selfClosing: bo
       continue;
     }
     if (ch === "/" && src[i + 1] === ">") {
-      return { end: i + 1, selfClosing: true, attrs: src.slice(start, i) };
+      return { end: i + 1, selfClosing: true, attrs: src.slice(attrStart, i) };
     }
     if (ch === ">") {
-      return { end: i, selfClosing: false, attrs: src.slice(start, i) };
+      return { end: i, selfClosing: false, attrs: src.slice(attrStart, i) };
     }
     i++;
   }
@@ -310,7 +317,7 @@ function findMatchingCloseTag(src: string, from: number, limit: number, tagName:
         i += 2;
         continue;
       } else {
-        const openMatch = /^<([A-Za-z][A-Za-z0-9_.:-]*)(?=[\s/>]|$)/.exec(src.slice(i, limit));
+        const openMatch = /^<([A-Za-z][A-Za-z0-9_.:-]*)(?=[\s/><]|$)/.exec(src.slice(i, limit));
         if (openMatch) {
           const parsed = parseTagEnd(src, i + openMatch[0].length);
           if (parsed) {
@@ -379,7 +386,7 @@ function renderNodes(src: string, start: number, end: number, ctx: RenderContext
 
     // Opening tag `<Tag ...>`
     if (src[i] === "<" && src[i + 1] !== "/") {
-      const openMatch = /^<([A-Za-z][A-Za-z0-9_.:-]*)(?=[\s/>]|$)/.exec(src.slice(i, end));
+      const openMatch = /^<([A-Za-z][A-Za-z0-9_.:-]*)(?=[\s/><]|$)/.exec(src.slice(i, end));
       if (openMatch) {
         const tagName = openMatch[1];
         const lower = tagName.toLowerCase();
@@ -546,7 +553,7 @@ function parseRootJsxElement(source: string, start: number): { end: number; text
     if (!closing) return null;
     return { end: closing.closeEnd, text: source.slice(start, closing.closeEnd) };
   }
-  const openMatch = /^<([A-Za-z][A-Za-z0-9_.:-]*)(?=[\s/>]|$)/.exec(source.slice(start));
+  const openMatch = /^<([A-Za-z][A-Za-z0-9_.:-]*)(?=[\s/><]|$)/.exec(source.slice(start));
   if (!openMatch) return null;
   const parsed = parseTagEnd(source, start + openMatch[0].length);
   if (!parsed) return null;
