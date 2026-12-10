@@ -101,7 +101,15 @@ export function createNextAgentSiteProxy(options: NextProxyOptions): (request: R
     try {
       const targetUrl = `${origin}${url.pathname}${url.search}`;
       const headers = new Headers();
-      for (const h of ["accept", "content-type", "user-agent", "accept-language"]) {
+      for (const h of [
+        "accept",
+        "content-type",
+        "user-agent",
+        "accept-language",
+        "signature",
+        "signature-input",
+        "signature-agent",
+      ]) {
         const val = request.headers.get(h);
         if (val) headers.set(h, val);
       }

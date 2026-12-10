@@ -13,6 +13,7 @@ export interface PassageRecord {
   title: string;
   canonicalUrl: string;
   owner: "generated" | "curated" | "evidence";
+  sourceHash?: string;
   text: string;
 }
 
@@ -73,6 +74,7 @@ function splitIntoPassages(doc: SourceDocument, maxChars = 900): PassageRecord[]
       title: doc.title,
       canonicalUrl: doc.canonicalUrl,
       owner: doc.owner,
+      sourceHash: doc.sourceHash,
       text,
     });
     buf = "";

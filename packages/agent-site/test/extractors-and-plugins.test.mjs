@@ -4,13 +4,18 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { createHmac } from "node:crypto";
 import {
+  answerQuestion,
   compileAgentSite,
   createAgentSiteHandler,
   extractRepoSources,
   parseSimpleYaml,
   resolveConfig,
+  sha256,
+  signActionWebhook,
 } from "../dist/index.js";
+import { createNextAgentSiteProxy } from "../dist/adapters/next.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
@@ -538,6 +543,102 @@ components:
     const rootApi = bundle.manifest.pages.find((p) => p.route === "/api-reference");
     assert.ok(rootApi);
     assert.match(bundle.files[rootApi.markdownPath], /### GET \/nodes/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("protocol & security contract: /healthz, GET /mcp 405, POST /ask Markdown, citation origin/source_hash, Web Bot Auth headers, signActionWebhook", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-protocol-"));
+  try {
+    await mkdir(path.join(dir, "docs"), { recursive: true });
+    const pricingMd = "# Pricing\n\nStarter plan is free up to 10,000 requests per month.\n";
+    await writeFile(path.join(dir, "docs", "pricing.md"), pricingMd, "utf8");
+
+    const config = resolveConfig({
+      name: "Acme",
+      siteUrl: "https://acme.com",
+      source: "repo",
+      contentDirs: ["docs"],
+    });
+    const bundle = await compileAgentSite({ config, rootDir: dir, writeToDisk: false });
+    const handler = createAgentSiteHandler({ bundle });
+
+    // 1. GET /healthz -> 200 {"ok": true}
+    const healthRes = await handler(new Request("https://letter.acme.com/healthz"));
+    assert.equal(healthRes.status, 200);
+    assert.deepEqual(await healthRes.json(), { ok: true });
+
+    // 2. GET /mcp -> 405 Method Not Allowed with Allow: POST
+    const mcpGetRes = await handler(new Request("https://letter.acme.com/mcp", { method: "GET" }));
+    assert.equal(mcpGetRes.status, 405);
+    assert.equal(mcpGetRes.headers.get("allow"), "POST");
+
+    // 3. POST /ask honors Accept: text/markdown
+    const postMdRes = await handler(
+      new Request("https://letter.acme.com/ask", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "text/markdown",
+        },
+        body: JSON.stringify({ query: { text: "How many requests are included in the Starter plan?" } }),
+      }),
+    );
+    assert.equal(postMdRes.status, 200);
+    assert.match(postMdRes.headers.get("content-type") ?? "", /text\/markdown/);
+    assert.match(await postMdRes.text(), /10,000 requests per month/);
+
+    // 4. Citation includes origin and source_hash
+    const askRes = await answerQuestion({
+      question: "How many requests are included in the Starter plan?",
+      passages: bundle.passages,
+    });
+    assert.equal(askRes.outcome, "answered");
+    assert.equal(askRes.citations[0].origin, "website");
+    assert.equal(askRes.citations[0].source_hash, sha256(pricingMd));
+
+    // 5. Next.js proxy forwards Web Bot Auth headers and strips sensitive auth/cookie headers
+    let forwardedHeaders = null;
+    const proxy = createNextAgentSiteProxy({
+      agentOrigin: "https://letter.acme.com",
+      fetchImpl: async (_url, init) => {
+        forwardedHeaders = new Headers(init?.headers);
+        return new Response("# Pricing", { status: 200, headers: { "content-type": "text/markdown" } });
+      },
+    });
+    const proxyRes = await proxy(
+      new Request("https://acme.com/llms.txt", {
+        headers: {
+          signature: "sig1=:abc123:",
+          "signature-input": 'sig1=("@authority");created=1700000000',
+          "signature-agent": "https://bot.example.com",
+          cookie: "session=secret",
+          authorization: "Bearer secret",
+          "proxy-authorization": "Basic secret",
+          "x-api-key": "sk-secret",
+          "x-forwarded-for": "1.2.3.4",
+        },
+      }),
+    );
+    assert.equal(proxyRes?.status, 200);
+    assert.equal(forwardedHeaders?.get("signature"), "sig1=:abc123:");
+    assert.equal(forwardedHeaders?.get("signature-input"), 'sig1=("@authority");created=1700000000');
+    assert.equal(forwardedHeaders?.get("signature-agent"), "https://bot.example.com");
+    assert.equal(forwardedHeaders?.get("cookie"), null);
+    assert.equal(forwardedHeaders?.get("authorization"), null);
+    assert.equal(forwardedHeaders?.get("proxy-authorization"), null);
+    assert.equal(forwardedHeaders?.get("x-api-key"), null);
+    assert.equal(forwardedHeaders?.get("x-forwarded-for"), null);
+
+    // 6. signActionWebhook deterministic HMAC-SHA256
+    const body = JSON.stringify({ tool: "book_demo", email: "dev@acme.com" });
+    const signed = signActionWebhook(body, "whsec_test", 1700000000);
+    const expectedHex = createHmac("sha256", "whsec_test").update(`1700000000.${body}`, "utf8").digest("hex");
+    assert.deepEqual(signed, {
+      "x-letter-signature": `sha256=${expectedHex}`,
+      "x-letter-timestamp": "1700000000",
+    });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

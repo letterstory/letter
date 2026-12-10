@@ -52,6 +52,20 @@ export function createAgentSiteHandler(options: RuntimeHandlerOptions): (request
       });
     };
 
+    // 0. Health check
+    if (pathname === "/healthz" && (request.method === "GET" || request.method === "HEAD")) {
+      return Response.json(
+        { ok: true },
+        {
+          status: 200,
+          headers: {
+            "x-letter-served": "1",
+            "cache-control": "no-store",
+          },
+        },
+      );
+    }
+
     // 1. Discovery artifacts
     if (pathname in DISCOVERY_CONTENT_TYPES) {
       const fileKey = pathname.replace(/^\//, "");
@@ -100,10 +114,20 @@ export function createAgentSiteHandler(options: RuntimeHandlerOptions): (request
         timestamp: new Date().toISOString(),
       });
 
+      if (wantsMarkdown(request)) {
+        return new Response(result.answer, {
+          status: 200,
+          headers: {
+            "content-type": "text/markdown; charset=utf-8",
+            "x-letter-served": "1",
+            "vary": "Accept",
+          },
+        });
+      }
       if (isPost || wantsJson(request)) {
         return Response.json(formatNlwebResponse(question, result), {
           status: 200,
-          headers: { "x-letter-served": "1" },
+          headers: { "x-letter-served": "1", "vary": "Accept" },
         });
       }
       return new Response(result.answer, {
@@ -111,12 +135,22 @@ export function createAgentSiteHandler(options: RuntimeHandlerOptions): (request
         headers: {
           "content-type": "text/markdown; charset=utf-8",
           "x-letter-served": "1",
+          "vary": "Accept",
         },
       });
     }
 
     // 3. Streamable HTTP /mcp
-    if (pathname === "/mcp" && request.method === "POST") {
+    if (pathname === "/mcp") {
+      if (request.method !== "POST") {
+        return new Response("Method Not Allowed", {
+          status: 405,
+          headers: {
+            allow: "POST",
+            "x-letter-served": "1",
+          },
+        });
+      }
       return handleMcpRequest({
         request,
         manifest: bundle.manifest,

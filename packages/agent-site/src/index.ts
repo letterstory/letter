@@ -48,6 +48,7 @@ export {
 } from "./runtime/ask.js";
 export { handleMcpRequest } from "./runtime/mcp.js";
 export { createAgentSiteHandler, type RuntimeHandlerOptions } from "./runtime/handler.js";
+export { signActionWebhook, type SignedWebhookHeaders } from "./runtime/webhook.js";
 
 export type { EventStore, ReadEvent, ConversationEvent } from "./stores/interface.js";
 export { createJsonlEventStore } from "./stores/jsonl.js";

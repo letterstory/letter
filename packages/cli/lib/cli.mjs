@@ -21,10 +21,10 @@ Usage:
   letter init [url]              Create letter.config.mjs (repo mode or public URL crawl)
   letter build                   Compile .letter/dist (Markdown twins, discovery files, index)
   letter dev [--port 4321]       Run local Agent Site server (/ask, /mcp, Markdown twins)
-  letter deploy [--target ...]   Deploy to Letter (default, zero-auth preview) or self-host target
+  letter deploy [--target ...]   Deploy to Letter (default, zero-auth preview) or self-host (docker, node, worker, vercel)
   letter connect <domain>        Print DNS/CAA setup for a custom domain (e.g. letter.acme.com)
   letter test "<question>"       Test grounded /ask locally against the compiled bundle
-  letter check                   Verify source-hash lineage and flag stale curated overrides
+  letter check [--offline]       Verify source-hash lineage and flag stale curated overrides offline
   letter login --key <ls_...>    Save a Letter API key to ~/.letter/config.json
 `);
 }
@@ -207,10 +207,79 @@ export function buildDeployPayload(config, bundle) {
   };
 }
 
+async function emitDockerArtifacts(cwd, config) {
+  const dockerDir = path.join(cwd, ".letter", "docker");
+  await mkdir(dockerDir, { recursive: true });
+  const distRel = config.outDir.replace(/\\/g, "/").replace(/^\.\//, "");
+
+  const serverSource = `import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import { createNodeServer } from "@letterstory/agent-site/node";
+
+const distDir = path.resolve(process.env.LETTER_DIST_DIR || ${JSON.stringify(distRel)});
+const port = Number(process.env.PORT || 4321);
+const host = process.env.HOST || "0.0.0.0";
+
+async function loadFiles(dir, prefix = "", out = {}) {
+  const entries = await readdir(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    const rel = prefix ? \`\${prefix}/\${entry.name}\` : entry.name;
+    if (entry.isDirectory()) {
+      await loadFiles(full, rel, out);
+    } else {
+      out[rel] = await readFile(full, "utf8");
+    }
+  }
+  return out;
+}
+
+const files = await loadFiles(distDir);
+const manifest = JSON.parse(files["manifest.json"]);
+const passages = JSON.parse(files["index/passages.json"] || "[]");
+const server = createNodeServer({
+  bundle: { manifest, files, passages, drift: { ok: true, staleOverrides: [], missingRoutes: [], changedSources: [] } },
+});
+
+server.listen(port, host, () => {
+  console.log(\`Agent Site listening on http://\${host}:\${port}\`);
+});
+`;
+
+  const dockerfile = `FROM node:22-alpine
+WORKDIR /app
+
+ENV NODE_ENV=production
+ENV PORT=4321
+ENV LETTER_DIST_DIR=/app/${distRel}
+
+RUN npm init -y && npm install --omit=dev @letterstory/agent-site
+COPY ${distRel} /app/${distRel}
+COPY .letter/docker/server.mjs /app/server.mjs
+
+EXPOSE 4321
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s CMD wget -qO- "http://127.0.0.1:\${PORT}/healthz" || exit 1
+CMD ["node", "/app/server.mjs"]
+`;
+
+  const dockerfilePath = path.join(dockerDir, "Dockerfile");
+  const serverPath = path.join(dockerDir, "server.mjs");
+  await writeFile(serverPath, serverSource, "utf8");
+  await writeFile(dockerfilePath, dockerfile, "utf8");
+  return { dockerfilePath, serverPath };
+}
+
 async function cmdDeploy(cwd, flags) {
   const target = String(flags.target || "letter");
   const config = await loadProjectConfig(cwd);
   const bundle = await compileAgentSite({ config, rootDir: cwd, writeToDisk: true });
+
+  if (target === "docker") {
+    const { dockerfilePath } = await emitDockerArtifacts(cwd, config);
+    console.log(`Generated inspectable Docker setup at ${dockerfilePath}`);
+    console.log(`Build & run: docker build -f .letter/docker/Dockerfile -t ${config.agentHost} . && docker run -p 4321:4321 -e PORT=4321 ${config.agentHost}`);
+    return 0;
+  }
 
   if (target !== "letter") {
     console.log(`Bundle ready for self-hosted target "${target}" at ${path.resolve(cwd, config.outDir)}.`);

@@ -6,6 +6,8 @@ export interface Citation {
   canonicalUrl: string;
   quote: string;
   owner: "generated" | "curated" | "evidence";
+  origin: "curated" | "website" | "evidence";
+  source_hash?: string;
 }
 
 export interface AskResult {
@@ -158,6 +160,8 @@ export async function answerQuestion(options: {
     canonicalUrl: p.canonicalUrl,
     quote: bestQuote(p, q),
     owner: p.owner,
+    origin: p.owner === "curated" ? "curated" : p.owner === "evidence" ? "evidence" : "website",
+    ...(p.sourceHash ? { source_hash: p.sourceHash } : {}),
   }));
 
   let answer = citations.map((c) => `${c.quote} (${c.canonicalUrl})`).join("\n\n");
@@ -199,6 +203,8 @@ export function formatNlwebResponse(question: string, result: AskResult): Record
       description: c.quote,
       grounding: {
         owner: c.owner,
+        origin: c.origin,
+        ...(c.source_hash ? { source_hash: c.source_hash } : {}),
         evidence: c.quote,
       },
     })),

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -20,7 +20,13 @@ test("CLI init -> build -> check -> test -> connect end to end", async () => {
     // Refuses to overwrite existing letter.config.mjs without --force
     assert.equal(await runCli(["init", "--url", "https://other.com", "--name", "Other"], dir), 1);
     assert.equal(await runCli(["build"], dir), 0);
-    assert.equal(await runCli(["check"], dir), 0);
+    assert.equal(await runCli(["check", "--offline"], dir), 0);
+    assert.equal(await runCli(["deploy", "--target", "docker"], dir), 0);
+    const dockerfile = await readFile(path.join(dir, ".letter", "docker", "Dockerfile"), "utf8");
+    const serverJs = await readFile(path.join(dir, ".letter", "docker", "server.mjs"), "utf8");
+    assert.match(dockerfile, /ENV PORT=4321/);
+    assert.match(dockerfile, /\/healthz/);
+    assert.match(serverJs, /@letterstory\/agent-site\/node/);
     assert.equal(await runCli(["test", "Is Letter hosting free?"], dir), 0);
     assert.equal(await runCli(["connect", "letter.acme.com"], dir), 0);
   } finally {
