@@ -63,16 +63,23 @@ export function createNextAgentSiteProxy(options: NextProxyOptions): (request: R
       }
       headers.set("x-letter-origin-fetch", "1");
 
+      const reqBody =
+        request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer();
+
       const upstream = await fetchFn(targetUrl, {
         method: request.method,
         headers,
-        body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body,
+        body: reqBody && reqBody.byteLength > 0 ? reqBody : undefined,
         redirect: "manual",
         signal: controller.signal,
       });
 
       if (!upstream.ok && upstream.status !== 304) return null;
       const outHeaders = new Headers(upstream.headers);
+      // fetch() transparently decompresses the response body, so drop stale encoding/length headers.
+      outHeaders.delete("content-encoding");
+      outHeaders.delete("content-length");
+      outHeaders.delete("transfer-encoding");
       outHeaders.set("x-letter-served", "1");
       outHeaders.set("vary", "Accept, Accept-Encoding");
       return new Response(upstream.body, {
