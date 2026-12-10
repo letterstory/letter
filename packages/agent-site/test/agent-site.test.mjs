@@ -4,7 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
+  answerQuestion,
   compileAgentSite,
+  crawlPublicSite,
   createAgentSiteHandler,
   createClickHouseEventStore,
   createJsonlEventStore,
@@ -12,6 +14,7 @@ import {
   sha256,
 } from "../dist/index.js";
 import { createNextAgentSiteProxy } from "../dist/adapters/next.js";
+import { createNodeServer } from "../dist/adapters/node.js";
 
 test("compiles repo sources, detects stale curated overrides, and serves all protocols", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "letter-agent-site-"));
@@ -193,4 +196,115 @@ test("ClickHouse / ObsessionDB EventStore posts JSONEachRow with Bearer auth", a
   assert.match(calls[0].url, /INSERT%20INTO%20letter\.agent_site_reads%20FORMAT%20JSONEachRow/);
   assert.equal(calls[0].headers["authorization"], "Bearer secret-tok");
   assert.equal(JSON.parse(calls[0].body.trim()).host, "letter.acme.com");
+});
+
+test("review regressions: crawl SSRF redirect, empty crawl error, MCP 202, Next POST/gzip, Node 413, grounded ask", async () => {
+  // 1. Crawl blocks redirect to private IP and throws on failed start URL
+  await assert.rejects(
+    crawlPublicSite({
+      siteUrl: "https://acme.com",
+      maxPages: 5,
+      fetchImpl: async () =>
+        new Response(null, { status: 302, headers: { location: "http://127.0.0.1/admin" } }),
+    }),
+    /Failed to crawl https:\/\/acme\.com: Refusing to follow redirect to non-public URL/,
+  );
+
+  await assert.rejects(
+    crawlPublicSite({
+      siteUrl: "https://acme.com",
+      maxPages: 5,
+      fetchImpl: async () => new Response("error", { status: 503, statusText: "Service Unavailable" }),
+    }),
+    /Failed to crawl https:\/\/acme\.com: HTTP 503/,
+  );
+
+  // 2. Next.js proxy forwards POST body and strips content-encoding / content-length
+  let capturedBody = "";
+  const proxy = createNextAgentSiteProxy({
+    agentOrigin: "https://letter.acme.com",
+    fetchImpl: async (_url, init) => {
+      capturedBody = Buffer.from(init?.body ?? new ArrayBuffer(0)).toString("utf8");
+      return new Response('{"ok":true}', {
+        status: 200,
+        headers: {
+          "content-type": "application/json",
+          "content-encoding": "gzip",
+          "content-length": "999",
+        },
+      });
+    },
+  });
+  const proxiedPost = await proxy(
+    new Request("https://acme.com/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" }),
+    }),
+  );
+  assert.equal(proxiedPost?.status, 200);
+  assert.match(capturedBody, /"initialize"/);
+  assert.equal(proxiedPost?.headers.get("content-encoding"), null);
+  assert.equal(proxiedPost?.headers.get("content-length"), null);
+
+  // 3. Grounded /ask rejects single-keyword unrelated overlap and ungrounded synthesizer numbers
+  const passages = [
+    {
+      route: "/docs/pricing",
+      title: "Pricing",
+      canonicalUrl: "https://acme.com/docs/pricing",
+      text: "Acme free tier includes 10,000 requests per month.",
+      owner: "generated",
+    },
+  ];
+  const unrelated = await answerQuestion({
+    question: "Does Acme support HIPAA compliance certification?",
+    passages,
+  });
+  assert.equal(unrelated.outcome, "not_in_sources");
+
+  const hallucinated = await answerQuestion({
+    question: "What does the Acme free tier include?",
+    passages,
+    synthesizer: async () => "Acme costs $999 per month and includes 500 seats.",
+  });
+  assert.equal(hallucinated.outcome, "answered");
+  assert.match(hallucinated.answer, /10,000 requests per month/);
+  assert.doesNotMatch(hallucinated.answer, /\$999/);
+
+  // 4. MCP notifications/initialized returns 202 empty body & Node server rejects oversized POST with 413
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-node-limit-"));
+  try {
+    await mkdir(path.join(dir, "docs"), { recursive: true });
+    await writeFile(path.join(dir, "docs", "pricing.md"), "# Pricing\n\nFree up to 10,000 requests.\n", "utf8");
+    const config = resolveConfig({ name: "Acme", siteUrl: "https://acme.com", source: "repo" });
+    const bundle = await compileAgentSite({ config, rootDir: dir, writeToDisk: false });
+    const handler = createAgentSiteHandler({ bundle });
+
+    const notifRes = await handler(
+      new Request("https://letter.acme.com/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+      }),
+    );
+    assert.equal(notifRes.status, 202);
+    assert.equal(await notifRes.text(), "");
+
+    const server = createNodeServer({ bundle, maxBodyBytes: 32 });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const addr = server.address();
+    try {
+      const tooBig = await fetch(`http://127.0.0.1:${addr.port}/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "x".repeat(128),
+      });
+      assert.equal(tooBig.status, 413);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
