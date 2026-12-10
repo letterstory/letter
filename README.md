@@ -1,2 +1,39 @@
-# letter
-Open-source Agent Site framework and CLI ("Next.js for agents") — Markdown twins, /ask, /mcp, discovery files, and free hosting on Letter
+# Agent Site (`@letterstory/agent-site`)
+
+Open-source framework and CLI for building and hosting agent-native websites — clean Markdown twins, grounded `/ask` Q&A, a Streamable HTTP `/mcp` server, WebMCP tools, and standard discovery files (`llms.txt`, `agents.md`, `openapi.json`, `/.well-known/mcp.json`, `/mcp/server-card`, `/.well-known/ai-catalog.json`, `/.well-known/poppy.json`).
+
+Host anywhere (Cloudflare Workers, Vercel, Node/Docker) with your own LLM key and event store, or run `letter deploy` to host free on Letter (`letter.<domain>`).
+
+## Quickstart
+
+```bash
+# In your site repo (repo-native extraction, zero scrape loss):
+npx @letterstory/letter init
+npx @letterstory/letter build
+npx @letterstory/letter dev
+npx @letterstory/letter deploy          # free Letter hosting (zero-auth preview + claim link)
+
+# Or from any live public URL:
+npx @letterstory/letter init https://acme.com
+npx @letterstory/letter build
+npx @letterstory/letter deploy --target node
+```
+
+## Packages
+
+- **`packages/agent-site` (`@letterstory/agent-site`):** Zero-dependency TypeScript core — config schema, repo/build and public-URL source adapters, anti-drift content-hash compiler, grounded `/ask` + `/mcp` runtime, and subpath adapters (`/next`, `/worker`, `/vercel`, `/node`, `/stores/jsonl`, `/stores/clickhouse`).
+- **`packages/cli` (`@letterstory/letter`):** Standalone zero-dependency ESM CLI exposing the `letter` binary (`init`, `build`, `dev`, `deploy`, `connect`, `test`, `check`, `login`).
+
+## Anti-Drift Contract
+
+1. Each site declares one primary source (`repo` or `crawl`) in `letter.config.mjs`.
+2. Every compiled page records SHA-256 `source_hashes` in `.letter/dist/manifest.json`.
+3. Curated overrides (`agent-site/*.md`) record `based_on_hashes` and are flagged `stale` by `letter check` whenever an underlying source changes — never silently overwritten.
+4. Grounded `/ask` verifies citations against current passage text and refuses unsupported claims.
+
+## Development
+
+```bash
+npm install
+npm test
+```

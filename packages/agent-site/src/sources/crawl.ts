@@ -1,0 +1,135 @@
+import { sha256, type SourceDocument } from "./repo.js";
+
+const BLOCKED_HOST_PATTERNS = [
+  /^localhost$/i,
+  /^127\./,
+  /^10\./,
+  /^192\.168\./,
+  /^169\.254\./,
+  /^172\.(1[6-9]|2\d|3[0-1])\./,
+  /^::1$/,
+  /^fc/i,
+  /^fd/i,
+];
+
+export function isSafePublicUrl(rawUrl: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+  const host = parsed.hostname.toLowerCase();
+  return !BLOCKED_HOST_PATTERNS.some((re) => re.test(host));
+}
+
+function extractHtmlTitle(html: string, fallback: string): string {
+  const m = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  if (m) return m[1].replace(/\s+/g, " ").trim();
+  const h1 = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+  if (h1) return h1[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  return fallback;
+}
+
+function htmlPageToMarkdown(html: string, title: string): string {
+  const mainMatch = html.match(/<main[^>]*>([\s\S]*?)<\/main>/i);
+  const body = mainMatch ? mainMatch[1] : html.replace(/^[\s\S]*?<body[^>]*>/i, "").replace(/<\/body>[\s\S]*$/i, "");
+  const cleaned = body
+    .replace(/<(script|style|noscript|svg|nav|footer)[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, "\n# $1\n")
+    .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, "\n## $1\n")
+    .replace(/<h3[^>]*>([\s\S]*?)<\/h3>/gi, "\n### $1\n")
+    .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, "- $1\n")
+    .replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, "\n$1\n")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  return cleaned.startsWith("# ") ? cleaned : `# ${title}\n\n${cleaned}`;
+}
+
+function extractInternalLinks(html: string, baseUrl: URL): string[] {
+  const links = new Set<string>();
+  const regex = /href=["']([^"'#]+)["']/gi;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(html)) !== null) {
+    try {
+      const u = new URL(match[1], baseUrl);
+      if (u.origin !== baseUrl.origin) continue;
+      if (/\.(png|jpe?g|gif|svg|webp|ico|css|js|pdf|zip|woff2?)$/i.test(u.pathname)) continue;
+      u.search = "";
+      u.hash = "";
+      links.add(u.toString());
+    } catch {
+      // ignore malformed href
+    }
+  }
+  return [...links];
+}
+
+export async function crawlPublicSite(options: {
+  siteUrl: string;
+  maxPages: number;
+  fetchImpl?: typeof fetch;
+}): Promise<SourceDocument[]> {
+  if (!isSafePublicUrl(options.siteUrl)) {
+    throw new Error(`Refusing to crawl non-public URL: ${options.siteUrl}`);
+  }
+  const fetchFn = options.fetchImpl ?? fetch;
+  const originUrl = new URL(options.siteUrl);
+  const queue: string[] = [originUrl.origin + "/"];
+  const visited = new Set<string>();
+  const docs: SourceDocument[] = [];
+
+  while (queue.length > 0 && docs.length < options.maxPages) {
+    const nextUrl = queue.shift()!;
+    if (visited.has(nextUrl) || !isSafePublicUrl(nextUrl)) continue;
+    visited.add(nextUrl);
+
+    let res: Response;
+    try {
+      res = await fetchFn(nextUrl, {
+        headers: { "user-agent": "LetterAgentSiteCompiler/0.1 (+https://letter.dev)" },
+        redirect: "follow",
+      });
+    } catch {
+      continue;
+    }
+    if (!res.ok) continue;
+    const contentType = res.headers.get("content-type") ?? "";
+    if (!contentType.includes("text/html") && !contentType.includes("text/markdown")) continue;
+
+    const raw = await res.text();
+    const parsed = new URL(nextUrl);
+    const route = parsed.pathname === "/" ? "/" : parsed.pathname.replace(/\/+$/, "");
+    const title = extractHtmlTitle(raw, route === "/" ? originUrl.hostname : route);
+    const markdown = contentType.includes("text/markdown") ? raw.trim() : htmlPageToMarkdown(raw, title);
+
+    docs.push({
+      route,
+      title,
+      markdown,
+      canonicalUrl: nextUrl,
+      sourceRef: nextUrl,
+      sourceHash: sha256(raw),
+      owner: "generated",
+    });
+
+    if (contentType.includes("text/html")) {
+      for (const link of extractInternalLinks(raw, parsed)) {
+        if (!visited.has(link) && queue.length + visited.size < options.maxPages * 3) {
+          queue.push(link);
+        }
+      }
+    }
+  }
+
+  return docs;
+}

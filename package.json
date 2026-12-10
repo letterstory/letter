@@ -1,0 +1,17 @@
+{
+  "name": "agent-site-monorepo",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@letterstory/agent-site",
+    "test": "npm run build && npm test --workspaces --if-present",
+    "typecheck": "tsc --noEmit -p packages/agent-site/tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}

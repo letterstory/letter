@@ -1,0 +1,51 @@
+{
+  "name": "@letterstory/agent-site",
+  "version": "0.1.0",
+  "description": "Open-source Agent Site compiler, grounded /ask + /mcp runtime, and edge adapters.",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./next": {
+      "types": "./dist/adapters/next.d.ts",
+      "import": "./dist/adapters/next.js"
+    },
+    "./worker": {
+      "types": "./dist/adapters/worker.d.ts",
+      "import": "./dist/adapters/worker.js"
+    },
+    "./vercel": {
+      "types": "./dist/adapters/vercel.d.ts",
+      "import": "./dist/adapters/vercel.js"
+    },
+    "./node": {
+      "types": "./dist/adapters/node.d.ts",
+      "import": "./dist/adapters/node.js"
+    },
+    "./stores/jsonl": {
+      "types": "./dist/stores/jsonl.d.ts",
+      "import": "./dist/stores/jsonl.js"
+    },
+    "./stores/clickhouse": {
+      "types": "./dist/stores/clickhouse.d.ts",
+      "import": "./dist/stores/clickhouse.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

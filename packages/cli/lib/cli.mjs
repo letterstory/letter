@@ -1,0 +1,252 @@
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  answerQuestion,
+  compileAgentSite,
+  createJsonlEventStore,
+  defaultAgentHost,
+  resolveConfig,
+} from "@letterstory/agent-site";
+import { createNodeServer } from "@letterstory/agent-site/node";
+
+const DEFAULT_API_URL = process.env.LETTER_API_URL || "https://app.letterstory.com";
+const CONFIG_FILE = "letter.config.mjs";
+
+function printHelp() {
+  console.log(`letter — Open-source Agent Site CLI
+
+Usage:
+  letter init [url]              Create letter.config.mjs (repo mode or public URL crawl)
+  letter build                   Compile .letter/dist (Markdown twins, discovery files, index)
+  letter dev [--port 4321]       Run local Agent Site server (/ask, /mcp, Markdown twins)
+  letter deploy [--target ...]   Deploy to Letter (default, zero-auth preview) or self-host target
+  letter connect <domain>        Print DNS/CAA setup for a custom domain (e.g. letter.acme.com)
+  letter test "<question>"       Test grounded /ask locally against the compiled bundle
+  letter check                   Verify source-hash lineage and flag stale curated overrides
+  letter login --key <ls_...>    Save a Letter API key to ~/.letter/config.json
+`);
+}
+
+function parseFlags(args) {
+  const positional = [];
+  const flags = {};
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a.startsWith("--")) {
+      const [k, inlineVal] = a.slice(2).split("=", 2);
+      if (inlineVal !== undefined) {
+        flags[k] = inlineVal;
+      } else if (i + 1 < args.length && !args[i + 1].startsWith("--")) {
+        flags[k] = args[++i];
+      } else {
+        flags[k] = true;
+      }
+    } else {
+      positional.push(a);
+    }
+  }
+  return { positional, flags };
+}
+
+async function loadProjectConfig(cwd) {
+  const configPath = path.join(cwd, CONFIG_FILE);
+  try {
+    await stat(configPath);
+  } catch {
+    throw new Error(`Missing ${CONFIG_FILE} in ${cwd}. Run \`letter init\` first.`);
+  }
+  const mod = await import(`${pathToFileURL(configPath).href}?t=${Date.now()}`);
+  return resolveConfig(mod.default ?? mod.config);
+}
+
+async function readSavedAuth() {
+  if (process.env.LETTER_API_KEY) {
+    return { apiKey: process.env.LETTER_API_KEY, apiUrl: DEFAULT_API_URL };
+  }
+  try {
+    const raw = await readFile(path.join(os.homedir(), ".letter", "config.json"), "utf8");
+    const parsed = JSON.parse(raw);
+    return { apiKey: parsed.apiKey || null, apiUrl: parsed.apiUrl || DEFAULT_API_URL };
+  } catch {
+    return { apiKey: null, apiUrl: DEFAULT_API_URL };
+  }
+}
+
+async function cmdInit(cwd, positional, flags) {
+  const maybeUrl = positional[0];
+  const isCrawl = Boolean(maybeUrl && /^https?:\/\//i.test(maybeUrl));
+  const siteUrl = isCrawl ? new URL(maybeUrl).origin : String(flags.url || "https://example.com");
+  const name = String(flags.name || new URL(siteUrl).hostname.replace(/^www\./, ""));
+  const agentHost = defaultAgentHost(siteUrl);
+
+  const template = `export default {
+  name: ${JSON.stringify(name)},
+  siteUrl: ${JSON.stringify(siteUrl)},
+  agentHost: ${JSON.stringify(agentHost)},
+  source: ${JSON.stringify(isCrawl ? "crawl" : "repo")},
+  contentDirs: ["docs", "content", "src/content"],
+  overridesDir: "agent-site",
+  outDir: ".letter/dist",
+};
+`;
+
+  const outPath = path.join(cwd, CONFIG_FILE);
+  await writeFile(outPath, template, "utf8");
+  console.log(`Created ${CONFIG_FILE} (source: ${isCrawl ? "crawl" : "repo"}, agentHost: ${agentHost})`);
+  return 0;
+}
+
+async function cmdBuild(cwd) {
+  const config = await loadProjectConfig(cwd);
+  const bundle = await compileAgentSite({ config, rootDir: cwd, writeToDisk: true });
+  console.log(
+    `Built ${bundle.manifest.pages.length} page(s) and ${bundle.manifest.discovery.length} discovery files -> ${config.outDir} (hash: ${bundle.manifest.bundleHash.slice(0, 12)})`,
+  );
+  if (bundle.drift.staleOverrides.length > 0) {
+    console.warn(`Warning: ${bundle.drift.staleOverrides.length} curated override(s) are stale. Run \`letter check\`.`);
+  }
+  return 0;
+}
+
+async function cmdCheck(cwd) {
+  const config = await loadProjectConfig(cwd);
+  const bundle = await compileAgentSite({ config, rootDir: cwd, writeToDisk: false });
+  if (bundle.drift.ok) {
+    console.log("OK: no source drift or stale curated overrides detected.");
+    return 0;
+  }
+  for (const s of bundle.drift.staleOverrides) {
+    console.error(
+      `STALE OVERRIDE: ${s.overrideRef} (route ${s.route}) cites ${s.sourceRef} at ${s.recordedHash.slice(0, 8)}, now ${s.currentHash.slice(0, 8)}`,
+    );
+  }
+  for (const r of bundle.drift.missingRoutes) {
+    console.error(`UNBUILT ROUTE: ${r} is not in the last built manifest`);
+  }
+  for (const c of bundle.drift.changedSources) {
+    console.error(`CHANGED SOURCE: ${c} changed since last build`);
+  }
+  return 1;
+}
+
+async function cmdTest(cwd, positional) {
+  const question = positional.join(" ").trim();
+  if (!question) {
+    console.error('Usage: letter test "<question>"');
+    return 1;
+  }
+  const config = await loadProjectConfig(cwd);
+  const bundle = await compileAgentSite({ config, rootDir: cwd, writeToDisk: false });
+  const res = await answerQuestion({ question, passages: bundle.passages });
+  console.log(JSON.stringify(res, null, 2));
+  return res.outcome === "answered" ? 0 : 1;
+}
+
+async function cmdDev(cwd, flags) {
+  const port = Number(flags.port || 4321);
+  const config = await loadProjectConfig(cwd);
+  const bundle = await compileAgentSite({ config, rootDir: cwd, writeToDisk: true });
+  const store = createJsonlEventStore(path.join(cwd, ".letter", "events.jsonl"));
+  const server = createNodeServer({ bundle, eventStore: store });
+  await new Promise((resolve) => server.listen(port, resolve));
+  console.log(`Agent Site dev server listening at http://localhost:${port}`);
+  console.log(`  GET  http://localhost:${port}/llms.txt`);
+  console.log(`  GET  http://localhost:${port}/ask?q=hello`);
+  console.log(`  POST http://localhost:${port}/mcp`);
+  return 0;
+}
+
+async function cmdDeploy(cwd, flags) {
+  const target = String(flags.target || "letter");
+  const config = await loadProjectConfig(cwd);
+  const bundle = await compileAgentSite({ config, rootDir: cwd, writeToDisk: true });
+
+  if (target !== "letter") {
+    console.log(`Bundle ready for self-hosted target "${target}" at ${path.resolve(cwd, config.outDir)}.`);
+    console.log(`Import "@letterstory/agent-site/${target === "cf" ? "worker" : target}" to serve it.`);
+    return 0;
+  }
+
+  const auth = await readSavedAuth();
+  const apiUrl = String(flags.url || auth.apiUrl).replace(/\/+$/, "");
+  const headers = { "content-type": "application/json" };
+  if (auth.apiKey) headers["authorization"] = `Bearer ${auth.apiKey}`;
+
+  const res = await fetch(`${apiUrl}/api/agent-sites/deploy`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      manifest: bundle.manifest,
+      files: bundle.files,
+    }),
+  });
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(`Deploy failed (${res.status}): ${payload.error || res.statusText}`);
+  }
+  console.log(`Deployed: ${payload.url || `https://${config.agentHost}`}`);
+  if (payload.claimUrl) {
+    console.log(`Anonymous preview — claim permanently at: ${payload.claimUrl}`);
+  }
+  return 0;
+}
+
+async function cmdConnect(cwd, positional) {
+  const config = await loadProjectConfig(cwd);
+  const domain = positional[0] || config.agentHost;
+  console.log(`Custom domain setup for ${domain}:`);
+  console.log(`  Record type: CNAME`);
+  console.log(`  Host:        ${domain}`);
+  console.log(`  Target:      cname.letteraq.com`);
+  return 0;
+}
+
+async function cmdLogin(flags) {
+  const apiKey = typeof flags.key === "string" ? flags.key.trim() : "";
+  if (!apiKey) {
+    console.error("Usage: letter login --key <ls_...>");
+    return 1;
+  }
+  const dir = path.join(os.homedir(), ".letter");
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    path.join(dir, "config.json"),
+    JSON.stringify({ apiKey, apiUrl: flags.url || DEFAULT_API_URL }, null, 2),
+    { mode: 0o600 },
+  );
+  console.log("Saved credentials to ~/.letter/config.json");
+  return 0;
+}
+
+export async function runCli(argv, cwd = process.cwd()) {
+  const [cmd, ...rest] = argv;
+  if (!cmd || cmd === "--help" || cmd === "-h") {
+    printHelp();
+    return 0;
+  }
+  const { positional, flags } = parseFlags(rest);
+  switch (cmd) {
+    case "init":
+      return cmdInit(cwd, positional, flags);
+    case "build":
+      return cmdBuild(cwd);
+    case "check":
+      return cmdCheck(cwd);
+    case "test":
+      return cmdTest(cwd, positional);
+    case "dev":
+      return cmdDev(cwd, flags);
+    case "deploy":
+      return cmdDeploy(cwd, flags);
+    case "connect":
+      return cmdConnect(cwd, positional);
+    case "login":
+      return cmdLogin(flags);
+    default:
+      console.error(`Unknown command: ${cmd}`);
+      printHelp();
+      return 1;
+  }
+}
