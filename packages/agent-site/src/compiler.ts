@@ -348,7 +348,7 @@ export async function compileAgentSite(options: {
   const discovery = buildDiscoveryFiles(config, pages, actions);
   Object.assign(files, discovery);
   files["index.html"] = buildDirectoryHtml(config, pages);
-  files["index/passages.json"] = JSON.stringify(passages, null, 2);
+  files["index/passages.json"] = JSON.stringify(passages);
 
   const bundleHash = sha256(
     Object.keys(files)

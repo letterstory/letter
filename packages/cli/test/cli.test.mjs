@@ -89,6 +89,7 @@ test("CLI deploy posts agentSiteBundleSchema payload and formats snake_case prev
     assert.equal(receivedBody.manifest.mcp_tools[0].name, "ask");
     assert.equal(typeof receivedBody.manifest.mcp_tools[0].input_schema, "object");
     assert.equal(typeof receivedBody.files["llms.txt"], "string");
+    assert.equal(receivedBody.files["manifest.json"], undefined);
 
     const output = logs.join("\n");
     assert.match(output, /Deployed: https:\/\/acme-preview\.letteraq\.com/);
