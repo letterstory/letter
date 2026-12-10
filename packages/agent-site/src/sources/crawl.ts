@@ -82,13 +82,19 @@ async function fetchPublicWithSafeRedirects(
   fetchFn: typeof fetch,
 ): Promise<{ res: Response; finalUrl: string }> {
   let currentUrl = startUrl;
+  let requireHttps = new URL(startUrl).protocol === "https:";
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     if (!isSafePublicUrl(currentUrl)) {
       throw new Error(`Refusing to follow redirect to non-public URL: ${currentUrl}`);
     }
-    if (new URL(currentUrl).hostname.toLowerCase() !== expectedHostname.toLowerCase()) {
+    const parsed = new URL(currentUrl);
+    if (parsed.hostname.toLowerCase() !== expectedHostname.toLowerCase()) {
       throw new Error(`Refusing to follow cross-host redirect to ${currentUrl}`);
     }
+    if (requireHttps && parsed.protocol !== "https:") {
+      throw new Error(`Refusing to follow HTTPS-to-HTTP downgrade redirect to ${currentUrl}`);
+    }
+    if (parsed.protocol === "https:") requireHttps = true;
     const res = await fetchFn(currentUrl, {
       headers: { "user-agent": "LetterAgentSiteCompiler/0.1 (+https://letter.dev)" },
       redirect: "manual",
@@ -131,6 +137,7 @@ export async function crawlPublicSite(options: {
       const fetched = await fetchPublicWithSafeRedirects(nextUrl, originUrl.hostname, fetchFn);
       res = fetched.res;
       finalUrl = fetched.finalUrl;
+      visited.add(finalUrl);
     } catch (err) {
       if (nextUrl === startUrl) {
         startError = err instanceof Error ? err.message : String(err);
