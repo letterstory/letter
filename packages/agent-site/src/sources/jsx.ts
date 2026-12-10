@@ -536,6 +536,41 @@ function cleanupMarkdown(raw: string): string {
     .trim();
 }
 
+function findMatchingJsxParen(src: string, openParen: number): number {
+  let depth = 0;
+  let i = openParen;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === "{") {
+      const close = findMatchingDelimiter(src, i, "{", "}");
+      i = close === -1 ? src.length : close + 1;
+      continue;
+    }
+    if (src.startsWith("<!--", i)) {
+      const end = src.indexOf("-->", i + 4);
+      i = end === -1 ? src.length : end + 3;
+      continue;
+    }
+    if (ch === "<" && src[i + 1] !== "/") {
+      const openMatch = /^<([A-Za-z][A-Za-z0-9_.:-]*)(?=[\s/>]|$)/.exec(src.slice(i));
+      if (openMatch) {
+        const parsed = parseTagEnd(src, i + openMatch[0].length);
+        if (parsed) {
+          i = parsed.end + 1;
+          continue;
+        }
+      }
+    }
+    if (ch === "(") depth++;
+    else if (ch === ")") {
+      depth--;
+      if (depth === 0) return i;
+    }
+    i++;
+  }
+  return -1;
+}
+
 /**
  * Finds JSX return expressions inside a TSX/JSX module and renders them to Markdown.
  */
@@ -546,7 +581,7 @@ function extractJsxBodiesFromModule(source: string): string[] {
     while ((m = re.exec(source)) !== null) {
       const afterMatch = m.index + m[0].length;
       if (source[afterMatch - 1] === "(") {
-        const closeParen = findMatchingDelimiter(source, afterMatch - 1, "(", ")");
+        const closeParen = findMatchingJsxParen(source, afterMatch - 1);
         if (closeParen !== -1) {
           const candidate = source.slice(afterMatch, closeParen).trim();
           if (candidate.startsWith("<")) {
