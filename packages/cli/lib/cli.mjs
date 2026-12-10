@@ -168,6 +168,45 @@ async function cmdDev(cwd, flags) {
   return 0;
 }
 
+export function buildDeployPayload(config, bundle) {
+  const domain = new URL(config.siteUrl).hostname;
+  const sourceHashes = {};
+  const overrides = {};
+  for (const page of bundle.manifest.pages) {
+    if (page.sourceHashes) {
+      Object.assign(sourceHashes, page.sourceHashes);
+    }
+    if (page.owner === "curated" || page.basedOnHashes) {
+      overrides[page.route] = {
+        based_on_hashes: page.basedOnHashes ?? {},
+      };
+    }
+  }
+
+  return {
+    domain,
+    manifest: {
+      version: 1,
+      site_domain: domain,
+      source_mode: bundle.manifest.source,
+      source_hashes: sourceHashes,
+      overrides,
+      routes: bundle.manifest.pages.map((p) => ({
+        path: p.route,
+        file: p.markdownPath,
+        canonical_url: p.canonicalUrl,
+        owner: p.owner,
+      })),
+      mcp_tools: bundle.manifest.actions.map((a) => ({
+        name: a.name,
+        description: a.description,
+        input_schema: a.inputSchema,
+      })),
+    },
+    files: bundle.files,
+  };
+}
+
 async function cmdDeploy(cwd, flags) {
   const target = String(flags.target || "letter");
   const config = await loadProjectConfig(cwd);
@@ -187,18 +226,24 @@ async function cmdDeploy(cwd, flags) {
   const res = await fetch(`${apiUrl}/api/agent-sites/deploy`, {
     method: "POST",
     headers,
-    body: JSON.stringify({
-      manifest: bundle.manifest,
-      files: bundle.files,
-    }),
+    body: JSON.stringify(buildDeployPayload(config, bundle)),
   });
   const payload = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(`Deploy failed (${res.status}): ${payload.error || res.statusText}`);
   }
   console.log(`Deployed: ${payload.url || `https://${config.agentHost}`}`);
-  if (payload.claimUrl) {
-    console.log(`Anonymous preview — claim permanently at: ${payload.claimUrl}`);
+  const rawClaimUrl = payload.claim_url || payload.claimUrl;
+  const isApiClaimUrl = typeof rawClaimUrl === "string" && /\/api\//.test(rawClaimUrl);
+  const claimUrl =
+    !isApiClaimUrl && rawClaimUrl
+      ? rawClaimUrl
+      : payload.slug && payload.claim_token
+        ? `${apiUrl}/agent-sites/claim?slug=${encodeURIComponent(payload.slug)}&token=${encodeURIComponent(payload.claim_token)}`
+        : rawClaimUrl || null;
+  if (claimUrl) {
+    const expiryNote = payload.expires_at ? ` (expires ${payload.expires_at})` : "";
+    console.log(`Anonymous preview — claim permanently at: ${claimUrl}${expiryNote}`);
   }
   return 0;
 }
