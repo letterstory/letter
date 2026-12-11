@@ -378,7 +378,7 @@ export async function compileAgentSite(options: {
       owner: doc.owner,
       origin,
       sourceRef: doc.sourceRef,
-      sourceHashes: { [doc.sourceRef]: doc.sourceHash },
+      sourceHashes: doc.sourceHashes ?? { [doc.sourceRef]: doc.sourceHash },
       ...(doc.basedOnHashes ? { basedOnHashes: doc.basedOnHashes } : {}),
       ...(doc.owner === "evidence" || doc.verified !== undefined ? { verified: Boolean(doc.verified) } : {}),
       ...(doc.signedAt ? { signed_at: doc.signedAt } : {}),

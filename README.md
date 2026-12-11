@@ -45,6 +45,12 @@ mkdir -p ~/.agents/skills && cp -r /tmp/letter/plugins/codex ~/.agents/skills/le
 
 Restart Codex, then ask `$letter-agent-site set up an Agent Site for this repo and deploy it`. For one repo only, copy into `.agents/skills/letter-agent-site` there instead.
 
+## Integration Levels (1–3)
+
+- **Level 1 — Hosted Agent Site (default):** Creates `letter.config.mjs`, builds, drift-checks, and deploys the Agent Site to Letter hosting (instant preview at `preview-<id>.letteraq.com`, then `letter.<domain>` after claiming + CNAME). Never touches app middleware or routing.
+- **Level 2 — First-Party Proxy (opt-in):** Wires `createNextAgentSiteProxy` from `@letterstory/agent-site/next` into `middleware.ts` with private-path exclusions so `/llms.txt`, `/agents.md`, `/ask`, `/mcp`, and `.md` twins serve directly on your primary domain (`acme.com`).
+- **Level 3 — CI / Build Hook (opt-in):** Adds `npx @letterstory/letter build && npx @letterstory/letter check && npx @letterstory/letter deploy` to your CI/CD workflow (with `LETTER_API_KEY`) so repo-native content updates automatically on every release.
+
 ## Anti-Drift Contract
 
 1. Each site declares one primary source (`repo` or `crawl`) in `letter.config.mjs`.
