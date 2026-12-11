@@ -51,6 +51,8 @@ export interface ResolvedEvidenceConfig {
 }
 
 export const DEFAULT_EVIDENCE_URL = "https://evidence.letter.dev";
+export const DEFAULT_VISITOR_SCRIPT_URL = "https://lettervisit.com/v.js";
+export const VISITOR_KEY_RE = /^[A-Za-z0-9_-]{8,128}$/;
 
 export interface AgentSiteConfig {
   /** Human-readable site/product name. */
@@ -77,6 +79,8 @@ export interface AgentSiteConfig {
   openApi?: OpenApiConfig;
   /** Optional signed Evidence snapshot overlay. Never called when unconfigured. */
   evidence?: EvidenceConfig;
+  /** Optional Letter visitor public key (`lv_pub_...`) to embed `lettervisit.com/v.js` in compiled HTML. */
+  visitorKey?: string;
   /** Optional BYOK inference configuration. */
   inference?: {
     provider: InferenceProviderName;
@@ -95,6 +99,7 @@ export interface ResolvedAgentSiteConfig extends Required<
     specPaths?: string[];
   };
   evidence?: ResolvedEvidenceConfig;
+  visitorKey?: string;
   inference: NonNullable<AgentSiteConfig["inference"]>;
 }
 
@@ -161,6 +166,15 @@ export function resolveConfig(raw: AgentSiteConfig): ResolvedAgentSiteConfig {
     };
   }
 
+  let visitorKey: string | undefined;
+  if (raw.visitorKey !== undefined) {
+    const trimmedKey = typeof raw.visitorKey === "string" ? raw.visitorKey.trim() : "";
+    if (!VISITOR_KEY_RE.test(trimmedKey)) {
+      throw new Error(`letter.config: invalid visitorKey "${String(raw.visitorKey)}"`);
+    }
+    visitorKey = trimmedKey;
+  }
+
   return {
     name: raw.name.trim(),
     siteUrl: normalizedSiteUrl,
@@ -182,6 +196,7 @@ export function resolveConfig(raw: AgentSiteConfig): ResolvedAgentSiteConfig {
       ...(raw.openApi?.specPaths?.length ? { specPaths: raw.openApi.specPaths } : {}),
     },
     ...(evidence ? { evidence } : {}),
+    ...(visitorKey ? { visitorKey } : {}),
     inference: raw.inference ?? { provider: "extractive" },
   };
 }

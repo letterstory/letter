@@ -1,6 +1,6 @@
-# Agent Site (`@letterstory/agent-site`)
+# Letter (`@letterstory/letter`)
 
-Open-source framework and CLI for building and hosting agent-native websites — clean Markdown twins, grounded `/ask` Q&A, a Streamable HTTP `/mcp` server, WebMCP tools, and standard discovery files (`llms.txt`, `agents.md`, `openapi.json`, `/.well-known/mcp.json`, `/mcp/server-card`, `/.well-known/ai-catalog.json`, `/.well-known/poppy.json`).
+Open-source CLI and Agent Site framework for building and hosting agent-native websites — clean Markdown twins, grounded `/ask` Q&A, a Streamable HTTP `/mcp` server, WebMCP tools, Letter visitor analytics (`lettervisit.com/v.js`), and standard discovery files (`llms.txt`, `agents.md`, `openapi.json`, `/.well-known/mcp.json`, `/mcp/server-card`, `/.well-known/ai-catalog.json`, `/.well-known/poppy.json`).
 
 Host anywhere (Cloudflare Workers, Vercel, Node/Docker) with your own LLM key and event store, or run `letter deploy` to host free on Letter (`letter.<domain>`).
 
@@ -21,8 +21,8 @@ npx @letterstory/letter deploy --target node
 
 ## Packages
 
-- **`packages/agent-site` (`@letterstory/agent-site`):** Zero-dependency TypeScript core — config schema, repo-native extractors (Markdown/MDX, Next.js App & Pages Router, Astro, OpenAPI 3.x + optional read-only `GET` MCP tools), public-URL crawler, anti-drift content-hash compiler, grounded `/ask` + `/mcp` runtime, and subpath adapters (`/next`, `/worker`, `/vercel`, `/node`, `/stores/jsonl`, `/stores/clickhouse`).
 - **`packages/cli` (`@letterstory/letter`):** Standalone zero-dependency ESM CLI exposing the `letter` binary (`init`, `build`, `dev`, `deploy`, `connect`, `test`, `check`, `login`).
+- **`packages/agent-site` (`@letterstory/agent-site`):** Zero-dependency TypeScript core — config schema, repo-native extractors (Markdown/MDX, Next.js App & Pages Router, Astro, OpenAPI 3.x + optional read-only `GET` MCP tools), public-URL crawler, anti-drift content-hash compiler, Letter visitor script loader (`visitorKey`), grounded `/ask` + `/mcp` runtime, and subpath adapters (`/next`, `/worker`, `/vercel`, `/node`, `/stores/jsonl`, `/stores/sqlite`, `/stores/postgres`, `/stores/clickhouse`).
 
 ## Coding Agent Plugins
 

@@ -1,6 +1,11 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { CustomActionConfig, ResolvedAgentSiteConfig } from "./config.js";
+import {
+  DEFAULT_VISITOR_SCRIPT_URL,
+  VISITOR_KEY_RE,
+  type CustomActionConfig,
+  type ResolvedAgentSiteConfig,
+} from "./config.js";
 import { detectSourceDrift, type AgentSiteManifest, type DriftReport, type ManifestPageEntry } from "./drift.js";
 import { crawlPublicSite } from "./sources/crawl.js";
 import { fetchEvidenceSources } from "./sources/evidence.js";
@@ -241,17 +246,59 @@ function buildDiscoveryFiles(
   };
 }
 
+export const VISITORS_TAG_WAIT_MS = 300;
+
+/**
+ * Builds the canonical non-blocking Letter visitor script loader (`lettervisit.com/v.js`)
+ * for inclusion in `<head>`. Matches Letterstory's `visitorsSnippet` contract so site
+ * verification and A/B test pre-paint guards work identically.
+ */
+export function buildVisitorScriptTag(visitorKey: string, scriptUrl = DEFAULT_VISITOR_SCRIPT_URL): string {
+  const key = typeof visitorKey === "string" ? visitorKey.trim() : "";
+  if (!VISITOR_KEY_RE.test(key)) {
+    throw new Error(`Invalid Letter visitor key: "${String(visitorKey)}"`);
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(scriptUrl);
+  } catch {
+    throw new Error(`Invalid Letter visitor script URL: "${scriptUrl}"`);
+  }
+  if (
+    parsed.protocol !== "https:" &&
+    !(parsed.protocol === "http:" && (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "[::1]"))
+  ) {
+    throw new Error(`Refusing insecure visitor script URL: "${scriptUrl}"`);
+  }
+  parsed.searchParams.set("k", key);
+  const src = parsed.toString();
+  const k = JSON.stringify(key);
+  return (
+    `<script>(function(w,d){var h=null;` +
+    `try{var l=w.localStorage,p=JSON.parse(l.getItem("lv:vp:"+${k})||"[]"),` +
+    `q=(location.pathname||"/").replace(/\\/{2,}/g,"/").replace(/(.)\\/+$/,"$1");` +
+    `if(p.indexOf(q)>=0){w.__lvHeld=1;` +
+    `h=d.createElement("style");h.textContent="html{opacity:0!important}";d.head.appendChild(h)}` +
+    `}catch(e){}` +
+    `w.__lvReveal=function(){if(h&&h.parentNode)h.parentNode.removeChild(h);h=null};` +
+    `setTimeout(function(){if(h)w.__lvLate=1;w.__lvReveal()},${VISITORS_TAG_WAIT_MS});` +
+    `var s=d.createElement("script");s.src=${JSON.stringify(src)};s.async=true;s.setAttribute("data-key",${k});` +
+    `s.onerror=w.__lvReveal;d.head.appendChild(s)})(window,document)</script>`
+  );
+}
+
 function buildDirectoryHtml(config: ResolvedAgentSiteConfig, pages: ManifestPageEntry[]): string {
   const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const listItems = pages
     .map((p) => `<li><a href="/${esc(p.markdownPath.replace(/^pages\//, ""))}">${esc(p.title)}</a> (${esc(p.route)})</li>`)
     .join("\n");
+  const visitorScriptLine = config.visitorKey ? `\n${buildVisitorScriptTag(config.visitorKey)}` : "";
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <title>${esc(config.name)} — Agent Site</title>
-<link rel="canonical" href="${esc(config.siteUrl)}">
+<link rel="canonical" href="${esc(config.siteUrl)}">${visitorScriptLine}
 </head>
 <body>
 <h1>${esc(config.name)}</h1>

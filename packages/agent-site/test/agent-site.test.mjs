@@ -372,3 +372,44 @@ test("crawl treats a page's .md alternate and /index as the same page", async ()
   assert.deepEqual(docs.map((d) => d.route).sort(), ["/", "/cli"]);
   assert.deepEqual(fetched.sort(), ["/", "/cli"]);
 });
+
+test("visitorKey embeds Letter visitor script in compiled index.html and validates inputs", async () => {
+  const { buildVisitorScriptTag } = await import("../dist/index.js");
+  const key = "lv_pub_0123456789abcdef01234567";
+  const tag = buildVisitorScriptTag(key);
+  assert.match(tag, /https:\/\/lettervisit\.com\/v\.js\?k=lv_pub_0123456789abcdef01234567/);
+  assert.match(tag, /setAttribute\("data-key","lv_pub_0123456789abcdef01234567"\)/);
+  assert.throws(() => buildVisitorScriptTag("bad<script>"), /Invalid Letter visitor key/);
+  assert.throws(
+    () => resolveConfig({ name: "Acme", siteUrl: "https://acme.com", source: "repo", visitorKey: "bad key!" }),
+    /invalid visitorKey/,
+  );
+
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-visitor-script-"));
+  try {
+    await mkdir(path.join(dir, "docs"), { recursive: true });
+    await writeFile(path.join(dir, "docs", "index.md"), "# Acme\n\nHello.\n", "utf8");
+
+    const withoutKey = await compileAgentSite({
+      config: resolveConfig({ name: "Acme", siteUrl: "https://acme.com", source: "repo", contentDirs: ["docs"] }),
+      rootDir: dir,
+      writeToDisk: false,
+    });
+    assert.doesNotMatch(withoutKey.files["index.html"], /lettervisit\.com\/v\.js/);
+
+    const withKey = await compileAgentSite({
+      config: resolveConfig({
+        name: "Acme",
+        siteUrl: "https://acme.com",
+        source: "repo",
+        contentDirs: ["docs"],
+        visitorKey: key,
+      }),
+      rootDir: dir,
+      writeToDisk: false,
+    });
+    assert.match(withKey.files["index.html"], /<head>[\s\S]*https:\/\/lettervisit\.com\/v\.js\?k=lv_pub_0123456789abcdef01234567[\s\S]*<\/head>/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
