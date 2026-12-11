@@ -41,8 +41,33 @@ function tokenize(text: string): string[] {
     .filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
 }
 
+/** Words a question and a page use for the same thing; each group matches as one term. */
+const SAME_TERM: string[][] = [["cost", "costs", "price", "prices", "pricing", "priced", "fee", "fees"]];
+const TERM_OF = new Map(SAME_TERM.flatMap((group) => group.map((w) => [w, group[0]] as const)));
+
+function terms(text: string): string[] {
+  return tokenize(text).map((w) => TERM_OF.get(w) ?? w);
+}
+
+/**
+ * The question's terms, minus ones on most of the site's pages (usually the brand name), which can't
+ * tell a page that answers from one that doesn't. All are kept when nothing else is left.
+ */
+function questionTerms(question: string, passages: PassageRecord[]): string[] {
+  const qTerms = [...new Set(terms(question))];
+  const routes = new Set(passages.map((p) => p.route));
+  if (qTerms.length < 2 || routes.size < 4) return qTerms;
+  const routesWith = new Map(qTerms.map((t) => [t, new Set<string>()]));
+  for (const p of passages) {
+    const pTerms = new Set(terms(`${p.title}\n${p.text}`));
+    for (const t of qTerms) if (pTerms.has(t)) routesWith.get(t)!.add(p.route);
+  }
+  const telling = qTerms.filter((t) => routesWith.get(t)!.size / routes.size <= 0.6);
+  return telling.length > 0 ? telling : qTerms;
+}
+
 export function retrievePassages(question: string, passages: PassageRecord[], limit = 6): PassageRecord[] {
-  const qTokens = [...new Set(tokenize(question))];
+  const qTokens = questionTerms(question, passages);
   if (qTokens.length === 0) return [];
   const qLower = question.toLowerCase();
   const minMatchedTokens = qTokens.length === 1 ? 1 : Math.max(2, Math.ceil(qTokens.length * 0.5));
@@ -50,8 +75,8 @@ export function retrievePassages(question: string, passages: PassageRecord[], li
   const scored = passages
     .map((p) => {
       const hay = `${p.title}\n${p.text}`.toLowerCase();
-      const hayTokens = new Set(tokenize(hay));
-      const titleTokens = new Set(tokenize(p.title));
+      const hayTokens = new Set(terms(hay));
+      const titleTokens = new Set(terms(p.title));
       let matchedTokens = 0;
       let titleMatchedTokens = 0;
       let score = 0;
@@ -104,19 +129,20 @@ function isSynthesizedAnswerGrounded(synthesized: string, passages: PassageRecor
   return supported / answerTokens.length >= 0.6;
 }
 
-function bestQuote(passage: PassageRecord, question: string): string {
-  const tokens = tokenize(question);
+function bestQuote(passage: PassageRecord, qTerms: string[]): string {
   const lines = passage.text
     .split(/\r?\n/)
     .map((l) => l.replace(/^#+\s*/, "").trim())
-    .filter((l) => l.length > 0);
+    .filter((l) => l.length > 0 && l !== passage.title);
   if (lines.length === 0) return passage.text.slice(0, 220);
 
+  // The line naming the most question terms; between equals, a full sentence over a label or UI text.
   let best = lines[0];
   let bestScore = -1;
   for (const line of lines) {
-    const low = line.toLowerCase();
-    const score = tokens.reduce((acc, t) => acc + (low.includes(t) ? 1 : 0), 0);
+    const lineTerms = new Set(terms(line));
+    const isSentence = line.length >= 40 && /[.!?](\s|$)/.test(line);
+    const score = qTerms.filter((t) => lineTerms.has(t)).length * 2 + (isSentence ? 1 : 0);
     if (score > bestScore) {
       bestScore = score;
       best = line;
@@ -148,6 +174,7 @@ export async function answerQuestion(options: {
   }
 
   const hits = retrievePassages(q, options.passages, 5);
+  const qTerms = questionTerms(q, options.passages);
   if (hits.length === 0) {
     return {
       outcome: "not_in_sources",
@@ -162,7 +189,7 @@ export async function answerQuestion(options: {
     route: p.route,
     title: p.title,
     canonicalUrl: p.canonicalUrl,
-    quote: bestQuote(p, q),
+    quote: bestQuote(p, qTerms),
     owner: p.owner,
     origin: p.origin ?? (p.owner === "curated" ? "curated" : p.owner === "evidence" ? "evidence" : "website"),
     ...(p.sourceHash ? { source_hash: p.sourceHash } : {}),

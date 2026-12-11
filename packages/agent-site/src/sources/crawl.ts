@@ -58,7 +58,48 @@ function extractHtmlTitle(html: string, fallback: string): string {
   return fallback;
 }
 
+const VOID_TAGS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
+
+function isHiddenTag(attrs: string): boolean {
+  for (const m of attrs.matchAll(/([^\s"'=<>/]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/g)) {
+    const name = m[1].toLowerCase();
+    const value = (m[2] ?? "").replace(/^["']|["']$/g, "").toLowerCase();
+    if (name === "hidden" || (name === "aria-hidden" && value === "true")) return true;
+  }
+  return false;
+}
+
+/** Drops elements a reader never sees or hears (`hidden`, `aria-hidden="true"`), with everything inside them. */
+function stripHiddenElements(html: string): string {
+  const openTag = /<([a-z][\w-]*)(\s(?:"[^"]*"|'[^']*'|[^"'>])*)?>/gi;
+  let out = html;
+  let m: RegExpExecArray | null;
+  while ((m = openTag.exec(out)) !== null) {
+    if (!m[2] || !isHiddenTag(m[2])) continue;
+    const tag = m[1].toLowerCase();
+    let end = m.index + m[0].length;
+    if (!VOID_TAGS.has(tag) && !m[0].endsWith("/>")) {
+      const nested = new RegExp(`<(/?)${tag}(?=[\\s/>])[^>]*>`, "gi");
+      nested.lastIndex = end;
+      let depth = 1;
+      let t: RegExpExecArray | null;
+      while ((t = nested.exec(out)) !== null) {
+        if (!t[1] && t[0].endsWith("/>")) continue;
+        depth += t[1] ? -1 : 1;
+        if (depth === 0) {
+          end = t.index + t[0].length;
+          break;
+        }
+      }
+    }
+    out = out.slice(0, m.index) + out.slice(end);
+    openTag.lastIndex = m.index;
+  }
+  return out;
+}
+
 function htmlPageToMarkdown(html: string, title: string): string {
+  html = stripHiddenElements(html.replace(/<!--[\s\S]*?-->|<(script|style|template)\b[^>]*>[\s\S]*?<\/\1>/gi, ""));
   const mainMatch = html.match(/<main[^>]*>([\s\S]*?)<\/main>/i);
   const body = mainMatch ? mainMatch[1] : html.replace(/^[\s\S]*?<body[^>]*>/i, "").replace(/<\/body>[\s\S]*$/i, "");
   const stripped = body.replace(/<(script|style|noscript|svg|nav|footer)[^>]*>[\s\S]*?<\/\1>/gi, "");
