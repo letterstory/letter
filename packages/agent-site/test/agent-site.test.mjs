@@ -372,3 +372,48 @@ test("crawl treats a page's .md alternate and /index as the same page", async ()
   assert.deepEqual(docs.map((d) => d.route).sort(), ["/", "/cli"]);
   assert.deepEqual(fetched.sort(), ["/", "/cli"]);
 });
+
+test("crawl drops hidden and aria-hidden elements with everything inside them", async () => {
+  const docs = await crawlPublicSite({
+    siteUrl: "https://acme.com",
+    maxPages: 1,
+    fetchImpl: async () =>
+      new Response(
+        `<html><head><title>Team</title></head><body><main><p>Our team ships weekly.</p><div aria-hidden="true"><div>Queries 143</div><p>Pause answers</p></div><nav hidden><p>Menu copy</p></nav><p class="hidden-sm">Still shown.</p></main></body></html>`,
+        { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+      ),
+  });
+  assert.match(docs[0].markdown, /Our team ships weekly\.[\s\S]*Still shown\./);
+  assert.doesNotMatch(docs[0].markdown, /Queries 143|Pause answers|Menu copy/);
+
+  const tricky = await crawlPublicSite({
+    siteUrl: "https://acme.com",
+    maxPages: 1,
+    fetchImpl: async () =>
+      new Response(
+        `<html><head><title>List</title></head><body><main><script>const t = '<div hidden>';</script><!-- <p hidden> --><span title="a > b hidden">Tooltip kept.</span><ul><li hidden>Gone<li>Second item kept.</ul><p>Last paragraph kept.</p></main></body></html>`,
+        { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+      ),
+  });
+  assert.match(tricky[0].markdown, /Tooltip kept\.[\s\S]*Second item kept\.[\s\S]*Last paragraph kept\./);
+});
+
+test("ask ignores the brand name every page shares, matches cost to pricing, and quotes a sentence over a title", async () => {
+  const page = (route, title, text) => ({ route, title, canonicalUrl: `https://acme.com${route}`, text, owner: "generated" });
+  const passages = [
+    page("/", "Acme", "# Acme\n\nAcme support desk for teams.\nAcme builds developer infrastructure for agents."),
+    page("/about", "About · Acme", "# About · Acme\n\nAcme was founded in 2020."),
+    page("/blog", "Blog · Acme", "# Blog · Acme\n\nNews from Acme and our support team."),
+    page("/pricing", "Pricing · Acme", "# Pricing · Acme\n\nBook a demo\nPlans start at $100 a month for 10,000 requests."),
+  ];
+  const hipaa = await answerQuestion({ question: "Does Acme support HIPAA?", passages });
+  assert.equal(hipaa.outcome, "not_in_sources");
+
+  const cost = await answerQuestion({ question: "How much does Acme cost?", passages });
+  assert.equal(cost.outcome, "answered");
+  assert.equal(cost.citations[0].route, "/pricing");
+  assert.equal(cost.citations[0].quote, "Plans start at $100 a month for 10,000 requests.");
+
+  const what = await answerQuestion({ question: "What is Acme?", passages });
+  assert.equal(what.outcome, "answered");
+});
