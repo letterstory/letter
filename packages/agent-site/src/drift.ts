@@ -99,7 +99,10 @@ export function detectSourceDrift(options: {
   const primaryHashByRef = new Map<string, string>();
   const currentRoutes = new Set<string>();
   for (const doc of options.primaryDocs) {
-    primaryHashByRef.set(doc.sourceRef, doc.sourceHash);
+    const hashes = doc.sourceHashes ?? { [doc.sourceRef]: doc.sourceHash };
+    for (const [ref, hash] of Object.entries(hashes)) {
+      primaryHashByRef.set(ref, hash);
+    }
     currentRoutes.add(doc.route);
   }
 
@@ -162,8 +165,12 @@ export function detectSourceDrift(options: {
     }
     for (const doc of options.primaryDocs) {
       const prev = prevByRoute.get(doc.route);
-      if (prev && prev.sourceHashes[doc.sourceRef] && prev.sourceHashes[doc.sourceRef] !== doc.sourceHash) {
-        changedSources.push(doc.sourceRef);
+      if (!prev) continue;
+      const hashes = doc.sourceHashes ?? { [doc.sourceRef]: doc.sourceHash };
+      for (const [ref, hash] of Object.entries(hashes)) {
+        if (prev.sourceHashes[ref] && prev.sourceHashes[ref] !== hash) {
+          changedSources.push(ref);
+        }
       }
     }
     if (evidenceFetched) {

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { cleanMdxBody, extractAstroPage, extractNextJsxPage, extractNextMetadata } from "./jsx.js";
+import { cleanMdxBody, extractAstroPage, extractNextJsxPage, extractNextMetadata, parseLocalImports } from "./jsx.js";
 import { extractOpenApiSources, type OpenApiSourceOptions } from "./openapi.js";
 
 export interface SourceDocument {
@@ -14,6 +15,8 @@ export interface SourceDocument {
   sourceRef: string;
   /** SHA-256 of raw source content (or evidenceHash for signed Evidence). */
   sourceHash: string;
+  /** Optional map of all contributing source files (page + imported components) to SHA-256 hashes. */
+  sourceHashes?: Record<string, string>;
   owner: "generated" | "curated" | "evidence";
   /** Provenance origin label for citations and manifest. */
   origin?: "website" | "curated" | "evidence";
@@ -35,21 +38,154 @@ const CONTENT_EXTENSIONS = new Set([".md", ".mdx", ".txt", ".html"]);
 const NEXT_APP_PAGE_FILES = new Set(["page.tsx", "page.jsx", "page.mdx"]);
 const PAGES_ROUTER_EXTENSIONS = new Set([".tsx", ".jsx", ".mdx", ".md", ".astro", ".html", ".txt"]);
 const IGNORED_DIRS = new Set(["node_modules", ".git", ".next", ".letter", "dist", "build", ".vercel", ".astro"]);
+const COMPONENT_EXTENSIONS = [".tsx", ".jsx", ".ts", ".js", ".astro", ".mdx"];
+const MAX_COMPONENT_DEPTH = 3;
+const DEFAULT_PRIVATE_ROUTE_PREFIXES = ["/api", "/auth", "/dashboard", "/admin", "/login", "/oauth", "/invite"];
 
 export function sha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-function stripFrontmatter(raw: string): { title?: string; description?: string; body: string } {
+function stripFrontmatter(raw: string): { title?: string; description?: string; noindex?: boolean; body: string } {
   const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
   if (!match) return { body: raw };
   const fm = match[1];
   const titleMatch = fm.match(/^title:\s*["']?(.+?)["']?\s*$/m);
   const descMatch = fm.match(/^description:\s*["']?(.+?)["']?\s*$/m);
+  const noindexFlag = /^noindex:\s*true\s*$/im.test(fm);
+  const robotsNoindex = /^robots:\s*["']?[^\n]*noindex[^\n]*["']?\s*$/im.test(fm);
   return {
     title: titleMatch?.[1]?.trim(),
     description: descMatch?.[1]?.trim(),
+    ...(noindexFlag || robotsNoindex ? { noindex: true } : {}),
     body: raw.slice(match[0].length),
+  };
+}
+
+function isPrivateAppRoute(route: string): boolean {
+  const normalized = route.toLowerCase();
+  return DEFAULT_PRIVATE_ROUTE_PREFIXES.some(
+    (prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`),
+  );
+}
+
+function resolveLocalModuleFile(specifier: string, fromFile: string, rootDir: string): string | null {
+  const absRoot = path.resolve(rootDir);
+  let realRoot = absRoot;
+  try {
+    realRoot = realpathSync(absRoot);
+  } catch {
+    realRoot = absRoot;
+  }
+  const candidates: string[] = [];
+  if (specifier.startsWith(".")) {
+    candidates.push(path.resolve(path.dirname(fromFile), specifier));
+  } else if (specifier.startsWith("@/") || specifier.startsWith("~/")) {
+    const rest = specifier.slice(2);
+    candidates.push(path.resolve(absRoot, "src", rest));
+    candidates.push(path.resolve(absRoot, rest));
+  } else {
+    return null;
+  }
+
+  const isInside = (p: string, base: string): boolean => p === base || p.startsWith(`${base}${path.sep}`);
+  const tryFile = (p: string): string | null => {
+    if (!isInside(p, absRoot) && !isInside(p, realRoot)) return null;
+    try {
+      if (!existsSync(p) || !statSync(p).isFile()) return null;
+      const realPath = realpathSync(p);
+      if (!isInside(realPath, realRoot)) return null;
+      return realPath;
+    } catch {
+      return null;
+    }
+  };
+
+  for (const base of candidates) {
+    const direct = tryFile(base);
+    if (direct) return direct;
+    for (const ext of COMPONENT_EXTENSIONS) {
+      const withExt = tryFile(`${base}${ext}`);
+      if (withExt) return withExt;
+    }
+    for (const ext of COMPONENT_EXTENSIONS) {
+      const idx = tryFile(path.join(base, `index${ext}`));
+      if (idx) return idx;
+    }
+  }
+  return null;
+}
+
+function makeComponentResolver(options: {
+  currentFile: string;
+  source: string;
+  rootDir: string;
+  depth: number;
+  visited: Set<string>;
+  fileCache: Map<string, string | null>;
+  collectedHashes: Record<string, string>;
+}): (tagName: string) => string | undefined {
+  if (options.depth >= MAX_COMPONENT_DEPTH) return () => undefined;
+  const imports = parseLocalImports(options.source);
+  const resolvedByTag = new Map<string, string | undefined>();
+
+  return (tagName: string): string | undefined => {
+    if (resolvedByTag.has(tagName)) return resolvedByTag.get(tagName);
+    const spec = imports[tagName];
+    if (!spec) {
+      resolvedByTag.set(tagName, undefined);
+      return undefined;
+    }
+    const targetFile = resolveLocalModuleFile(spec, options.currentFile, options.rootDir);
+    if (!targetFile || options.visited.has(targetFile)) {
+      resolvedByTag.set(tagName, undefined);
+      return undefined;
+    }
+    let raw: string | null;
+    if (options.fileCache.has(targetFile)) {
+      raw = options.fileCache.get(targetFile) ?? null;
+    } else {
+      try {
+        raw = readFileSync(targetFile, "utf8");
+      } catch {
+        raw = null;
+      }
+      options.fileCache.set(targetFile, raw);
+    }
+    if (!raw) {
+      resolvedByTag.set(tagName, undefined);
+      return undefined;
+    }
+
+    const nextVisited = new Set(options.visited);
+    nextVisited.add(targetFile);
+    const nestedResolver = makeComponentResolver({
+      currentFile: targetFile,
+      source: raw,
+      rootDir: options.rootDir,
+      depth: options.depth + 1,
+      visited: nextVisited,
+      fileCache: options.fileCache,
+      collectedHashes: options.collectedHashes,
+    });
+
+    const ext = path.extname(targetFile).toLowerCase();
+    let markdown = "";
+    if (ext === ".astro") {
+      markdown = extractAstroPage(raw, { resolveComponent: nestedResolver }).markdown;
+    } else if (ext === ".mdx") {
+      markdown = cleanMdxBody(stripFrontmatter(raw).body);
+    } else {
+      markdown = extractNextJsxPage(raw, { resolveComponent: nestedResolver }).markdown;
+    }
+
+    const trimmed = markdown.trim() || undefined;
+    if (trimmed) {
+      const relRef = path.relative(options.rootDir, targetFile).replace(/\\/g, "/");
+      options.collectedHashes[relRef] = sha256(raw);
+    }
+    resolvedByTag.set(tagName, trimmed);
+    return trimmed;
   };
 }
 
@@ -183,30 +319,59 @@ export async function extractRepoSources(options: {
       ? ""
       : normalizedRelDir;
 
+    const fileCache = new Map<string, string | null>();
     for (const file of files) {
       const relFromDir = path.relative(absDir, file);
       const route = filePathToRoute(relFromDir, dirPrefix, kind);
       if (!route || seenRoutes.has(route)) continue;
+      if ((kind === "next-app" || kind === "pages-or-astro") && isPrivateAppRoute(route)) continue;
 
       const raw = await readFile(file, "utf8");
       const ext = path.extname(file).toLowerCase();
+      const relRef = path.relative(options.rootDir, file).replace(/\\/g, "/");
+      const collectedHashes: Record<string, string> = { [relRef]: sha256(raw) };
 
       let title: string | undefined;
+      let noindex = false;
       let markdown: string;
       if (ext === ".html") {
+        noindex = /<meta\s+[^>]*name=["']robots["'][^>]*content=["'][^"']*noindex[^"']*["'][^>]*>/i.test(raw) ||
+          /<meta\s+[^>]*content=["'][^"']*noindex[^"']*["'][^>]*name=["']robots["'][^>]*>/i.test(raw);
         markdown = htmlToMarkdown(raw);
       } else if (ext === ".tsx" || ext === ".jsx") {
-        const extracted = extractNextJsxPage(raw);
+        const resolveComponent = makeComponentResolver({
+          currentFile: file,
+          source: raw,
+          rootDir: options.rootDir,
+          depth: 0,
+          visited: new Set([file]),
+          fileCache,
+          collectedHashes,
+        });
+        const extracted = extractNextJsxPage(raw, { resolveComponent });
         title = extracted.title;
+        noindex = Boolean(extracted.noindex);
         markdown = extracted.markdown;
       } else if (ext === ".astro") {
-        const extracted = extractAstroPage(raw);
+        const resolveComponent = makeComponentResolver({
+          currentFile: file,
+          source: raw,
+          rootDir: options.rootDir,
+          depth: 0,
+          visited: new Set([file]),
+          fileCache,
+          collectedHashes,
+        });
+        const extracted = extractAstroPage(raw, { resolveComponent });
         title = extracted.title;
+        noindex = Boolean(extracted.noindex);
         markdown = extracted.markdown;
       } else if (ext === ".mdx") {
         const stripped = stripFrontmatter(raw);
-        const nextMeta = extractNextMetadata(stripped.body);
+        const bodyWithoutFences = stripped.body.replace(/```[\s\S]*?```/g, "");
+        const nextMeta = extractNextMetadata(bodyWithoutFences);
         title = stripped.title || nextMeta.title;
+        noindex = Boolean(stripped.noindex || nextMeta.noindex);
         markdown = cleanMdxBody(stripped.body);
         if (stripped.description && !markdown.includes(stripped.description)) {
           markdown = markdown.startsWith("# ")
@@ -216,20 +381,21 @@ export async function extractRepoSources(options: {
       } else {
         const stripped = stripFrontmatter(raw);
         title = stripped.title;
+        noindex = Boolean(stripped.noindex);
         markdown = stripped.body.trim();
       }
-      if (!markdown) continue;
+      if (noindex || !markdown) continue;
 
       seenRoutes.add(route);
       const resolvedTitle = title || extractTitle(markdown, route === "/" ? "Home" : path.basename(route));
-      const relRef = path.relative(options.rootDir, file).replace(/\\/g, "/");
       docs.push({
         route,
         title: resolvedTitle,
         markdown: markdown.startsWith("# ") ? markdown : `# ${resolvedTitle}\n\n${markdown}`,
         canonicalUrl: new URL(route, options.siteUrl).toString(),
         sourceRef: relRef,
-        sourceHash: sha256(raw),
+        sourceHash: collectedHashes[relRef],
+        sourceHashes: collectedHashes,
         owner: "generated",
       });
     }

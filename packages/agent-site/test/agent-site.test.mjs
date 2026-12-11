@@ -413,3 +413,102 @@ test("visitorKey embeds Letter visitor script in compiled index.html and validat
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("repo mode resolves imported local components and skips noindex and private routes", async () => {
+  const { extractRepoSources } = await import("../dist/index.js");
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "letter-repo-components-"));
+  await mkdir(path.join(tmp, "src", "app", "about"), { recursive: true });
+  await mkdir(path.join(tmp, "src", "app", "templates"), { recursive: true });
+  await mkdir(path.join(tmp, "src", "app", "admin"), { recursive: true });
+  await mkdir(path.join(tmp, "src", "components"), { recursive: true });
+
+  await writeFile(
+    path.join(tmp, "src", "components", "Hero.tsx"),
+    `export function Hero() { return <section><h1>Build Agent Sites</h1><p>Fast and grounded.</p></section>; }`,
+  );
+  await writeFile(
+    path.join(tmp, "src", "app", "page.tsx"),
+    `import { Hero } from "@/components/Hero";\nexport default function Home() { return <main><Hero /></main>; }`,
+  );
+  await writeFile(
+    path.join(tmp, "src", "app", "about", "AboutContent.tsx"),
+    `export default function AboutContent() { return <article><h1>About Us</h1><p>We build tools for agents.</p></article>; }`,
+  );
+  await writeFile(
+    path.join(tmp, "src", "app", "about", "page.tsx"),
+    `import AboutContent from "./AboutContent";\nconst DESC = "Company overview.";\nexport const metadata = { title: "About", description: DESC };\nexport default function Page() { return <AboutContent />; }`,
+  );
+  await writeFile(
+    path.join(tmp, "src", "app", "templates", "page.tsx"),
+    `export const metadata = { title: "Templates", robots: { index: false, follow: false } };\nexport default function Templates() { return <main><h1>Staff Only</h1></main>; }`,
+  );
+  await writeFile(
+    path.join(tmp, "src", "app", "admin", "page.tsx"),
+    `export default function Admin() { return <main><h1>Admin Panel</h1></main>; }`,
+  );
+
+  const docs = await extractRepoSources({
+    rootDir: tmp,
+    siteUrl: "https://acme.com",
+    contentDirs: ["src/app"],
+  });
+  const routes = docs.map((d) => d.route).sort();
+  assert.deepEqual(routes, ["/", "/about"]);
+
+  const home = docs.find((d) => d.route === "/");
+  assert.match(home.markdown, /Build Agent Sites/);
+  assert.match(home.markdown, /Fast and grounded\./);
+  assert.ok(home.sourceHashes["src/app/page.tsx"]);
+  assert.ok(home.sourceHashes["src/components/Hero.tsx"]);
+
+  const about = docs.find((d) => d.route === "/about");
+  assert.equal(about.title, "About");
+  assert.match(about.markdown, /Company overview\./);
+  assert.match(about.markdown, /We build tools for agents\./);
+  assert.ok(about.sourceHashes["src/app/about/AboutContent.tsx"]);
+});
+
+test("crawl drops hidden and aria-hidden elements with everything inside them", async () => {
+  const docs = await crawlPublicSite({
+    siteUrl: "https://acme.com",
+    maxPages: 1,
+    fetchImpl: async () =>
+      new Response(
+        `<html><head><title>Team</title></head><body><main><p>Our team ships weekly.</p><div aria-hidden="true"><div>Queries 143</div><p>Pause answers</p></div><nav hidden><p>Menu copy</p></nav><p class="hidden-sm">Still shown.</p></main></body></html>`,
+        { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+      ),
+  });
+  assert.match(docs[0].markdown, /Our team ships weekly\.[\s\S]*Still shown\./);
+  assert.doesNotMatch(docs[0].markdown, /Queries 143|Pause answers|Menu copy/);
+
+  const tricky = await crawlPublicSite({
+    siteUrl: "https://acme.com",
+    maxPages: 1,
+    fetchImpl: async () =>
+      new Response(
+        `<html><head><title>List</title></head><body><main><script>const t = '<div hidden>';</script><!-- <p hidden> --><span title="a > b hidden">Tooltip kept.</span><ul><li hidden>Gone<li>Second item kept.</ul><p>Last paragraph kept.</p></main></body></html>`,
+        { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+      ),
+  });
+  assert.match(tricky[0].markdown, /Tooltip kept\.[\s\S]*Second item kept\.[\s\S]*Last paragraph kept\./);
+});
+
+test("ask ignores the brand name every page shares, matches cost to pricing, and quotes a sentence over a title", async () => {
+  const page = (route, title, text) => ({ route, title, canonicalUrl: `https://acme.com${route}`, text, owner: "generated" });
+  const passages = [
+    page("/", "Acme", "# Acme\n\nAcme support desk for teams.\nAcme builds developer infrastructure for agents."),
+    page("/about", "About · Acme", "# About · Acme\n\nAcme was founded in 2020."),
+    page("/blog", "Blog · Acme", "# Blog · Acme\n\nNews from Acme and our support team."),
+    page("/pricing", "Pricing · Acme", "# Pricing · Acme\n\nBook a demo\nPlans start at $100 a month for 10,000 requests."),
+  ];
+  const hipaa = await answerQuestion({ question: "Does Acme support HIPAA?", passages });
+  assert.equal(hipaa.outcome, "not_in_sources");
+
+  const cost = await answerQuestion({ question: "How much does Acme cost?", passages });
+  assert.equal(cost.outcome, "answered");
+  assert.equal(cost.citations[0].route, "/pricing");
+  assert.equal(cost.citations[0].quote, "Plans start at $100 a month for 10,000 requests.");
+
+  const what = await answerQuestion({ question: "What is Acme?", passages });
+  assert.equal(what.outcome, "answered");
+});

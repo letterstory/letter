@@ -9,7 +9,13 @@ Use this skill when adding an Agent Site (Markdown twins, grounded `/ask`, Strea
 
 Always run the CLI as `npx @letterstory/letter`. Bare `npx letter` is an unrelated package.
 
-## Workflow
+## Integration Levels (1–3)
+
+- **Level 1 — Hosted Agent Site (default):** Run steps 1–6 below (`init -> build -> test -> check -> deploy`) to host on Letter (`preview-<id>.letteraq.com`, then `letter.<domain>` after claiming + CNAME). Never touches app middleware or routing.
+- **Level 2 — First-Party Proxy (opt-in):** Wire `createNextAgentSiteProxy` into `middleware.ts` so `/llms.txt`, `/agents.md`, `/ask`, `/mcp`, and `.md` twins serve directly on the primary domain.
+- **Level 3 — CI / Build Hook (opt-in):** Add `npx @letterstory/letter build && npx @letterstory/letter check && npx @letterstory/letter deploy` to the repo's CI/CD workflow (using `LETTER_API_KEY`) so the Agent Site updates automatically on every release.
+
+## Workflow (Level 1 — Default)
 
 1. **Find the site's production URL and name**
    Read them from the repo: Next.js `metadataBase` or a `SITE` constant in `app/layout.*`, Astro `site` in `astro.config.*`, `homepage` in `package.json`, or the README. If the repo only has a starter placeholder (`example.com`), ask the user for their domain instead of guessing.
@@ -30,8 +36,8 @@ Always run the CLI as `npx @letterstory/letter`. Bare `npx letter` is an unrelat
    npx @letterstory/letter build
    ```
    List what was built: `node -e "for (const p of require('./.letter/dist/manifest.json').pages) console.log(p.route)"`. Compare it with the site's public pages (its sitemap or nav):
-   - Repo mode only reads text written in a page file. Next.js pages built from imported components (often the home page) come out missing. If key pages are missing, switch to crawl mode: `npx @letterstory/letter init https://<your-domain> --force`, then build again.
-   - Repo mode also publishes pages behind sign-in, staff tools and drafts if their files sit under `app/` or `pages/`. If any appear, switch to crawl mode or narrow `contentDirs` before deploying. Everything deployed is public.
+   - Repo mode resolves local imported components and skips `noindex` and standard private/auth routes (`/api`, `/auth`, `/dashboard`, `/admin`, `/login`, `/oauth`, `/invite`).
+   - If key pages are still missing (for example, CMS-driven routes) or any internal/draft route appears, switch to crawl mode (`npx @letterstory/letter init https://<your-domain> --force`) or narrow `contentDirs` before deploying. Everything deployed is public.
 
 4. **Test locally**
    ```bash
@@ -50,8 +56,8 @@ Always run the CLI as `npx @letterstory/letter`. Bare `npx letter` is an unrelat
    ```
    Report the preview URL and claim link to the user. Tell them:
    - The preview lasts 72 hours unless claimed. Don't claim it for them.
-   - On an unclaimed preview, Markdown twins and discovery files work, but `/ask` and `/mcp` return `not_enabled`. Use step 4 to show them working.
-   - `llms.txt`, `agents.md` and `/.well-known/mcp.json` point at `letter.<domain>`, which only resolves after the user claims the site and adds the CNAME that `npx @letterstory/letter connect letter.<domain>` prints.
+   - Markdown twins, discovery files (`llms.txt`, `agents.md`, `/.well-known/mcp.json`), grounded `/ask`, and Streamable HTTP `/mcp` all work immediately on the preview URL.
+   - After claiming, run `npx @letterstory/letter connect letter.<domain>` to attach a custom domain via CNAME.
 
    For self-hosting, pass `--target docker`, `--target node`, `--target worker`, or `--target vercel`.
 
