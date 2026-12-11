@@ -310,6 +310,9 @@ export async function compileAgentSite(options: {
     primaryDocs = [...repoDocs, ...openApiResult.docs.filter((d) => !seenRoutes.has(d.route))];
     openApiTools = openApiResult.tools;
   } else {
+    if (options.offline) {
+      throw new Error("Cannot crawl public site when offline: true; use checkManifestEvidence or run `letter build` first.");
+    }
     primaryDocs = await crawlPublicSite({
       siteUrl: config.siteUrl,
       maxPages: config.maxPages,
