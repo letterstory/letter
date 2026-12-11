@@ -384,6 +384,15 @@ test("visitorKey embeds Letter visitor script in compiled index.html and validat
     () => resolveConfig({ name: "Acme", siteUrl: "https://acme.com", source: "repo", visitorKey: "bad key!" }),
     /invalid visitorKey/,
   );
+  assert.throws(
+    () => buildVisitorScriptTag("ltr_secret_api_key_1234567890"),
+    /Invalid Letter visitor key/,
+  );
+  assert.throws(
+    () => buildVisitorScriptTag("sk_live_secret_token_1234567890"),
+    /Invalid Letter visitor key/,
+  );
+  assert.match(buildVisitorScriptTag("lp_live_0123456789abcdef"), /k=lp_live_0123456789abcdef/);
 
   const dir = await mkdtemp(path.join(os.tmpdir(), "letter-visitor-script-"));
   try {

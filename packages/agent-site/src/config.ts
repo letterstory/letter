@@ -52,7 +52,7 @@ export interface ResolvedEvidenceConfig {
 
 export const DEFAULT_EVIDENCE_URL = "https://evidence.letter.dev";
 export const DEFAULT_VISITOR_SCRIPT_URL = "https://lettervisit.com/v.js";
-export const VISITOR_KEY_RE = /^[A-Za-z0-9_-]{8,128}$/;
+export const VISITOR_KEY_RE = /^(?:lv_pub_|lp_live_)[A-Za-z0-9_-]{8,120}$/;
 
 export interface AgentSiteConfig {
   /** Human-readable site/product name. */
