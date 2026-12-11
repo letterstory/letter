@@ -3,6 +3,7 @@ import path from "node:path";
 import type { CustomActionConfig, ResolvedAgentSiteConfig } from "./config.js";
 import { detectSourceDrift, type AgentSiteManifest, type DriftReport, type ManifestPageEntry } from "./drift.js";
 import { crawlPublicSite } from "./sources/crawl.js";
+import { fetchEvidenceSources } from "./sources/evidence.js";
 import { extractOpenApiSources } from "./sources/openapi.js";
 import { loadCuratedOverrides } from "./sources/overrides.js";
 import { extractRepoSources, sha256, type SourceDocument } from "./sources/repo.js";
@@ -13,7 +14,12 @@ export interface PassageRecord {
   title: string;
   canonicalUrl: string;
   owner: "generated" | "curated" | "evidence";
+  origin?: "website" | "curated" | "evidence";
   sourceHash?: string;
+  evidenceHash?: string;
+  signedAt?: string;
+  expiresAt?: string;
+  verified?: boolean;
   text: string;
 }
 
@@ -68,13 +74,20 @@ function splitIntoPassages(doc: SourceDocument, maxChars = 900): PassageRecord[]
   const flush = () => {
     const text = buf.trim();
     if (!text) return;
+    const origin =
+      doc.origin ?? (doc.owner === "curated" ? "curated" : doc.owner === "evidence" ? "evidence" : "website");
     passages.push({
       id: `${doc.route}#p${idx++}`,
       route: doc.route,
       title: doc.title,
       canonicalUrl: doc.canonicalUrl,
       owner: doc.owner,
+      origin,
       sourceHash: doc.sourceHash,
+      ...(doc.evidenceHash ? { evidenceHash: doc.evidenceHash } : {}),
+      ...(doc.signedAt ? { signedAt: doc.signedAt } : {}),
+      ...(doc.expiresAt ? { expiresAt: doc.expiresAt } : {}),
+      ...(doc.verified !== undefined ? { verified: doc.verified } : {}),
       text,
     });
     buf = "";
@@ -273,6 +286,10 @@ export async function compileAgentSite(options: {
   rootDir: string;
   writeToDisk?: boolean;
   fetchImpl?: typeof fetch;
+  /** Skip all network fetches (including signed Evidence) when true. */
+  offline?: boolean;
+  /** Override Evidence fail-closed signature verification (e.g. false during `letter check`). */
+  failClosedEvidence?: boolean;
 }): Promise<CompiledBundle> {
   const { config, rootDir } = options;
   let primaryDocs: SourceDocument[];
@@ -306,6 +323,16 @@ export async function compileAgentSite(options: {
     siteUrl: config.siteUrl,
   });
 
+  const evidenceDocs: SourceDocument[] =
+    config.evidence && !options.offline
+      ? await fetchEvidenceSources({
+          config: config.evidence,
+          siteUrl: config.siteUrl,
+          fetchImpl: options.fetchImpl,
+          failClosed: options.failClosedEvidence,
+        })
+      : [];
+
   // Load previous manifest (if present) for drift reporting.
   let previousManifest: AgentSiteManifest | null = null;
   const outDirAbs = path.resolve(rootDir, config.outDir);
@@ -316,12 +343,13 @@ export async function compileAgentSite(options: {
     previousManifest = null;
   }
 
-  const drift = detectSourceDrift({ primaryDocs, overrides, previousManifest });
+  const drift = detectSourceDrift({ primaryDocs, overrides, evidenceDocs, previousManifest });
 
-  // Merge: curated overrides win per route, preserving provenance.
+  // Merge: curated overrides beat primary docs, and signed Evidence takes highest trust provenance.
   const mergedByRoute = new Map<string, SourceDocument>();
   for (const doc of primaryDocs) mergedByRoute.set(doc.route, doc);
   for (const ov of overrides) mergedByRoute.set(ov.route, ov);
+  for (const ev of evidenceDocs) mergedByRoute.set(ev.route, ev);
 
   const sortedDocs = [...mergedByRoute.values()].sort((a, b) => a.route.localeCompare(b.route));
   const files: Record<string, string> = {};
@@ -331,15 +359,22 @@ export async function compileAgentSite(options: {
   for (const doc of sortedDocs) {
     const mdPath = routeToMarkdownPath(doc.route);
     files[mdPath] = doc.markdown;
+    const origin =
+      doc.origin ?? (doc.owner === "curated" ? "curated" : doc.owner === "evidence" ? "evidence" : "website");
     pages.push({
       route: doc.route,
       title: doc.title,
       markdownPath: mdPath,
       canonicalUrl: doc.canonicalUrl,
       owner: doc.owner,
+      origin,
       sourceRef: doc.sourceRef,
       sourceHashes: { [doc.sourceRef]: doc.sourceHash },
       ...(doc.basedOnHashes ? { basedOnHashes: doc.basedOnHashes } : {}),
+      ...(doc.owner === "evidence" || doc.verified !== undefined ? { verified: Boolean(doc.verified) } : {}),
+      ...(doc.signedAt ? { signed_at: doc.signedAt } : {}),
+      ...(doc.expiresAt ? { expires_at: doc.expiresAt } : {}),
+      ...(doc.evidenceHash ? { evidence_hash: doc.evidenceHash } : {}),
     });
     passages.push(...splitIntoPassages(doc));
   }

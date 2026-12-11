@@ -10,13 +10,25 @@ export interface SourceDocument {
   title: string;
   markdown: string;
   canonicalUrl: string;
-  /** File path (repo mode) or URL (crawl mode) for lineage tracking. */
+  /** File path (repo mode) or URL (crawl/evidence mode) for lineage tracking. */
   sourceRef: string;
-  /** SHA-256 of raw source content. */
+  /** SHA-256 of raw source content (or evidenceHash for signed Evidence). */
   sourceHash: string;
   owner: "generated" | "curated" | "evidence";
+  /** Provenance origin label for citations and manifest. */
+  origin?: "website" | "curated" | "evidence";
   /** For curated overrides: map of sourceRef -> SHA-256 at the time the override was written. */
   basedOnHashes?: Record<string, string>;
+  /** ISO-8601 timestamp when an Evidence snapshot was signed. */
+  signedAt?: string;
+  /** Optional ISO-8601 expiration timestamp for an Evidence snapshot. */
+  expiresAt?: string;
+  /** SHA-256 hash of the Evidence snapshot payload. */
+  evidenceHash?: string;
+  /** Whether an Evidence snapshot's Ed25519 signature was cryptographically verified. */
+  verified?: boolean;
+  /** True when signature verification failed (recorded when verifySignatures is false or during check). */
+  signatureInvalid?: boolean;
 }
 
 const CONTENT_EXTENSIONS = new Set([".md", ".mdx", ".txt", ".html"]);

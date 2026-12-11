@@ -3,10 +3,13 @@ export {
   resolveConfig,
   defaultAgentHost,
   DEFAULT_PASSTHROUGH_PREFIXES,
+  DEFAULT_EVIDENCE_URL,
   type AgentSiteConfig,
   type ResolvedAgentSiteConfig,
   type CustomActionConfig,
   type OpenApiConfig,
+  type EvidenceConfig,
+  type ResolvedEvidenceConfig,
   type SourceMode,
   type InferenceProviderName,
 } from "./config.js";
@@ -14,13 +17,24 @@ export {
 export { compileAgentSite, type CompiledBundle, type PassageRecord } from "./compiler.js";
 export {
   detectSourceDrift,
+  checkManifestEvidence,
   type AgentSiteManifest,
   type ManifestPageEntry,
   type DriftReport,
   type StaleOverrideFinding,
+  type EvidenceCheckFinding,
 } from "./drift.js";
 
 export { extractRepoSources, sha256, type SourceDocument } from "./sources/repo.js";
+export {
+  fetchEvidenceSources,
+  verifyEvidenceSignature,
+  canonicalizeEvidencePayload,
+  parseEd25519PublicKey,
+  EvidenceVerificationError,
+  type EvidenceSnapshot,
+  type EvidenceDocument,
+} from "./sources/evidence.js";
 export {
   extractNextJsxPage,
   extractNextMetadata,

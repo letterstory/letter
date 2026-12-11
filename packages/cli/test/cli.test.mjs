@@ -103,3 +103,89 @@ test("CLI deploy posts agentSiteBundleSchema payload and formats snake_case prev
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("CLI check --offline stays 100% offline with evidence configured and flags expired manifest Evidence", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-evidence-offline-"));
+  const origFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = async () => {
+    fetchCalls += 1;
+    throw new Error("letter check --offline must not call fetch");
+  };
+
+  try {
+    await mkdir(path.join(dir, "docs"), { recursive: true });
+    await mkdir(path.join(dir, ".letter", "dist"), { recursive: true });
+    await writeFile(path.join(dir, "docs", "index.md"), "# Acme\n\nHome page.\n", "utf8");
+    await writeFile(
+      path.join(dir, "letter.config.mjs"),
+      `export default {
+  name: "Acme",
+  siteUrl: "https://acme.com",
+  source: "repo",
+  contentDirs: ["docs"],
+  outDir: ".letter/dist",
+  evidence: {
+    url: "https://evidence.letter.dev/acme/snapshots.json",
+  },
+};
+`,
+      "utf8",
+    );
+
+    // Seed a built manifest containing an expired Evidence snapshot
+    const expiredManifest = {
+      version: 1,
+      name: "Acme",
+      siteUrl: "https://acme.com",
+      agentHost: "letter.acme.com",
+      source: "repo",
+      builtAt: "2026-12-10T00:00:00Z",
+      bundleHash: "abc123",
+      pages: [
+        {
+          route: "/docs",
+          title: "Acme",
+          markdownPath: "pages/docs.md",
+          canonicalUrl: "https://acme.com/docs",
+          owner: "generated",
+          origin: "website",
+          sourceRef: "docs/index.md",
+          sourceHashes: {},
+        },
+        {
+          route: "/evidence/uptime",
+          title: "Uptime SLA",
+          markdownPath: "pages/evidence/uptime.md",
+          canonicalUrl: "https://evidence.letter.dev/acme/uptime",
+          owner: "evidence",
+          origin: "evidence",
+          sourceRef: "https://evidence.letter.dev/acme/uptime",
+          sourceHashes: { "https://evidence.letter.dev/acme/uptime": "deadbeef" },
+          verified: true,
+          signed_at: "2020-01-01T00:00:00Z",
+          expires_at: "2020-06-01T00:00:00Z",
+        },
+      ],
+      discovery: [],
+      actions: [],
+      passthroughPrefixes: [],
+    };
+    await writeFile(path.join(dir, ".letter", "dist", "manifest.json"), JSON.stringify(expiredManifest, null, 2), "utf8");
+
+    const codeExpired = await runCli(["check", "--offline"], dir);
+    assert.equal(codeExpired, 1);
+    assert.equal(fetchCalls, 0);
+
+    // Update expires_at to the future -> offline check passes with zero network calls
+    expiredManifest.pages[1].expires_at = "2099-01-01T00:00:00Z";
+    await writeFile(path.join(dir, ".letter", "dist", "manifest.json"), JSON.stringify(expiredManifest, null, 2), "utf8");
+
+    const codeValid = await runCli(["check", "--offline"], dir);
+    assert.equal(codeValid, 0);
+    assert.equal(fetchCalls, 0);
+  } finally {
+    globalThis.fetch = origFetch;
+    await rm(dir, { recursive: true, force: true });
+  }
+});

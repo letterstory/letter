@@ -29,6 +29,29 @@ export interface OpenApiConfig {
   toolPrefix?: string;
 }
 
+export interface EvidenceConfig {
+  /** Signed Evidence snapshot endpoint URL (defaults to "https://evidence.letter.dev" when enabled). */
+  url?: string;
+  /** Optional environment variable name containing a Bearer API key for the Evidence endpoint. */
+  apiKeyEnv?: string;
+  /** Optional Ed25519 public key (PEM, JWK JSON, or 32-byte raw base64url/base64/hex) for signature verification. */
+  publicKey?: string;
+  /** Fail closed on invalid or missing signatures when publicKey is present (default: true). */
+  verifySignatures?: boolean;
+  /** Request timeout in milliseconds (default: 10000). */
+  timeoutMs?: number;
+}
+
+export interface ResolvedEvidenceConfig {
+  url: string;
+  apiKeyEnv?: string;
+  publicKey?: string;
+  verifySignatures: boolean;
+  timeoutMs: number;
+}
+
+export const DEFAULT_EVIDENCE_URL = "https://evidence.letter.dev";
+
 export interface AgentSiteConfig {
   /** Human-readable site/product name. */
   name: string;
@@ -52,6 +75,8 @@ export interface AgentSiteConfig {
   actions?: CustomActionConfig[];
   /** Optional OpenAPI 3.x extraction and read-only GET MCP tool registration. */
   openApi?: OpenApiConfig;
+  /** Optional signed Evidence snapshot overlay. Never called when unconfigured. */
+  evidence?: EvidenceConfig;
   /** Optional BYOK inference configuration. */
   inference?: {
     provider: InferenceProviderName;
@@ -69,6 +94,7 @@ export interface ResolvedAgentSiteConfig extends Required<
   openApi: Required<Pick<OpenApiConfig, "enabled" | "route" | "registerGetTools" | "toolPrefix">> & {
     specPaths?: string[];
   };
+  evidence?: ResolvedEvidenceConfig;
   inference: NonNullable<AgentSiteConfig["inference"]>;
 }
 
@@ -109,6 +135,31 @@ export function resolveConfig(raw: AgentSiteConfig): ResolvedAgentSiteConfig {
     throw new Error(`letter.config: source must be "repo" or "crawl"`);
   }
   const normalizedSiteUrl = parsedUrl.origin;
+  let evidence: ResolvedEvidenceConfig | undefined;
+  if (raw.evidence !== undefined) {
+    const rawEvidenceUrl = raw.evidence.url?.trim() || DEFAULT_EVIDENCE_URL;
+    let parsedEvidenceUrl: URL;
+    try {
+      parsedEvidenceUrl = new URL(rawEvidenceUrl);
+    } catch {
+      throw new Error(`letter.config: invalid evidence.url "${rawEvidenceUrl}"`);
+    }
+    if (parsedEvidenceUrl.protocol !== "https:" && parsedEvidenceUrl.protocol !== "http:") {
+      throw new Error(`letter.config: evidence.url must use http(s): "${rawEvidenceUrl}"`);
+    }
+    const timeoutMs = raw.evidence.timeoutMs ?? 10_000;
+    if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      throw new Error(`letter.config: evidence.timeoutMs must be a positive number`);
+    }
+    evidence = {
+      url: parsedEvidenceUrl.toString().replace(/\/+$/, ""),
+      ...(raw.evidence.apiKeyEnv?.trim() ? { apiKeyEnv: raw.evidence.apiKeyEnv.trim() } : {}),
+      ...(raw.evidence.publicKey?.trim() ? { publicKey: raw.evidence.publicKey.trim() } : {}),
+      verifySignatures: raw.evidence.verifySignatures ?? true,
+      timeoutMs,
+    };
+  }
+
   return {
     name: raw.name.trim(),
     siteUrl: normalizedSiteUrl,
@@ -129,6 +180,7 @@ export function resolveConfig(raw: AgentSiteConfig): ResolvedAgentSiteConfig {
       toolPrefix: raw.openApi?.toolPrefix ?? "",
       ...(raw.openApi?.specPaths?.length ? { specPaths: raw.openApi.specPaths } : {}),
     },
+    ...(evidence ? { evidence } : {}),
     inference: raw.inference ?? { provider: "extractive" },
   };
 }

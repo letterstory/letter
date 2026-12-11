@@ -8,11 +8,21 @@ export interface StaleOverrideFinding {
   currentHash: string;
 }
 
+export interface EvidenceCheckFinding {
+  route: string;
+  sourceRef: string;
+  reason: "expired" | "invalid_signature";
+  message: string;
+  signedAt?: string;
+  expiresAt?: string;
+}
+
 export interface DriftReport {
   ok: boolean;
   staleOverrides: StaleOverrideFinding[];
   missingRoutes: string[];
   changedSources: string[];
+  evidenceIssues?: EvidenceCheckFinding[];
 }
 
 export interface ManifestPageEntry {
@@ -21,9 +31,14 @@ export interface ManifestPageEntry {
   markdownPath: string;
   canonicalUrl: string;
   owner: "generated" | "curated" | "evidence";
+  origin?: "website" | "curated" | "evidence";
   sourceRef: string;
   sourceHashes: Record<string, string>;
   basedOnHashes?: Record<string, string>;
+  verified?: boolean;
+  signed_at?: string;
+  expires_at?: string;
+  evidence_hash?: string;
 }
 
 export interface AgentSiteManifest {
@@ -40,15 +55,46 @@ export interface AgentSiteManifest {
   passthroughPrefixes: string[];
 }
 
+function isExpiredTimestamp(iso: string | undefined, nowMs: number): boolean {
+  if (!iso) return false;
+  const parsed = Date.parse(iso);
+  return Number.isFinite(parsed) && parsed <= nowMs;
+}
+
+/**
+ * Inspects Evidence entries recorded in a previously built manifest.json (offline-safe).
+ */
+export function checkManifestEvidence(manifest: AgentSiteManifest, now: Date = new Date()): EvidenceCheckFinding[] {
+  const nowMs = now.getTime();
+  const issues: EvidenceCheckFinding[] = [];
+  for (const page of manifest.pages) {
+    if (page.owner !== "evidence") continue;
+    if (isExpiredTimestamp(page.expires_at, nowMs)) {
+      issues.push({
+        route: page.route,
+        sourceRef: page.sourceRef,
+        reason: "expired",
+        message: `Evidence snapshot at ${page.route} expired at ${page.expires_at}`,
+        ...(page.signed_at ? { signedAt: page.signed_at } : {}),
+        ...(page.expires_at ? { expiresAt: page.expires_at } : {}),
+      });
+    }
+  }
+  return issues;
+}
+
 /**
  * Evaluates source drift between current primary sources, curated overrides,
- * and an optional previously deployed manifest.
+ * signed Evidence overlays, and an optional previously deployed manifest.
  */
 export function detectSourceDrift(options: {
   primaryDocs: SourceDocument[];
   overrides: SourceDocument[];
+  evidenceDocs?: SourceDocument[];
   previousManifest?: AgentSiteManifest | null;
+  now?: Date;
 }): DriftReport {
+  const nowMs = (options.now ?? new Date()).getTime();
   const primaryHashByRef = new Map<string, string>();
   const currentRoutes = new Set<string>();
   for (const doc of options.primaryDocs) {
@@ -74,6 +120,37 @@ export function detectSourceDrift(options: {
     }
   }
 
+  const evidenceIssues: EvidenceCheckFinding[] = [];
+  const evidenceDocs = options.evidenceDocs ?? [];
+  if (evidenceDocs.length > 0) {
+    for (const ev of evidenceDocs) {
+      currentRoutes.add(ev.route);
+      if (ev.signatureInvalid) {
+        evidenceIssues.push({
+          route: ev.route,
+          sourceRef: ev.sourceRef,
+          reason: "invalid_signature",
+          message: `Evidence snapshot at ${ev.route} failed Ed25519 signature verification`,
+          ...(ev.signedAt ? { signedAt: ev.signedAt } : {}),
+          ...(ev.expiresAt ? { expiresAt: ev.expiresAt } : {}),
+        });
+      }
+      if (isExpiredTimestamp(ev.expiresAt, nowMs)) {
+        evidenceIssues.push({
+          route: ev.route,
+          sourceRef: ev.sourceRef,
+          reason: "expired",
+          message: `Evidence snapshot at ${ev.route} expired at ${ev.expiresAt}`,
+          ...(ev.signedAt ? { signedAt: ev.signedAt } : {}),
+          ...(ev.expiresAt ? { expiresAt: ev.expiresAt } : {}),
+        });
+      }
+    }
+  } else if (options.previousManifest) {
+    // Offline check: inspect previously built Evidence entries recorded in manifest.json.
+    evidenceIssues.push(...checkManifestEvidence(options.previousManifest, options.now ?? new Date()));
+  }
+
   const missingRoutes: string[] = [];
   const changedSources: string[] = [];
   if (options.previousManifest) {
@@ -90,9 +167,14 @@ export function detectSourceDrift(options: {
   }
 
   return {
-    ok: staleOverrides.length === 0 && missingRoutes.length === 0 && changedSources.length === 0,
+    ok:
+      staleOverrides.length === 0 &&
+      missingRoutes.length === 0 &&
+      changedSources.length === 0 &&
+      evidenceIssues.length === 0,
     staleOverrides,
     missingRoutes,
     changedSources,
+    evidenceIssues,
   };
 }
