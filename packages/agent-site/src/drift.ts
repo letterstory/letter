@@ -91,6 +91,7 @@ export function detectSourceDrift(options: {
   primaryDocs: SourceDocument[];
   overrides: SourceDocument[];
   evidenceDocs?: SourceDocument[];
+  evidenceFetched?: boolean;
   previousManifest?: AgentSiteManifest | null;
   now?: Date;
 }): DriftReport {
@@ -122,7 +123,8 @@ export function detectSourceDrift(options: {
 
   const evidenceIssues: EvidenceCheckFinding[] = [];
   const evidenceDocs = options.evidenceDocs ?? [];
-  if (evidenceDocs.length > 0) {
+  const evidenceFetched = options.evidenceFetched ?? evidenceDocs.length > 0;
+  if (evidenceFetched) {
     for (const ev of evidenceDocs) {
       currentRoutes.add(ev.route);
       if (ev.signatureInvalid) {
@@ -162,6 +164,23 @@ export function detectSourceDrift(options: {
       const prev = prevByRoute.get(doc.route);
       if (prev && prev.sourceHashes[doc.sourceRef] && prev.sourceHashes[doc.sourceRef] !== doc.sourceHash) {
         changedSources.push(doc.sourceRef);
+      }
+    }
+    if (evidenceFetched) {
+      const currentEvidenceRoutes = new Set(evidenceDocs.map((ev) => ev.route));
+      for (const ev of evidenceDocs) {
+        const prev = prevByRoute.get(ev.route);
+        if (!prev) continue;
+        const prevHash = prev.evidence_hash ?? prev.sourceHashes[ev.sourceRef];
+        const currHash = ev.evidenceHash ?? ev.sourceHash;
+        if (prev.owner !== "evidence" || (prevHash && prevHash !== currHash)) {
+          changedSources.push(ev.sourceRef);
+        }
+      }
+      for (const prev of options.previousManifest.pages) {
+        if (prev.owner === "evidence" && !currentEvidenceRoutes.has(prev.route)) {
+          changedSources.push(prev.sourceRef);
+        }
       }
     }
   }

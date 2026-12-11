@@ -343,7 +343,13 @@ export async function compileAgentSite(options: {
     previousManifest = null;
   }
 
-  const drift = detectSourceDrift({ primaryDocs, overrides, evidenceDocs, previousManifest });
+  const drift = detectSourceDrift({
+    primaryDocs,
+    overrides,
+    evidenceDocs,
+    evidenceFetched: Boolean(config.evidence && !options.offline),
+    previousManifest,
+  });
 
   // Merge: curated overrides beat primary docs, and signed Evidence takes highest trust provenance.
   const mergedByRoute = new Map<string, SourceDocument>();
