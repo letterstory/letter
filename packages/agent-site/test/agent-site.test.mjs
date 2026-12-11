@@ -154,6 +154,15 @@ test("Next.js proxy forwards agent paths, bypasses private prefixes, and fails o
   // Private prefix bypassed
   assert.equal(await proxy(new Request("https://acme.com/api/secret")), null);
   assert.equal(await proxy(new Request("https://acme.com/dashboard/settings")), null);
+  // ACME HTTP-01 TLS renewal challenge bypassed even with text/markdown Accept header
+  assert.equal(
+    await proxy(
+      new Request("https://acme.com/.well-known/acme-challenge/token123", {
+        headers: { accept: "text/markdown" },
+      }),
+    ),
+    null,
+  );
   // Normal HTML request bypassed
   assert.equal(await proxy(new Request("https://acme.com/pricing", { headers: { accept: "text/html" } })), null);
 

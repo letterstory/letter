@@ -268,3 +268,28 @@ test("Postgres EventStore uses parameterized $1..$N queries, validates schema, a
   assert.match(topPathsQuery.sql, /LIMIT \$3/);
   assert.deepEqual(topPathsQuery.params, ["letter.acme.com", "2026-12-11T00:00:00Z", 5]);
 });
+
+test("createSqliteEventStore coalesces omitted optional fields without throwing", async () => {
+  const store = createSqliteEventStore({ path: ":memory:" });
+  try {
+    await store.recordRead({
+      host: "letter.acme.com",
+      path: "/llms.txt",
+      status: 200,
+      timestamp: "2026-12-11T10:00:00Z",
+    });
+    await store.recordConversation({
+      host: "letter.acme.com",
+      door: "ask_http",
+      questionOrTool: "What is Acme?",
+      outcome: "answered",
+      timestamp: "2026-12-11T10:01:00Z",
+    });
+    const summary = await store.querySummary({ host: "letter.acme.com" });
+    assert.equal(summary.totalReads, 1);
+    assert.equal(summary.totalConversations, 1);
+    assert.equal(summary.answeredCount, 1);
+  } finally {
+    await store.close();
+  }
+});
