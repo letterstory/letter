@@ -352,3 +352,23 @@ test("crawl decodes hex/numeric HTML entities and JSX paragraphs starting with #
   assert.match(jsxPage.markdown, /\\# add Supabase URL \+ keys/);
   assert.match(jsxPage.markdown, /^# Track AI Visibility$/m);
 });
+
+test("crawl treats a page's .md alternate and /index as the same page", async () => {
+  const { crawlPublicSite } = await import("../dist/index.js");
+  const html = (body) =>
+    new Response(`<!doctype html><html><head><title>Docs</title></head><body><main>${body}</main></body></html>`, {
+      status: 200,
+      headers: { "content-type": "text/html; charset=utf-8" },
+    });
+  const fetched = [];
+  const docs = await crawlPublicSite({
+    siteUrl: "https://example.com",
+    maxPages: 10,
+    fetchImpl: async (url) => {
+      fetched.push(new URL(url).pathname);
+      return html(`<p>Page</p><a href="/cli">CLI</a><a href="/cli.md">CLI md</a><a href="/index.md">Home md</a><a href="/index">Home</a>`);
+    },
+  });
+  assert.deepEqual(docs.map((d) => d.route).sort(), ["/", "/cli"]);
+  assert.deepEqual(fetched.sort(), ["/", "/cli"]);
+});

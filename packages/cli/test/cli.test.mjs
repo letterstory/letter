@@ -74,6 +74,8 @@ test("CLI deploy posts agentSiteBundleSchema payload and formats snake_case prev
     await mkdir(path.join(dir, "docs"), { recursive: true });
     await writeFile(path.join(dir, "docs", "index.md"), "# Acme\n\nAgent-native docs.\n", "utf8");
     assert.equal(await runCli(["init", "--url", "https://acme.com", "--name", "Acme"], dir), 0);
+    await mkdir(path.join(dir, "agent-site"), { recursive: true });
+    await writeFile(path.join(dir, "agent-site", "pricing.md"), "---\nroute: /pricing\ntitle: Pricing\n---\n# Pricing\n\nFree.\n", "utf8");
     assert.equal(await runCli(["deploy", "--url", apiBase], dir), 0);
 
     assert.ok(receivedBody);
@@ -82,7 +84,10 @@ test("CLI deploy posts agentSiteBundleSchema payload and formats snake_case prev
     assert.equal(receivedBody.manifest.site_domain, "acme.com");
     assert.equal(receivedBody.manifest.source_mode, "repo");
     assert.equal(typeof receivedBody.manifest.source_hashes["docs/index.md"], "string");
-    assert.deepEqual(receivedBody.manifest.overrides, {});
+    const pricing = receivedBody.manifest.routes.find((r) => r.path === "/pricing");
+    assert.equal(pricing.owner, "curated");
+    assert.deepEqual(Object.keys(receivedBody.manifest.overrides), [pricing.file]);
+    assert.match(pricing.file, /^pages\/[a-z0-9._/-]+\.md$/);
     assert.equal(receivedBody.manifest.routes[0].path, "/docs");
     assert.equal(receivedBody.manifest.routes[0].file, "pages/docs.md");
     assert.equal(receivedBody.manifest.routes[0].canonical_url, "https://acme.com/docs");
@@ -618,5 +623,24 @@ test("CLI auto-refreshes expired OAuth access token via refresh_token before aut
     await new Promise((resolve) => server.close(resolve));
     await rm(dir, { recursive: true, force: true });
     await rm(configDir, { recursive: true, force: true });
+  }
+});
+
+test("init warns without --url and ignores .letter/ in an existing .gitignore", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-"));
+  const warnings = [];
+  const warn = console.warn;
+  console.warn = (msg) => warnings.push(String(msg));
+  try {
+    await writeFile(path.join(dir, ".gitignore"), "node_modules", "utf8");
+    assert.equal(await runCli(["init"], dir), 0);
+    assert.match(warnings.join("\n"), /no --url given, so siteUrl is https:\/\/example\.com/);
+    assert.equal(await readFile(path.join(dir, ".gitignore"), "utf8"), "node_modules\n.letter/\n");
+    assert.equal(await runCli(["init", "--force", "--url", "https://acme.com"], dir), 0);
+    assert.equal(await readFile(path.join(dir, ".gitignore"), "utf8"), "node_modules\n.letter/\n");
+    assert.equal(warnings.length, 1);
+  } finally {
+    console.warn = warn;
+    await rm(dir, { recursive: true, force: true });
   }
 });
