@@ -167,8 +167,9 @@ export function detectSourceDrift(options: {
       }
     }
     if (evidenceFetched) {
-      const currentEvidenceRoutes = new Set(evidenceDocs.map((ev) => ev.route));
-      for (const ev of evidenceDocs) {
+      const effectiveEvidenceByRoute = new Map<string, SourceDocument>();
+      for (const ev of evidenceDocs) effectiveEvidenceByRoute.set(ev.route, ev);
+      for (const ev of effectiveEvidenceByRoute.values()) {
         const prev = prevByRoute.get(ev.route);
         if (!prev) continue;
         const prevHash = prev.evidence_hash ?? prev.sourceHashes[ev.sourceRef];
@@ -178,7 +179,7 @@ export function detectSourceDrift(options: {
         }
       }
       for (const prev of options.previousManifest.pages) {
-        if (prev.owner === "evidence" && !currentEvidenceRoutes.has(prev.route)) {
+        if (prev.owner === "evidence" && !effectiveEvidenceByRoute.has(prev.route)) {
           changedSources.push(prev.sourceRef);
         }
       }
