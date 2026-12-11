@@ -90,7 +90,7 @@ function resolveLocalModuleFile(specifier: string, fromFile: string, rootDir: st
 
   const isInside = (p: string, base: string): boolean => p === base || p.startsWith(`${base}${path.sep}`);
   const tryFile = (p: string): string | null => {
-    if (!isInside(p, absRoot)) return null;
+    if (!isInside(p, absRoot) && !isInside(p, realRoot)) return null;
     try {
       if (!existsSync(p) || !statSync(p).isFile()) return null;
       const realPath = realpathSync(p);
