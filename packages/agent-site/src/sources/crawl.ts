@@ -71,7 +71,7 @@ function isHiddenTag(attrs: string): boolean {
 
 /** Drops elements a reader never sees or hears (`hidden`, `aria-hidden="true"`), with everything inside them. */
 function stripHiddenElements(html: string): string {
-  const openTag = /<([a-z][\w-]*)(\s[^>]*)?>/gi;
+  const openTag = /<([a-z][\w-]*)(\s(?:"[^"]*"|'[^']*'|[^"'>])*)?>/gi;
   let out = html;
   let m: RegExpExecArray | null;
   while ((m = openTag.exec(out)) !== null) {
@@ -83,7 +83,6 @@ function stripHiddenElements(html: string): string {
       nested.lastIndex = end;
       let depth = 1;
       let t: RegExpExecArray | null;
-      end = out.length;
       while ((t = nested.exec(out)) !== null) {
         if (!t[1] && t[0].endsWith("/>")) continue;
         depth += t[1] ? -1 : 1;
@@ -100,7 +99,7 @@ function stripHiddenElements(html: string): string {
 }
 
 function htmlPageToMarkdown(html: string, title: string): string {
-  html = stripHiddenElements(html);
+  html = stripHiddenElements(html.replace(/<!--[\s\S]*?-->|<(script|style|template)\b[^>]*>[\s\S]*?<\/\1>/gi, ""));
   const mainMatch = html.match(/<main[^>]*>([\s\S]*?)<\/main>/i);
   const body = mainMatch ? mainMatch[1] : html.replace(/^[\s\S]*?<body[^>]*>/i, "").replace(/<\/body>[\s\S]*$/i, "");
   const stripped = body.replace(/<(script|style|noscript|svg|nav|footer)[^>]*>[\s\S]*?<\/\1>/gi, "");

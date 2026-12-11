@@ -385,6 +385,17 @@ test("crawl drops hidden and aria-hidden elements with everything inside them", 
   });
   assert.match(docs[0].markdown, /Our team ships weekly\.[\s\S]*Still shown\./);
   assert.doesNotMatch(docs[0].markdown, /Queries 143|Pause answers|Menu copy/);
+
+  const tricky = await crawlPublicSite({
+    siteUrl: "https://acme.com",
+    maxPages: 1,
+    fetchImpl: async () =>
+      new Response(
+        `<html><head><title>List</title></head><body><main><script>const t = '<div hidden>';</script><!-- <p hidden> --><span title="a > b hidden">Tooltip kept.</span><ul><li hidden>Gone<li>Second item kept.</ul><p>Last paragraph kept.</p></main></body></html>`,
+        { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+      ),
+  });
+  assert.match(tricky[0].markdown, /Tooltip kept\.[\s\S]*Second item kept\.[\s\S]*Last paragraph kept\./);
 });
 
 test("ask ignores the brand name every page shares, matches cost to pricing, and quotes a sentence over a title", async () => {

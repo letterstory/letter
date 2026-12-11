@@ -42,15 +42,11 @@ function tokenize(text: string): string[] {
 }
 
 /** Words a question and a page use for the same thing; each group matches as one term. */
-const SAME_TERM: string[][] = [["cost", "price", "pricing", "priced", "fee"]];
+const SAME_TERM: string[][] = [["cost", "costs", "price", "prices", "pricing", "priced", "fee", "fees"]];
 const TERM_OF = new Map(SAME_TERM.flatMap((group) => group.map((w) => [w, group[0]] as const)));
 
-function stem(word: string): string {
-  return word.length > 3 && word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word;
-}
-
 function terms(text: string): string[] {
-  return tokenize(text).map((w) => TERM_OF.get(stem(w)) ?? stem(w));
+  return tokenize(text).map((w) => TERM_OF.get(w) ?? w);
 }
 
 /**
