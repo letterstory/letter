@@ -644,3 +644,51 @@ test("init warns without --url and ignores .letter/ in an existing .gitignore", 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("CLI init --visitor-key embeds Letter visitor script and deploy prints visitor_script from API", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-visitor-"));
+  const logs = [];
+  const origLog = console.log;
+  console.log = (...args) => logs.push(args.join(" "));
+  const key = "lv_pub_0123456789abcdef01234567";
+
+  const server = http.createServer((req, res) => {
+    if (req.method === "POST" && req.url === "/api/agent-sites/deploy") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          url: "https://letter.acme.com",
+          visitor_key: key,
+          visitor_script: `<script src="https://lettervisit.com/v.js?k=${key}" data-key="${key}"></script>`,
+        }),
+      );
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  try {
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = server.address().port;
+
+    assert.equal(await runCli(["init", "--url", "https://acme.com", "--visitor-key"], dir), 1);
+    assert.equal(await runCli(["init", "--url", "https://acme.com", "--visitor-key", ""], dir), 1);
+    assert.equal(await runCli(["init", "--url", "https://acme.com", "--visitor-key", "bad<key>"], dir), 1);
+    assert.equal(await runCli(["init", "--url", "https://acme.com", "--name", "Acme", "--visitor-key", key], dir), 0);
+    await mkdir(path.join(dir, "docs"), { recursive: true });
+    await writeFile(path.join(dir, "docs", "index.md"), "# Acme\n\nDocs.\n", "utf8");
+
+    assert.equal(await runCli(["build"], dir), 0);
+    const html = await readFile(path.join(dir, ".letter", "dist", "index.html"), "utf8");
+    assert.match(html, new RegExp(`lettervisit\\.com/v\\.js\\?k=${key}`));
+
+    assert.equal(await runCli(["deploy", "--url", `http://127.0.0.1:${port}`], dir), 0);
+    const output = logs.join("\n");
+    assert.match(output, /Letter visitor script/);
+    assert.match(output, new RegExp(`lettervisit\\.com/v\\.js\\?k=${key}`));
+  } finally {
+    console.log = origLog;
+    await new Promise((resolve) => server.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  }
+});

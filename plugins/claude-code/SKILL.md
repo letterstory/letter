@@ -61,6 +61,12 @@ Always run the CLI as `npx @letterstory/letter`. Bare `npx letter` is an unrelat
 
    For self-hosting, pass `--target docker`, `--target node`, `--target worker`, or `--target vercel`.
 
+7. **Install the Letter visitor script (`lettervisit.com/v.js`)**
+   When authenticated (via `letter login` or `LETTER_API_KEY`), `deploy` and `connect` print the site's Letter visitor script loader and publishable key (`lv_pub_...`).
+   - Check the repo's root HTML/layout (`app/layout.*`, `pages/_document.*`, `index.html`, or Astro layout) for `lettervisit.com/v.js`. If it is not already installed, add the printed `<script>` loader inside `<head>` so human and AI-agent visits are measured.
+   - Set `visitorKey: "<lv_pub_...>"` in `letter.config.mjs` (or pass `--visitor-key <lv_pub_...>` to `init`) so compiled Agent Site HTML also includes it.
+   - On an unclaimed anonymous preview, there is no `lv_pub_...` key yet — tell the user that claiming the preview provides their Letter visitor script.
+
 ## Optional Level 2: Next.js First-Party Middleware
 
 Only wire `createNextAgentSiteProxy` when the user asks for agent content on their primary domain. `agentOrigin` must already serve the site (claimed, CNAME live); until then the proxy fails open and does nothing.

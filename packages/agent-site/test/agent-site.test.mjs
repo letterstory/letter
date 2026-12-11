@@ -373,6 +373,56 @@ test("crawl treats a page's .md alternate and /index as the same page", async ()
   assert.deepEqual(fetched.sort(), ["/", "/cli"]);
 });
 
+test("visitorKey embeds Letter visitor script in compiled index.html and validates inputs", async () => {
+  const { buildVisitorScriptTag } = await import("../dist/index.js");
+  const key = "lv_pub_0123456789abcdef01234567";
+  const tag = buildVisitorScriptTag(key);
+  assert.match(tag, /https:\/\/lettervisit\.com\/v\.js\?k=lv_pub_0123456789abcdef01234567/);
+  assert.match(tag, /setAttribute\("data-key","lv_pub_0123456789abcdef01234567"\)/);
+  assert.throws(() => buildVisitorScriptTag("bad<script>"), /Invalid Letter visitor key/);
+  assert.throws(
+    () => resolveConfig({ name: "Acme", siteUrl: "https://acme.com", source: "repo", visitorKey: "bad key!" }),
+    /invalid visitorKey/,
+  );
+  assert.throws(
+    () => buildVisitorScriptTag("ltr_secret_api_key_1234567890"),
+    (err) => /Invalid Letter visitor key/.test(err.message) && !err.message.includes("ltr_secret_api_key_1234567890"),
+  );
+  assert.throws(
+    () => resolveConfig({ name: "Acme", siteUrl: "https://acme.com", source: "repo", visitorKey: "sk_live_secret_token_1234567890" }),
+    (err) => /invalid visitorKey/.test(err.message) && !err.message.includes("sk_live_secret_token_1234567890"),
+  );
+  assert.match(buildVisitorScriptTag("lp_live_0123456789abcdef"), /k=lp_live_0123456789abcdef/);
+
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-visitor-script-"));
+  try {
+    await mkdir(path.join(dir, "docs"), { recursive: true });
+    await writeFile(path.join(dir, "docs", "index.md"), "# Acme\n\nHello.\n", "utf8");
+
+    const withoutKey = await compileAgentSite({
+      config: resolveConfig({ name: "Acme", siteUrl: "https://acme.com", source: "repo", contentDirs: ["docs"] }),
+      rootDir: dir,
+      writeToDisk: false,
+    });
+    assert.doesNotMatch(withoutKey.files["index.html"], /lettervisit\.com\/v\.js/);
+
+    const withKey = await compileAgentSite({
+      config: resolveConfig({
+        name: "Acme",
+        siteUrl: "https://acme.com",
+        source: "repo",
+        contentDirs: ["docs"],
+        visitorKey: key,
+      }),
+      rootDir: dir,
+      writeToDisk: false,
+    });
+    assert.match(withKey.files["index.html"], /<head>[\s\S]*https:\/\/lettervisit\.com\/v\.js\?k=lv_pub_0123456789abcdef01234567[\s\S]*<\/head>/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("repo mode resolves imported local components and skips noindex and private routes", async () => {
   const { extractRepoSources } = await import("../dist/index.js");
   const tmp = await mkdtemp(path.join(os.tmpdir(), "letter-repo-components-"));

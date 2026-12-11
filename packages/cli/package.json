@@ -1,6 +1,6 @@
 {
   "name": "@letterstory/letter",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Standalone CLI for building, testing, and deploying open-source Agent Sites.",
   "type": "module",
   "license": "MIT",
@@ -13,7 +13,7 @@
     "README.md"
   ],
   "dependencies": {
-    "@letterstory/agent-site": "0.3.3"
+    "@letterstory/agent-site": "0.3.4"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs"

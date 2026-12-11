@@ -4,6 +4,8 @@ export {
   defaultAgentHost,
   DEFAULT_PASSTHROUGH_PREFIXES,
   DEFAULT_EVIDENCE_URL,
+  DEFAULT_VISITOR_SCRIPT_URL,
+  VISITOR_KEY_RE,
   type AgentSiteConfig,
   type ResolvedAgentSiteConfig,
   type CustomActionConfig,
@@ -14,7 +16,13 @@ export {
   type InferenceProviderName,
 } from "./config.js";
 
-export { compileAgentSite, type CompiledBundle, type PassageRecord } from "./compiler.js";
+export {
+  compileAgentSite,
+  buildVisitorScriptTag,
+  VISITORS_TAG_WAIT_MS,
+  type CompiledBundle,
+  type PassageRecord,
+} from "./compiler.js";
 export {
   detectSourceDrift,
   checkManifestEvidence,

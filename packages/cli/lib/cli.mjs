@@ -8,11 +8,13 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   answerQuestion,
+  buildVisitorScriptTag,
   checkManifestEvidence,
   compileAgentSite,
   createJsonlEventStore,
   defaultAgentHost,
   resolveConfig,
+  VISITOR_KEY_RE,
 } from "@letterstory/agent-site";
 import { createNodeServer } from "@letterstory/agent-site/node";
 
@@ -37,7 +39,7 @@ function printHelp() {
   console.log(`letter — Open-source Agent Site CLI
 
 Usage:
-  letter init [url]                         Create letter.config.mjs (repo mode or public URL crawl)
+  letter init [url] [--visitor-key <key>]   Create letter.config.mjs (repo mode or public URL crawl)
   letter build                              Compile .letter/dist (Markdown twins, discovery files, index)
   letter dev [--port 4321]                  Run local Agent Site server (/ask, /mcp, Markdown twins)
   letter deploy [--target ...]              Deploy to Letter (default, zero-auth preview) or self-host (docker, node, worker, vercel)
@@ -209,6 +211,23 @@ async function cmdInit(cwd, positional, flags) {
   const name = String(flags.name || new URL(siteUrl).hostname.replace(/^www\./, ""));
   const agentHost = defaultAgentHost(siteUrl);
 
+  const hasVisitorKeyFlag = Object.prototype.hasOwnProperty.call(flags, "visitor-key");
+  let rawVisitorKey = "";
+  if (hasVisitorKeyFlag) {
+    if (typeof flags["visitor-key"] !== "string" || !flags["visitor-key"].trim()) {
+      console.error("Missing value for --visitor-key. Expected a Letter publishable key (e.g. lv_pub_...).");
+      return 1;
+    }
+    rawVisitorKey = flags["visitor-key"].trim();
+  } else {
+    rawVisitorKey = process.env.LETTER_VISITOR_KEY?.trim() || "";
+  }
+  if (rawVisitorKey && !VISITOR_KEY_RE.test(rawVisitorKey)) {
+    console.error("Invalid --visitor-key. Expected a Letter publishable key (e.g. lv_pub_...).");
+    return 1;
+  }
+  const visitorKeyLine = rawVisitorKey ? `\n  visitorKey: ${JSON.stringify(rawVisitorKey)},` : "";
+
   const template = `export default {
   name: ${JSON.stringify(name)},
   siteUrl: ${JSON.stringify(siteUrl)},
@@ -216,7 +235,7 @@ async function cmdInit(cwd, positional, flags) {
   source: ${JSON.stringify(isCrawl ? "crawl" : "repo")},
   contentDirs: ["docs", "content", "src/content", "pages", "src/pages", "app", "src/app"],
   overridesDir: "agent-site",
-  outDir: ".letter/dist",
+  outDir: ".letter/dist",${visitorKeyLine}
 };
 `;
 
@@ -510,7 +529,25 @@ async function cmdDeploy(cwd, flags, ioOptions = {}) {
     const expiryNote = payload.expires_at ? ` (expires ${payload.expires_at})` : "";
     console.log(`Anonymous preview — claim permanently at: ${claimUrl}${expiryNote}`);
   }
+  printVisitorScriptHint(payload, config);
   return 0;
+}
+
+function printVisitorScriptHint(payload, config) {
+  const key = typeof payload?.visitor_key === "string" ? payload.visitor_key.trim() : "";
+  const validKey = key && VISITOR_KEY_RE.test(key) ? key : "";
+  const script =
+    typeof payload?.visitor_script === "string" && payload.visitor_script.trim()
+      ? payload.visitor_script.trim()
+      : validKey
+        ? buildVisitorScriptTag(validKey)
+        : "";
+  if (!script) return;
+  console.log("Letter visitor script (add to your site's <head> if not already installed):");
+  console.log(`  ${script}`);
+  if (validKey && !config?.visitorKey) {
+    console.log(`  Tip: add visitorKey: ${JSON.stringify(validKey)} to ${CONFIG_FILE} to include it in local/self-hosted builds.`);
+  }
 }
 
 function normalizeHostInput(raw) {
@@ -945,6 +982,7 @@ async function cmdConnect(cwd, positional, flags = {}, ioOptions = {}) {
     console.log(`  Local HTTPS:    PENDING (${tlsCheck.error || "unreachable"})`);
   }
 
+  printVisitorScriptHint(payload, config);
   return 0;
 }
 
