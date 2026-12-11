@@ -73,11 +73,11 @@ Only wire `createNextAgentSiteProxy` when the user asks for agent content on the
 
 It serves `/llms.txt`, `/agents.md`, `/openapi.json`, `/ask`, `/mcp`, `/.well-known/mcp.json`, every `*.md` path and any request with `Accept: text/markdown` from the Agent Site. If the app already serves any of those paths itself (its own `openapi.json` or `llms.txt`), tell the user before wiring. It does not switch on User-Agent; agent crawlers that don't send `Accept: text/markdown` still get HTML.
 
-Install `@letterstory/agent-site`. If there is no `middleware.ts` (or `proxy.ts`), create:
+Install `@letterstory/letter`. If there is no `middleware.ts` (or `proxy.ts`), create:
 
 ```ts
 import { NextResponse, type NextRequest } from "next/server";
-import { createNextAgentSiteProxy } from "@letterstory/agent-site/next";
+import { createNextAgentSiteProxy } from "@letterstory/letter/next";
 
 const agentProxy = createNextAgentSiteProxy({
   agentOrigin: "https://letter.<your-domain>",

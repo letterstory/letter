@@ -19,10 +19,12 @@ npx @letterstory/letter build
 npx @letterstory/letter deploy --target node
 ```
 
-## Packages
+## Package (`@letterstory/letter`)
 
-- **`packages/cli` (`@letterstory/letter`):** Standalone zero-dependency ESM CLI exposing the `letter` binary (`init`, `build`, `dev`, `deploy`, `connect`, `test`, `check`, `login`).
-- **`packages/agent-site` (`@letterstory/agent-site`):** Zero-dependency TypeScript core — config schema, repo-native extractors (Markdown/MDX, Next.js App & Pages Router, Astro, OpenAPI 3.x + optional read-only `GET` MCP tools), public-URL crawler, anti-drift content-hash compiler, Letter visitor script loader (`visitorKey`), grounded `/ask` + `/mcp` runtime, and subpath adapters (`/next`, `/worker`, `/vercel`, `/node`, `/stores/jsonl`, `/stores/sqlite`, `/stores/postgres`, `/stores/clickhouse`).
+A single zero-dependency TypeScript/ESM package shipping both:
+
+- **CLI (`letter` binary):** `init`, `build`, `dev`, `deploy`, `connect`, `test`, `check`, `login`.
+- **Core & subpath adapters:** Config schema, repo-native extractors (Markdown/MDX, Next.js App & Pages Router, Astro, OpenAPI 3.x + optional read-only `GET` MCP tools), public-URL crawler, anti-drift content-hash compiler, Letter visitor script loader (`visitorKey`), grounded `/ask` + `/mcp` runtime, and subpath exports (`@letterstory/letter/next`, `/worker`, `/vercel`, `/node`, `/stores/jsonl`, `/stores/sqlite`, `/stores/postgres`, `/stores/clickhouse`).
 
 ## Coding Agent Plugins
 
@@ -48,7 +50,7 @@ Restart Codex, then ask `$letter-agent-site set up an Agent Site for this repo a
 ## Integration Levels (1–3)
 
 - **Level 1 — Hosted Agent Site (default):** Creates `letter.config.mjs`, builds, drift-checks, and deploys the Agent Site to Letter hosting (instant preview at `preview-<id>.letteraq.com`, then `letter.<domain>` after claiming + CNAME). Never touches app middleware or routing.
-- **Level 2 — First-Party Proxy (opt-in):** Wires `createNextAgentSiteProxy` from `@letterstory/agent-site/next` into `middleware.ts` with private-path exclusions so `/llms.txt`, `/agents.md`, `/ask`, `/mcp`, and `.md` twins serve directly on your primary domain (`acme.com`).
+- **Level 2 — First-Party Proxy (opt-in):** Wires `createNextAgentSiteProxy` from `@letterstory/letter/next` into `middleware.ts` with private-path exclusions so `/llms.txt`, `/agents.md`, `/ask`, `/mcp`, and `.md` twins serve directly on your primary domain (`acme.com`).
 - **Level 3 — CI / Build Hook (opt-in):** Adds `npx @letterstory/letter build && npx @letterstory/letter check && npx @letterstory/letter deploy` to your CI/CD workflow (with `LETTER_API_KEY`) so repo-native content updates automatically on every release.
 
 ## Anti-Drift Contract

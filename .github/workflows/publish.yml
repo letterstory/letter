@@ -1,7 +1,7 @@
-name: Publish Packages
+name: Publish Package
 
-# Publishes @letterstory/agent-site and @letterstory/letter via npm Trusted Publishing (OIDC).
-# One-time setup on npmjs.com for each package:
+# Publishes @letterstory/letter via npm Trusted Publishing (OIDC).
+# One-time setup on npmjs.com:
 #   Package -> Settings -> Trusted Publisher -> GitHub Actions:
 #     Organization: letterstory
 #     Repository:   letter
@@ -11,7 +11,12 @@ on:
   push:
     branches: [main]
     paths:
-      - "packages/**"
+      - "package.json"
+      - "tsconfig.json"
+      - "README.md"
+      - "bin/**"
+      - "lib/**"
+      - "src/**"
   workflow_dispatch:
 
 permissions:
@@ -43,20 +48,7 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
-      - name: Publish @letterstory/agent-site if version is unpublished
-        working-directory: packages/agent-site
-        run: |
-          set -euo pipefail
-          name="$(node -p "require('./package.json').name")"
-          version="$(node -p "require('./package.json').version")"
-          if npm view "${name}@${version}" version >/dev/null 2>&1; then
-            echo "${name}@${version} is already published."
-          else
-            npm publish --access public
-          fi
-
       - name: Publish @letterstory/letter if version is unpublished
-        working-directory: packages/cli
         run: |
           set -euo pipefail
           name="$(node -p "require('./package.json').name")"

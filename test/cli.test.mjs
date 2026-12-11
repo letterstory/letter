@@ -27,7 +27,8 @@ test("CLI init -> build -> check -> test -> connect end to end", async () => {
     const serverJs = await readFile(path.join(dir, ".letter", "docker", "server.mjs"), "utf8");
     assert.match(dockerfile, /ENV PORT=4321/);
     assert.match(dockerfile, /\/healthz/);
-    assert.match(serverJs, /@letterstory\/agent-site\/node/);
+    assert.match(serverJs, /@letterstory\/letter\/node/);
+    assert.match(dockerfile, /npm install --omit=dev @letterstory\/letter/);
     assert.equal(await runCli(["test", "Is Letter hosting free?"], dir), 0);
     assert.equal(await runCli(["connect", "letter.acme.com"], dir), 0);
   } finally {
