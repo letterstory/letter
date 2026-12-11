@@ -232,7 +232,26 @@ async function cmdInit(cwd, positional, flags) {
   }
   await writeFile(outPath, template, "utf8");
   console.log(`Created ${CONFIG_FILE} (source: ${isCrawl ? "crawl" : "repo"}, agentHost: ${agentHost})`);
+  if (!isCrawl && !flags.url) {
+    console.warn(
+      `Warning: no --url given, so siteUrl is ${siteUrl}. Set siteUrl in ${CONFIG_FILE} to your production URL before deploying.`,
+    );
+  }
+  await ignoreBuildOutput(cwd);
   return 0;
+}
+
+// Keeps the compiled bundle out of the user's commits when the repo has a .gitignore.
+async function ignoreBuildOutput(cwd) {
+  const gitignorePath = path.join(cwd, ".gitignore");
+  let current;
+  try {
+    current = await readFile(gitignorePath, "utf8");
+  } catch {
+    return;
+  }
+  if (/^\/?\.letter\/?$/m.test(current)) return;
+  await writeFile(gitignorePath, `${current}${current.endsWith("\n") || current === "" ? "" : "\n"}.letter/\n`, "utf8");
 }
 
 async function cmdBuild(cwd) {
@@ -344,7 +363,8 @@ export function buildDeployPayload(config, bundle) {
       Object.assign(sourceHashes, page.sourceHashes);
     }
     if (page.owner === "curated" || page.basedOnHashes) {
-      overrides[page.route] = {
+      // Keyed by artifact path (pages/pricing.md): the deploy API validates override keys as files.
+      overrides[page.markdownPath] = {
         based_on_hashes: page.basedOnHashes ?? {},
       };
     }

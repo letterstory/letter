@@ -113,6 +113,8 @@ function extractInternalLinks(html: string, baseUrl: URL): string[] {
       if (/\.(png|jpe?g|gif|svg|webp|ico|css|js|pdf|zip|woff2?)$/i.test(u.pathname)) continue;
       u.search = "";
       u.hash = "";
+      // A page's Markdown alternate (/cli.md) and /index are the same page as /cli and /.
+      u.pathname = u.pathname.replace(/\.md$/i, "").replace(/(^|\/)index$/i, "$1") || "/";
       links.add(u.toString());
     } catch {
       // ignore malformed href

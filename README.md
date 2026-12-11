@@ -28,8 +28,22 @@ npx @letterstory/letter deploy --target node
 
 Install the bundled skill/plugin to let Claude Code or Codex run `init -> build -> check -> deploy` (and optional fail-open Next.js `createNextAgentSiteProxy` middleware wiring):
 
-- **Claude Code:** Load `plugins/claude-code` as a local plugin directory (`claude --plugin-dir ./plugins/claude-code`) or copy `plugins/claude-code/SKILL.md` and `plugins/claude-code/commands/agent-site.md` into `.claude/`.
-- **Codex:** Copy `plugins/codex` into `~/.codex/skills/letter-agent-site` (or `.agents/skills/letter-agent-site` in your repo).
+**Claude Code** (2.1.275 or later), inside Claude Code:
+
+```
+/plugin install letter-agent-site --marketplace letterstory/letter
+```
+
+Older versions: `/plugin marketplace add letterstory/letter`, then `/plugin install letter-agent-site@letter`. Then run `/agent-site` in your site's repo.
+
+**Codex:**
+
+```bash
+git clone --depth 1 https://github.com/letterstory/letter /tmp/letter
+mkdir -p ~/.agents/skills && cp -r /tmp/letter/plugins/codex ~/.agents/skills/letter-agent-site
+```
+
+Restart Codex, then ask `$letter-agent-site set up an Agent Site for this repo and deploy it`. For one repo only, copy into `.agents/skills/letter-agent-site` there instead.
 
 ## Anti-Drift Contract
 

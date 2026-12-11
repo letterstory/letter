@@ -1,0 +1,12 @@
+{
+  "name": "letter",
+  "description": "Letter plugins for Claude Code",
+  "owner": { "name": "Letterstory", "url": "https://github.com/letterstory/letter" },
+  "plugins": [
+    {
+      "name": "letter-agent-site",
+      "source": "./plugins/claude-code",
+      "description": "Set up, verify, and deploy an Agent Site using @letterstory/letter."
+    }
+  ]
+}

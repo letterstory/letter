@@ -2,11 +2,12 @@
 description: Initialize, build, check, and deploy an Agent Site with @letterstory/letter (and optionally wire Next.js middleware)
 ---
 
-Set up an Agent Site in the current repository using `@letterstory/letter`:
+Set up an Agent Site for the current repository (or for the URL in $ARGUMENTS when there is no repo) using the letter-agent-site skill's workflow:
 
-1. Inspect the repo to identify the site's production URL, name, framework (Next.js App/Pages Router, Astro, Docs/MDX), and any `openapi.json` / `openapi.yaml` specs.
-2. Run `npx @letterstory/letter init --url <siteUrl> --name "<Site Name>"` (skip if `letter.config.mjs` already exists).
-3. Run `npx @letterstory/letter build` and confirm pages + 7 discovery files are compiled into `.letter/dist`.
-4. Run `npx @letterstory/letter check` to verify zero drift.
-5. Run `npx @letterstory/letter deploy` to publish a zero-auth preview and report the preview URL and claim link back to the user.
-6. If the user asks for first-party Next.js routing, wire `createNextAgentSiteProxy` from `@letterstory/agent-site/next` in `middleware.ts` without touching private routes (`/api`, `/auth`, `/dashboard`, `/admin`, `/login`, `/oauth`, `/invite`).
+1. Find the production URL and name in the repo. If it only has a placeholder like `example.com`, ask the user.
+2. `npx @letterstory/letter init --url <siteUrl> --name "<Site Name>"`, or `npx @letterstory/letter init <url>` with no repo. Skip if `letter.config.mjs` exists.
+3. `npx @letterstory/letter build`, then compare the built routes in `.letter/dist/manifest.json` with the site's public pages. Switch to crawl mode if key pages are missing or private/staff/draft pages are included.
+4. `npx @letterstory/letter test "<question>"` to show a grounded answer.
+5. `npx @letterstory/letter check`.
+6. `npx @letterstory/letter deploy`. Report the preview URL and claim link, and that `/ask` and `/mcp` stay off and `letter.<domain>` links stay dead until the site is claimed and its CNAME added.
+7. Only if the user asks for first-party Next.js routing, wire `createNextAgentSiteProxy` as the skill describes.

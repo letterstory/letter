@@ -5,41 +5,63 @@ description: Initialize, build, drift-check, and deploy an Agent Site with @lett
 
 # Letter Agent Site Setup
 
-Use this skill when adding an Agent Site (Markdown twins, grounded `/ask`, Streamable HTTP `/mcp`, and `llms.txt` / discovery bundle) to a web repository.
+Use this skill when adding an Agent Site (Markdown twins, grounded `/ask`, Streamable HTTP `/mcp`, and `llms.txt` / discovery bundle) to a web repository, or to a live site when there is no repo.
+
+Always run the CLI as `npx @letterstory/letter`. Bare `npx letter` is an unrelated package.
 
 ## Workflow
 
-1. **Initialize configuration**
-   Run in the repository root:
+1. **Find the site's production URL and name**
+   Read them from the repo: Next.js `metadataBase` or a `SITE` constant in `app/layout.*`, Astro `site` in `astro.config.*`, `homepage` in `package.json`, or the README. If the repo only has a starter placeholder (`example.com`), ask the user for their domain instead of guessing.
+
+2. **Initialize configuration**
+   In a repo:
    ```bash
    npx @letterstory/letter init --url https://<your-domain> --name "<Site Name>"
    ```
-   This creates `letter.config.mjs` in repo mode (`docs`, `content`, `src/content`, `pages`, `src/pages`, `app`, `src/app`, plus automatic `openapi.json` / `openapi.yaml` discovery).
-   To auto-register read-only MCP tool schemas from OpenAPI `GET` endpoints, add `openApi: { registerGetTools: true }` to `letter.config.mjs`.
+   With no repo, crawl the live site instead:
+   ```bash
+   npx @letterstory/letter init https://<your-domain>
+   ```
+   Repo mode scans `docs`, `content`, `src/content`, `pages`, `src/pages`, `app`, `src/app` and finds `openapi.json` / `openapi.yaml`. To expose OpenAPI `GET` endpoints as read-only MCP tools, add `openApi: { registerGetTools: true }` to `letter.config.mjs`.
 
-2. **Build the bundle**
+3. **Build and review the pages**
    ```bash
    npx @letterstory/letter build
    ```
-   Compiles `.letter/dist/` with Markdown twins, discovery files (`llms.txt`, `agents.md`, `openapi.json`, `/.well-known/mcp.json`, `/mcp/server-card`, `/.well-known/ai-catalog.json`, `/.well-known/poppy.json`), passages index, and `manifest.json` with SHA-256 `source_hashes`.
+   List what was built: `node -e "for (const p of require('./.letter/dist/manifest.json').pages) console.log(p.route)"`. Compare it with the site's public pages (its sitemap or nav):
+   - Repo mode only reads text written in a page file. Next.js pages built from imported components (often the home page) come out missing. If key pages are missing, switch to crawl mode: `npx @letterstory/letter init https://<your-domain> --force`, then build again.
+   - Repo mode also publishes pages behind sign-in, staff tools and drafts if their files sit under `app/` or `pages/`. If any appear, switch to crawl mode or narrow `contentDirs` before deploying. Everything deployed is public.
 
-3. **Verify lineage and drift**
+4. **Test locally**
+   ```bash
+   npx @letterstory/letter test "<a question the site answers>"
+   ```
+   Prints the grounded answer and citations. `npx @letterstory/letter dev` serves `/ask` and `/mcp` at `http://127.0.0.1:4321`.
+
+5. **Verify lineage and drift**
    ```bash
    npx @letterstory/letter check
    ```
-   Ensures no curated overrides in `agent-site/*.md` are stale relative to their source files and no routes are unbuilt.
 
-4. **Deploy (zero-auth preview + claim link)**
+6. **Deploy (zero-auth preview + claim link)**
    ```bash
    npx @letterstory/letter deploy
    ```
-   Deploys to Letter hosting with zero-auth preview and prints a permanent claim URL. For self-hosting, pass `--target node`, `--target worker`, or `--target vercel`.
+   Report the preview URL and claim link to the user. Tell them:
+   - The preview lasts 72 hours unless claimed. Don't claim it for them.
+   - On an unclaimed preview, Markdown twins and discovery files work, but `/ask` and `/mcp` return `not_enabled`. Use step 4 to show them working.
+   - `llms.txt`, `agents.md` and `/.well-known/mcp.json` point at `letter.<domain>`, which only resolves after the user claims the site and adds the CNAME that `npx @letterstory/letter connect letter.<domain>` prints.
+
+   For self-hosting, pass `--target docker`, `--target node`, `--target worker`, or `--target vercel`.
 
 ## Optional Level 2: Next.js First-Party Middleware
 
-Only wire `createNextAgentSiteProxy` when the user wants first-party agent content negotiation on their primary domain (in addition to `letter.<domain>`).
+Only wire `createNextAgentSiteProxy` when the user asks for agent content on their primary domain. `agentOrigin` must already serve the site (claimed, CNAME live); until then the proxy fails open and does nothing.
 
-Install `@letterstory/agent-site` and wrap `middleware.ts` (or `proxy.ts`):
+It serves `/llms.txt`, `/agents.md`, `/openapi.json`, `/ask`, `/mcp`, `/.well-known/mcp.json`, every `*.md` path and any request with `Accept: text/markdown` from the Agent Site. If the app already serves any of those paths itself (its own `openapi.json` or `llms.txt`), tell the user before wiring. It does not switch on User-Agent; agent crawlers that don't send `Accept: text/markdown` still get HTML.
+
+Install `@letterstory/agent-site`. If there is no `middleware.ts` (or `proxy.ts`), create:
 
 ```ts
 import { NextResponse, type NextRequest } from "next/server";
@@ -54,9 +76,15 @@ export async function middleware(request: NextRequest) {
   if (proxied) return proxied;
   return NextResponse.next();
 }
+
+export const config = {
+  matcher: ["/((?!_next/static|_next/image|favicon\\.ico|.*\\.(?:png|jpg|jpeg|gif|webp|svg|ico|css|js|woff2?)$).*)"],
+};
 ```
 
+If one exists, keep it and its `config` and add the two `agentProxy` lines inside the existing function, before any catch-all rewrite. Redirects in `next.config.*` run before middleware, so a redirect on `/mcp` or `/ask` hides them.
+
 ### Safety Rules
-- **Never** proxy private or authenticated routes. `createNextAgentSiteProxy` automatically bypasses `/api`, `/auth`, `/dashboard`, `/admin`, `/login`, `/oauth`, `/invite`, and `/.well-known/oauth-authorization-server`. Add any app-specific private prefixes to `passthroughPrefixes`.
-- Keep the proxy fail-open: if upstream times out or errors, `agentProxy` returns `null` so normal origin requests are unaffected.
+- **Never** proxy private or authenticated routes. The proxy bypasses `/api`, `/auth`, `/dashboard`, `/admin`, `/login`, `/oauth`, `/invite`, `/.well-known/oauth-authorization-server` and `/.well-known/acme-challenge`. Read the existing middleware for every other signed-in or staff prefix and pass the full list as `passthroughPrefixes` (it replaces the defaults, so include them).
+- Keep the proxy fail-open: on timeout or error `agentProxy` returns `null` and the app serves the request.
 - Do not modify existing auth or API middleware logic.
