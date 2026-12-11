@@ -1,7 +1,7 @@
 import { createAgentSiteHandler, type RuntimeHandlerOptions } from "../runtime/handler.js";
 
 /**
- * Cloudflare Worker export adapter (`@letterstory/agent-site/worker`).
+ * Cloudflare Worker export adapter (`@letterstory/letter/worker`).
  */
 export function createWorkerHandler(options: RuntimeHandlerOptions): {
   fetch(request: Request): Promise<Response>;

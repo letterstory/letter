@@ -17,7 +17,7 @@ import {
 } from "../dist/index.js";
 import { createNextAgentSiteProxy } from "../dist/adapters/next.js";
 
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 test("extracts Next.js App Router & Pages Router TSX/JSX/MDX with metadata and animated hero spans", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "letter-nextjs-"));
@@ -429,12 +429,14 @@ test("Claude Code and Codex plugin manifests and skills are valid and complete",
       "npx @letterstory/letter check",
       "npx @letterstory/letter deploy",
       "createNextAgentSiteProxy",
+      "@letterstory/letter/next",
       "/api",
       "/auth",
       "/dashboard",
     ]) {
       assert.ok(raw.includes(requiredToken), `${relSkill} must mention ${requiredToken}`);
     }
+    assert.ok(!raw.includes("@letterstory/agent-site"), `${relSkill} must not reference deprecated @letterstory/agent-site`);
   }
 
   // 3. Codex agents/openai.yaml metadata manifest

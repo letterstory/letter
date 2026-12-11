@@ -9,7 +9,7 @@ export interface NodeServerOptions extends RuntimeHandlerOptions {
 }
 
 /**
- * Standalone Node/Docker HTTP server adapter (`@letterstory/agent-site/node`).
+ * Standalone Node/Docker HTTP server adapter (`@letterstory/letter/node`).
  */
 export function createNodeServer(options: NodeServerOptions): http.Server {
   const handle = createAgentSiteHandler(options);
