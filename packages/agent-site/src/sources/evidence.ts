@@ -402,7 +402,7 @@ export async function fetchEvidenceSources(options: {
         ? snap.sourceRef.trim()
         : typeof snap.url === "string" && snap.url.trim()
           ? snap.url.trim()
-          : finalUrl;
+          : `${finalUrl}#${route}`;
 
     docs.push({
       route,
