@@ -80,7 +80,7 @@ test("SQLite EventStore works with built-in node:sqlite (:memory:) and computes 
 
     const filtered = await store.querySummary({
       host: "letter.acme.com",
-      since: "2026-12-11T00:00:00Z",
+      since: "2026-12-11T10:00:00Z",
       topLimit: 1,
     });
     assert.equal(filtered.totalReads, 1);
@@ -88,6 +88,22 @@ test("SQLite EventStore works with built-in node:sqlite (:memory:) and computes 
     assert.equal(filtered.totalConversations, 2);
     assert.equal(filtered.topPaths.length, 1);
     assert.equal(filtered.topQuestions.length, 1);
+
+    // Inclusive boundary with .000Z vs Z and timezone offset
+    await store.recordRead({
+      host: "letter.acme.com",
+      path: "/docs/offset.md",
+      status: 200,
+      userAgent: "ClaudeBot/1.0",
+      representation: "markdown",
+      latencyMs: 12,
+      timestamp: "2026-12-11T12:00:00.000+02:00",
+    });
+    const atCutoff = await store.querySummary({
+      host: "letter.acme.com",
+      since: "2026-12-11T10:00:00Z",
+    });
+    assert.equal(atCutoff.totalReads, 2);
   } finally {
     await store.close();
   }

@@ -68,6 +68,11 @@ CREATE TABLE IF NOT EXISTS agent_site_conversations (
 CREATE INDEX IF NOT EXISTS idx_agent_site_conversations_host_ts ON agent_site_conversations (host, timestamp);
 `.trim();
 
+function normalizeTimestamp(ts: string): string {
+  const parsed = Date.parse(ts);
+  return Number.isNaN(parsed) ? ts : new Date(parsed).toISOString();
+}
+
 function buildWhereClause(options: EventStoreSummaryOptions = {}): { clause: string; params: unknown[] } {
   const conditions: string[] = [];
   const params: unknown[] = [];
@@ -76,8 +81,8 @@ function buildWhereClause(options: EventStoreSummaryOptions = {}): { clause: str
     params.push(options.host);
   }
   if (options.since) {
-    conditions.push("timestamp >= ?");
-    params.push(options.since);
+    conditions.push("julianday(timestamp) >= julianday(?)");
+    params.push(normalizeTimestamp(options.since));
   }
   return {
     clause: conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "",
@@ -180,7 +185,7 @@ export function createSqliteEventStore(options: SqliteStoreOptions = {}): Sqlite
             event.userAgent,
             event.representation,
             event.latencyMs,
-            event.timestamp,
+            normalizeTimestamp(event.timestamp),
           );
         })(),
       );
@@ -202,7 +207,7 @@ export function createSqliteEventStore(options: SqliteStoreOptions = {}): Sqlite
             JSON.stringify(event.citations ?? []),
             event.latencyMs,
             event.userAgent,
-            event.timestamp,
+            normalizeTimestamp(event.timestamp),
           );
         })(),
       );
