@@ -84,12 +84,11 @@ async function loadProjectConfig(cwd) {
   return resolveConfig(mod.default ?? mod.config);
 }
 
-function isOAuthTokenExpired(oauth) {
+function isOAuthTokenExpired(oauth, skewMs = 0) {
   if (!oauth?.expires_at) return false;
   const expiresMs = Date.parse(oauth.expires_at);
   if (Number.isNaN(expiresMs)) return false;
-  // Refresh slightly ahead of expiry (60s skew buffer)
-  return expiresMs <= Date.now() + 60_000;
+  return expiresMs <= Date.now() + skewMs;
 }
 
 async function refreshOAuthSession({ apiUrl, oauth, ioOptions = {} }) {
@@ -118,7 +117,18 @@ async function refreshOAuthSession({ apiUrl, oauth, ioOptions = {} }) {
         ? tokenJson.refresh_token
         : oauth.refresh_token,
   };
-  await writeSavedAuth({ apiUrl, oauth: refreshed }, ioOptions);
+  // Guard against overwriting newer credentials written concurrently by `letter login`.
+  try {
+    const latestRaw = await readFile(path.join(getConfigDir(ioOptions), "config.json"), "utf8");
+    const latest = JSON.parse(latestRaw);
+    const sameSession =
+      latest?.oauth?.refresh_token === oauth.refresh_token && latest?.oauth?.access_token === oauth.access_token;
+    if (sameSession) {
+      await writeSavedAuth({ apiUrl, oauth: refreshed }, ioOptions);
+    }
+  } catch {
+    await writeSavedAuth({ apiUrl, oauth: refreshed }, ioOptions);
+  }
   return refreshed;
 }
 
@@ -137,13 +147,12 @@ async function readSavedAuth(ioOptions = {}) {
   const apiUrl = parsed?.apiUrl || defaultUrl;
   let oauth = parsed?.oauth || null;
   let accessToken = typeof oauth?.access_token === "string" ? oauth.access_token : null;
-  if (accessToken && isOAuthTokenExpired(oauth)) {
-    if (typeof oauth?.refresh_token === "string" && oauth.refresh_token) {
-      oauth = await refreshOAuthSession({ apiUrl, oauth, ioOptions });
-      accessToken = oauth.access_token;
-    } else {
-      throw new Error("OAuth session expired. Run `letter login` again.");
-    }
+  const hasRefreshToken = typeof oauth?.refresh_token === "string" && Boolean(oauth.refresh_token);
+  if (accessToken && hasRefreshToken && isOAuthTokenExpired(oauth, 60_000)) {
+    oauth = await refreshOAuthSession({ apiUrl, oauth, ioOptions });
+    accessToken = oauth.access_token;
+  } else if (accessToken && !hasRefreshToken && isOAuthTokenExpired(oauth, 0)) {
+    throw new Error("OAuth session expired. Run `letter login` again.");
   }
   const apiKey = typeof parsed?.apiKey === "string" ? parsed.apiKey : null;
   return {
@@ -158,7 +167,11 @@ async function writeSavedAuth(payload, ioOptions = {}) {
   const dir = getConfigDir(ioOptions);
   const configPath = path.join(dir, "config.json");
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  await chmod(dir, 0o700);
+  try {
+    await chmod(dir, 0o700);
+  } catch {
+    // Directory may be shared/admin-owned; the credentials file itself is created 0600.
+  }
   const tmpPath = path.join(dir, `.config.${process.pid}.${randomBytes(8).toString("hex")}.tmp`);
   await writeFile(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600, flag: "wx" });
   try {
