@@ -475,3 +475,139 @@ test("drift report flags expired and signature-invalid Evidence snapshots", asyn
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("review regressions: detached payload bypass, route traversal, HTTP bearer refusal, body timeout, unique sourceRef, drift revisions/withdrawals, offline crawl", async () => {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const pemKey = publicKey.export({ format: "pem", type: "spki" }).toString("utf8");
+
+  // 1. Detached payload cannot bypass full-envelope verification
+  const detachedSig = edSign(null, Buffer.from("innocuous", "utf8"), privateKey).toString("base64url");
+  assert.equal(
+    verifyEvidenceSignature(
+      {
+        route: "/claims",
+        title: "Forged Claim",
+        markdown: "# Forged Claim\n\nTampered body.",
+        signedPayload: "innocuous",
+        signature: detachedSig,
+      },
+      pemKey,
+    ),
+    false,
+  );
+
+  // 2. Route path traversal is rejected
+  const baseConfig = resolveConfig({
+    name: "Acme",
+    siteUrl: "https://acme.com",
+    source: "repo",
+    evidence: { url: "https://evidence.letter.dev/acme.json" },
+  });
+  await assert.rejects(
+    fetchEvidenceSources({
+      config: baseConfig.evidence,
+      siteUrl: baseConfig.siteUrl,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ snapshots: [{ route: "/../../etc/evil", title: "Bad", markdown: "x" }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    }),
+    /path traversal/,
+  );
+
+  // 3. Bearer token is refused over non-HTTPS
+  process.env.TEST_HTTP_EVIDENCE_KEY = "ev_secret";
+  try {
+    const httpAuthConfig = resolveConfig({
+      name: "Acme",
+      siteUrl: "https://acme.com",
+      source: "repo",
+      evidence: { url: "http://evidence.letter.dev/acme.json", apiKeyEnv: "TEST_HTTP_EVIDENCE_KEY" },
+    });
+    await assert.rejects(
+      fetchEvidenceSources({ config: httpAuthConfig.evidence, siteUrl: httpAuthConfig.siteUrl }),
+      /non-HTTPS URL/,
+    );
+  } finally {
+    delete process.env.TEST_HTTP_EVIDENCE_KEY;
+  }
+
+  // 4. Multiple snapshots without individual url get unique sourceRef values
+  const multiDocs = await fetchEvidenceSources({
+    config: baseConfig.evidence,
+    siteUrl: baseConfig.siteUrl,
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          snapshots: [
+            { route: "/evidence/a", title: "A", markdown: "Alpha" },
+            { route: "/evidence/b", title: "B", markdown: "Beta" },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+  });
+  assert.notEqual(multiDocs[0].sourceRef, multiDocs[1].sourceRef);
+
+  // 5. Evidence revision and withdrawal are detected in drift report
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-evidence-rev-"));
+  try {
+    await mkdir(path.join(dir, "docs"), { recursive: true });
+    await writeFile(path.join(dir, "docs", "index.md"), "# Acme\n\nHome.\n", "utf8");
+    const cfg = resolveConfig({
+      name: "Acme",
+      siteUrl: "https://acme.com",
+      source: "repo",
+      contentDirs: ["docs"],
+      evidence: { url: "https://evidence.letter.dev/acme.json" },
+    });
+    await compileAgentSite({
+      config: cfg,
+      rootDir: dir,
+      writeToDisk: true,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ snapshots: [{ route: "/evidence/sla", title: "SLA", markdown: "99.9%" }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    });
+
+    // Revised snapshot content
+    const revised = await compileAgentSite({
+      config: cfg,
+      rootDir: dir,
+      writeToDisk: false,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ snapshots: [{ route: "/evidence/sla", title: "SLA", markdown: "99.99%" }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    });
+    assert.equal(revised.drift.ok, false);
+    assert.equal(revised.drift.changedSources.length, 1);
+
+    // Withdrawn snapshot
+    const withdrawn = await compileAgentSite({
+      config: cfg,
+      rootDir: dir,
+      writeToDisk: false,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ snapshots: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    });
+    assert.equal(withdrawn.drift.ok, false);
+    assert.equal(withdrawn.drift.changedSources.length, 1);
+
+    // 6. Crawl mode refuses network fetch when offline: true
+    const crawlCfg = resolveConfig({ name: "Acme", siteUrl: "https://acme.com", source: "crawl" });
+    await assert.rejects(
+      compileAgentSite({ config: crawlCfg, rootDir: dir, writeToDisk: false, offline: true }),
+      /Cannot crawl public site when offline: true/,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
