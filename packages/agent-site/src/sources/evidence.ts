@@ -166,7 +166,7 @@ function normalizeRoute(rawRoute: string | undefined, fallbackSlug: string): str
   }
   const segments = trimmed.split("/").filter(Boolean);
   for (const seg of segments) {
-    if (seg === "." || seg === ".." || seg.includes("..")) {
+    if (seg === "." || seg === "..") {
       throw new Error(`Invalid Evidence route (path traversal): "${rawRoute}"`);
     }
   }
