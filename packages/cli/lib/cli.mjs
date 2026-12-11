@@ -138,15 +138,16 @@ async function refreshOAuthSession({ apiUrl, oauth, ioOptions = {} }) {
         ? tokenJson.refresh_token
         : oauth.refresh_token,
   };
-  // Guard against overwriting newer credentials written concurrently by `letter login`.
-  let shouldWrite = true;
+  // Guard against overwriting newer credentials written concurrently by `letter login`
+  // or restoring credentials deleted while the refresh was in flight.
+  let shouldWrite = false;
   try {
     const latestRaw = await readFile(path.join(dir, "config.json"), "utf8");
     const latest = JSON.parse(latestRaw);
     shouldWrite =
       latest?.oauth?.refresh_token === oauth.refresh_token && latest?.oauth?.access_token === oauth.access_token;
   } catch {
-    shouldWrite = true;
+    shouldWrite = false;
   }
   if (shouldWrite) {
     await writeSavedAuth({ apiUrl, oauth: refreshed }, ioOptions);
