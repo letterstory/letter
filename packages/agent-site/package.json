@@ -1,6 +1,6 @@
 {
   "name": "@letterstory/agent-site",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Open-source Agent Site compiler, grounded /ask + /mcp runtime, and edge adapters.",
   "type": "module",
   "license": "MIT",
@@ -32,6 +32,14 @@
     "./stores/clickhouse": {
       "types": "./dist/stores/clickhouse.d.ts",
       "import": "./dist/stores/clickhouse.js"
+    },
+    "./stores/sqlite": {
+      "types": "./dist/stores/sqlite.d.ts",
+      "import": "./dist/stores/sqlite.js"
+    },
+    "./stores/postgres": {
+      "types": "./dist/stores/postgres.d.ts",
+      "import": "./dist/stores/postgres.js"
     }
   },
   "files": [

@@ -64,6 +64,29 @@ export { handleMcpRequest } from "./runtime/mcp.js";
 export { createAgentSiteHandler, type RuntimeHandlerOptions } from "./runtime/handler.js";
 export { signActionWebhook, type SignedWebhookHeaders } from "./runtime/webhook.js";
 
-export type { EventStore, ReadEvent, ConversationEvent } from "./stores/interface.js";
+export type {
+  EventStore,
+  EventStoreSummary,
+  EventStoreSummaryOptions,
+  ReadEvent,
+  ConversationEvent,
+} from "./stores/interface.js";
 export { createJsonlEventStore } from "./stores/jsonl.js";
 export { createClickHouseEventStore, type ClickHouseStoreOptions } from "./stores/clickhouse.js";
+export {
+  createSqliteEventStore,
+  SQLITE_SCHEMA_DDL,
+  type SqliteStoreOptions,
+  type SqliteEventStore,
+  type SqliteDatabaseLike,
+  type SqliteStatementLike,
+} from "./stores/sqlite.js";
+export {
+  createPostgresEventStore,
+  bootstrapPostgresEventStore,
+  getPostgresSchemaDdl,
+  type PostgresStoreOptions,
+  type PostgresEventStore,
+  type PostgresClientLike,
+  type PostgresQueryResult,
+} from "./stores/postgres.js";

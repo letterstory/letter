@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import http from "node:http";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -187,5 +188,324 @@ test("CLI check --offline stays 100% offline with evidence configured and flags 
   } finally {
     globalThis.fetch = origFetch;
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI login --key saves credentials with 0600 permissions without logging secret", async () => {
+  const configDir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-key-"));
+  const logs = [];
+  const origLog = console.log;
+  console.log = (...args) => logs.push(args.join(" "));
+  try {
+    const code = await runCli(
+      ["login", "--key", "ls_test_secret_12345", "--url", "https://app.letterstory.com"],
+      configDir,
+      { configDir },
+    );
+    assert.equal(code, 0);
+    const configPath = path.join(configDir, "config.json");
+    const saved = JSON.parse(await readFile(configPath, "utf8"));
+    assert.equal(saved.apiKey, "ls_test_secret_12345");
+    assert.equal(saved.apiUrl, "https://app.letterstory.com");
+    const mode = (await stat(configPath)).mode & 0o777;
+    assert.equal(mode, 0o600);
+    assert.doesNotMatch(logs.join("\n"), /ls_test_secret_12345/);
+  } finally {
+    console.log = origLog;
+    await rm(configDir, { recursive: true, force: true });
+  }
+});
+
+test("CLI login OAuth 2.1 PKCE discovers metadata, verifies S256 & state, and stores 0600 credentials", async () => {
+  const configDir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-pkce-"));
+  const logs = [];
+  const origLog = console.log;
+  console.log = (...args) => logs.push(args.join(" "));
+
+  let seenChallenge = null;
+  let seenTokenParams = null;
+
+  const server = http.createServer((req, res) => {
+    const port = server.address().port;
+    const base = `http://127.0.0.1:${port}`;
+    if (req.method === "GET" && req.url === "/.well-known/oauth-authorization-server") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          issuer: base,
+          authorization_endpoint: `${base}/oauth/authorize`,
+          token_endpoint: `${base}/oauth/token`,
+          device_authorization_endpoint: `${base}/oauth/device`,
+        }),
+      );
+      return;
+    }
+    if (req.method === "POST" && req.url === "/oauth/token") {
+      const chunks = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        seenTokenParams = Object.fromEntries(new URLSearchParams(Buffer.concat(chunks).toString("utf8")));
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            access_token: "oauth_access_tok_xyz",
+            refresh_token: "oauth_refresh_tok_xyz",
+            token_type: "Bearer",
+            expires_in: 3600,
+            scope: "deployment:write offline_access",
+          }),
+        );
+      });
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  try {
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const apiBase = `http://127.0.0.1:${server.address().port}`;
+
+    // 1. Happy path: browser callback returns matching state + auth code
+    const code = await runCli(["login", "--url", apiBase, "--no-open"], configDir, {
+      configDir,
+      openBrowser: false,
+      onAuthUrl: async (authUrlStr) => {
+        const parsed = new URL(authUrlStr);
+        assert.equal(parsed.pathname, "/oauth/authorize");
+        assert.equal(parsed.searchParams.get("response_type"), "code");
+        assert.equal(parsed.searchParams.get("code_challenge_method"), "S256");
+        seenChallenge = parsed.searchParams.get("code_challenge");
+        const redirectUri = parsed.searchParams.get("redirect_uri");
+        const state = parsed.searchParams.get("state");
+        assert.match(redirectUri, /^http:\/\/127\.0\.0\.1:\d+\/callback$/);
+        await fetch(`${redirectUri}?code=auth_code_999&state=${encodeURIComponent(state)}`);
+      },
+    });
+    assert.equal(code, 0);
+    assert.ok(seenTokenParams);
+    assert.equal(seenTokenParams.grant_type, "authorization_code");
+    assert.equal(seenTokenParams.code, "auth_code_999");
+    const recomputedChallenge = createHash("sha256").update(seenTokenParams.code_verifier).digest("base64url");
+    assert.equal(recomputedChallenge, seenChallenge);
+
+    const configPath = path.join(configDir, "config.json");
+    const saved = JSON.parse(await readFile(configPath, "utf8"));
+    assert.equal(saved.oauth.access_token, "oauth_access_tok_xyz");
+    assert.equal(saved.oauth.refresh_token, "oauth_refresh_tok_xyz");
+    assert.equal((await stat(configPath)).mode & 0o777, 0o600);
+    assert.doesNotMatch(logs.join("\n"), /oauth_access_tok_xyz|oauth_refresh_tok_xyz/);
+
+    // 2. CSRF state mismatch is rejected
+    await assert.rejects(
+      runCli(["login", "--url", apiBase, "--no-open"], configDir, {
+        configDir,
+        openBrowser: false,
+        onAuthUrl: async (authUrlStr) => {
+          const parsed = new URL(authUrlStr);
+          const redirectUri = parsed.searchParams.get("redirect_uri");
+          await fetch(`${redirectUri}?code=auth_code_999&state=wrong_state`);
+        },
+      }),
+      /state mismatch/,
+    );
+  } finally {
+    console.log = origLog;
+    await new Promise((resolve) => server.close(resolve));
+    await rm(configDir, { recursive: true, force: true });
+  }
+});
+
+test("CLI login --device polls authorization_pending and slow_down until token issued", async () => {
+  const configDir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-device-"));
+  const logs = [];
+  const origLog = console.log;
+  console.log = (...args) => logs.push(args.join(" "));
+
+  let pollAttempts = 0;
+  const sleepCalls = [];
+
+  const server = http.createServer((req, res) => {
+    const port = server.address().port;
+    const base = `http://127.0.0.1:${port}`;
+    if (req.method === "GET" && req.url === "/.well-known/oauth-authorization-server") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          issuer: base,
+          authorization_endpoint: `${base}/oauth/authorize`,
+          token_endpoint: `${base}/oauth/token`,
+          device_authorization_endpoint: `${base}/oauth/device`,
+        }),
+      );
+      return;
+    }
+    if (req.method === "POST" && req.url === "/oauth/device") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          device_code: "dev_code_secret_1",
+          user_code: "ABCD-1234",
+          verification_uri: `${base}/device`,
+          verification_uri_complete: `${base}/device?code=ABCD-1234`,
+          expires_in: 300,
+          interval: 1,
+        }),
+      );
+      return;
+    }
+    if (req.method === "POST" && req.url === "/oauth/token") {
+      const chunks = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        const params = Object.fromEntries(new URLSearchParams(Buffer.concat(chunks).toString("utf8")));
+        assert.equal(params.grant_type, "urn:ietf:params:oauth:grant-type:device_code");
+        assert.equal(params.device_code, "dev_code_secret_1");
+        pollAttempts += 1;
+        if (pollAttempts === 1) {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "authorization_pending" }));
+          return;
+        }
+        if (pollAttempts === 2) {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "slow_down" }));
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            access_token: "device_access_tok_777",
+            token_type: "Bearer",
+            expires_in: 3600,
+          }),
+        );
+      });
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  try {
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const apiBase = `http://127.0.0.1:${server.address().port}`;
+
+    const code = await runCli(["login", "--device", "--url", apiBase], configDir, {
+      configDir,
+      pollIntervalMs: 10,
+      slowDownStepMs: 25,
+      sleep: async (ms) => {
+        sleepCalls.push(ms);
+      },
+    });
+    assert.equal(code, 0);
+    assert.equal(pollAttempts, 3);
+    assert.deepEqual(sleepCalls, [10, 10, 35]);
+
+    const output = logs.join("\n");
+    assert.match(output, /ABCD-1234/);
+    assert.match(output, /\/device\?code=ABCD-1234/);
+    assert.doesNotMatch(output, /device_access_tok_777|dev_code_secret_1/);
+
+    const configPath = path.join(configDir, "config.json");
+    const saved = JSON.parse(await readFile(configPath, "utf8"));
+    assert.equal(saved.oauth.access_token, "device_access_tok_777");
+    assert.equal((await stat(configPath)).mode & 0o777, 0o600);
+  } finally {
+    console.log = origLog;
+    await new Promise((resolve) => server.close(resolve));
+    await rm(configDir, { recursive: true, force: true });
+  }
+});
+
+test("CLI connect attaches custom host via API and runs local CNAME + HTTPS checks (with --offline fallback)", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-connect-"));
+  const configDir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-connect-auth-"));
+  const logs = [];
+  const origLog = console.log;
+  console.log = (...args) => logs.push(args.join(" "));
+
+  let connectCalls = 0;
+  let receivedPayload = null;
+  let receivedAuth = null;
+
+  const server = http.createServer((req, res) => {
+    if (req.method === "POST" && req.url === "/api/agent-sites/connect") {
+      connectCalls += 1;
+      receivedAuth = req.headers.authorization;
+      const chunks = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        receivedPayload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            host: receivedPayload.host,
+            cname_target: "cname.letteraq.com",
+            dns_status: "verified",
+            tls_status: "active",
+          }),
+        );
+      });
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  try {
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const apiBase = `http://127.0.0.1:${server.address().port}`;
+
+    await runCli(["init", "--url", "https://acme.com", "--name", "Acme"], dir);
+    await writeFile(
+      path.join(configDir, "config.json"),
+      JSON.stringify({ apiKey: "ls_connect_key_123", apiUrl: apiBase }),
+      { mode: 0o600 },
+    );
+
+    // 1. Offline mode: prints CNAME instructions and makes zero network/DNS calls
+    let dnsCalls = 0;
+    const offlineCode = await runCli(["connect", "--offline", "letter.acme.com"], dir, {
+      configDir,
+      resolveCname: async () => {
+        dnsCalls += 1;
+        return ["cname.letteraq.com"];
+      },
+    });
+    assert.equal(offlineCode, 0);
+    assert.equal(connectCalls, 0);
+    assert.equal(dnsCalls, 0);
+
+    // 2. Live authenticated connect: calls POST /api/agent-sites/connect + CNAME + HTTPS reachability
+    logs.length = 0;
+    const liveCode = await runCli(["connect", "letter.acme.com"], dir, {
+      configDir,
+      resolveCname: async (h) => {
+        assert.equal(h, "letter.acme.com");
+        dnsCalls += 1;
+        return ["cname.letteraq.com."];
+      },
+      fetchImpl: async (url, init) => {
+        if (String(url) === "https://letter.acme.com/healthz") {
+          return new Response("ok", { status: 200 });
+        }
+        return fetch(url, init);
+      },
+    });
+    assert.equal(liveCode, 0);
+    assert.equal(connectCalls, 1);
+    assert.equal(dnsCalls, 1);
+    assert.equal(receivedAuth, "Bearer ls_connect_key_123");
+    assert.deepEqual(receivedPayload, { domain: "acme.com", host: "letter.acme.com" });
+
+    const liveOutput = logs.join("\n");
+    assert.match(liveOutput, /API DNS status: verified/);
+    assert.match(liveOutput, /API TLS status: active/);
+    assert.match(liveOutput, /Local DNS:\s+OK \(CNAME -> cname\.letteraq\.com\)/);
+    assert.match(liveOutput, /Local HTTPS:\s+OK \(HTTP 200\)/);
+  } finally {
+    console.log = origLog;
+    await new Promise((resolve) => server.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+    await rm(configDir, { recursive: true, force: true });
   }
 });
