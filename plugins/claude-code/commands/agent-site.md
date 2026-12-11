@@ -9,5 +9,5 @@ Set up an Agent Site for the current repository (or for the URL in $ARGUMENTS wh
 3. `npx @letterstory/letter build`, then compare the built routes in `.letter/dist/manifest.json` with the site's public pages. Switch to crawl mode if key pages are missing or private/staff/draft pages are included.
 4. `npx @letterstory/letter test "<question>"` to show a grounded answer.
 5. `npx @letterstory/letter check`.
-6. `npx @letterstory/letter deploy`. Report the preview URL and claim link, and that `/ask` and `/mcp` stay off and `letter.<domain>` links stay dead until the site is claimed and its CNAME added.
-7. Only if the user asks for first-party Next.js routing, wire `createNextAgentSiteProxy` as the skill describes.
+6. `npx @letterstory/letter deploy`. Report the preview URL (where Markdown twins, discovery files, `/ask`, and `/mcp` work immediately) and the 72-hour claim link.
+7. Only if the user asks for Level 2 (first-party Next.js routing), wire `createNextAgentSiteProxy` as the skill describes; only if they ask for Level 3 (CI/CD), add `letter build && letter check && letter deploy` to their workflow.

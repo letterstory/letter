@@ -372,3 +372,57 @@ test("crawl treats a page's .md alternate and /index as the same page", async ()
   assert.deepEqual(docs.map((d) => d.route).sort(), ["/", "/cli"]);
   assert.deepEqual(fetched.sort(), ["/", "/cli"]);
 });
+
+test("repo mode resolves imported local components and skips noindex and private routes", async () => {
+  const { extractRepoSources } = await import("../dist/index.js");
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "letter-repo-components-"));
+  await mkdir(path.join(tmp, "src", "app", "about"), { recursive: true });
+  await mkdir(path.join(tmp, "src", "app", "templates"), { recursive: true });
+  await mkdir(path.join(tmp, "src", "app", "admin"), { recursive: true });
+  await mkdir(path.join(tmp, "src", "components"), { recursive: true });
+
+  await writeFile(
+    path.join(tmp, "src", "components", "Hero.tsx"),
+    `export function Hero() { return <section><h1>Build Agent Sites</h1><p>Fast and grounded.</p></section>; }`,
+  );
+  await writeFile(
+    path.join(tmp, "src", "app", "page.tsx"),
+    `import { Hero } from "@/components/Hero";\nexport default function Home() { return <main><Hero /></main>; }`,
+  );
+  await writeFile(
+    path.join(tmp, "src", "app", "about", "AboutContent.tsx"),
+    `export default function AboutContent() { return <article><h1>About Us</h1><p>We build tools for agents.</p></article>; }`,
+  );
+  await writeFile(
+    path.join(tmp, "src", "app", "about", "page.tsx"),
+    `import AboutContent from "./AboutContent";\nconst DESC = "Company overview.";\nexport const metadata = { title: "About", description: DESC };\nexport default function Page() { return <AboutContent />; }`,
+  );
+  await writeFile(
+    path.join(tmp, "src", "app", "templates", "page.tsx"),
+    `export const metadata = { title: "Templates", robots: { index: false, follow: false } };\nexport default function Templates() { return <main><h1>Staff Only</h1></main>; }`,
+  );
+  await writeFile(
+    path.join(tmp, "src", "app", "admin", "page.tsx"),
+    `export default function Admin() { return <main><h1>Admin Panel</h1></main>; }`,
+  );
+
+  const docs = await extractRepoSources({
+    rootDir: tmp,
+    siteUrl: "https://acme.com",
+    contentDirs: ["src/app"],
+  });
+  const routes = docs.map((d) => d.route).sort();
+  assert.deepEqual(routes, ["/", "/about"]);
+
+  const home = docs.find((d) => d.route === "/");
+  assert.match(home.markdown, /Build Agent Sites/);
+  assert.match(home.markdown, /Fast and grounded\./);
+  assert.ok(home.sourceHashes["src/app/page.tsx"]);
+  assert.ok(home.sourceHashes["src/components/Hero.tsx"]);
+
+  const about = docs.find((d) => d.route === "/about");
+  assert.equal(about.title, "About");
+  assert.match(about.markdown, /Company overview\./);
+  assert.match(about.markdown, /We build tools for agents\./);
+  assert.ok(about.sourceHashes["src/app/about/AboutContent.tsx"]);
+});

@@ -1,7 +1,59 @@
 export interface ExtractedPage {
   title?: string;
   description?: string;
+  noindex?: boolean;
   markdown: string;
+}
+
+export interface ExtractJsxOptions {
+  /** Optional resolver returning extracted Markdown for an imported component tag name. */
+  resolveComponent?: (tagName: string) => string | undefined;
+}
+
+/**
+ * Extracts local ESM import bindings (`./`, `../`, `@/`, `~/`) mapped to their module specifier.
+ * Skips type-only imports (`import type ...` and `type Foo`).
+ */
+export function parseLocalImports(source: string): Record<string, string> {
+  const imports: Record<string, string> = {};
+  const re = /^\s*import\s+(?!type\b)([\s\S]*?)\s+from\s+["']([^"']+)["']\s*;?/gm;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(source)) !== null) {
+    const clause = m[1].trim();
+    const spec = m[2].trim();
+    if (!spec.startsWith(".") && !spec.startsWith("@/") && !spec.startsWith("~/")) continue;
+    // Split default import and named imports: `Default, { A, B as C }`
+    const braceStart = clause.indexOf("{");
+    if (braceStart === -1) {
+      // Default or namespace import (`import Foo from ...` or `import * as Foo from ...`)
+      const nsMatch = /^\*\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*)$/.exec(clause);
+      if (nsMatch) {
+        imports[nsMatch[1]] = spec;
+      } else if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(clause)) {
+        imports[clause] = spec;
+      }
+      continue;
+    }
+    const beforeBrace = clause.slice(0, braceStart).replace(/,\s*$/, "").trim();
+    if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(beforeBrace)) {
+      imports[beforeBrace] = spec;
+    }
+    const braceEnd = clause.indexOf("}", braceStart);
+    if (braceEnd !== -1) {
+      const inner = clause.slice(braceStart + 1, braceEnd);
+      for (const part of inner.split(",")) {
+        const trimmed = part.trim();
+        if (!trimmed || /^type\s+/.test(trimmed)) continue;
+        const asMatch = /^([A-Za-z_$][A-Za-z0-9_$]*)\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*)$/.exec(trimmed);
+        if (asMatch) {
+          imports[asMatch[2]] = spec;
+        } else if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(trimmed)) {
+          imports[trimmed] = spec;
+        }
+      }
+    }
+  }
+  return imports;
 }
 
 const SKIP_TAGS = new Set(["script", "style", "svg", "noscript", "head", "template"]);
@@ -58,6 +110,11 @@ function decodeEntities(text: string): string {
     .replace(/&#39;|&apos;/gi, "'")
     .replace(/&mdash;/gi, "—")
     .replace(/&ndash;/gi, "–")
+    .replace(/&rsquo;/gi, "'")
+    .replace(/&lsquo;/gi, "'")
+    .replace(/&rdquo;/gi, '"')
+    .replace(/&ldquo;/gi, '"')
+    .replace(/&hellip;/gi, "...")
     .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => {
       const code = Number.parseInt(hex, 16);
       return Number.isFinite(code) ? String.fromCodePoint(code) : "";
@@ -124,11 +181,28 @@ function skipQuotedString(src: string, start: number): number {
 }
 
 /**
- * Extracts top-level `title` and `description` from Next.js `export const metadata = { ... }`.
+ * Extracts top-level `title`, `description`, and `noindex` from Next.js `export const metadata = { ... }`
+ * (and checks `generateMetadata` for literal `robots: { index: false }` / `noindex`).
  */
-export function extractNextMetadata(source: string): { title?: string; description?: string } {
+export function extractNextMetadata(source: string): { title?: string; description?: string; noindex?: boolean } {
+  const vars = extractTopLevelStringConsts(source);
+  const resolveStr = (raw: string | undefined): string | undefined => {
+    if (!raw) return undefined;
+    const unquoted = unquoteJsString(raw)?.trim();
+    if (unquoted !== undefined) return unquoted;
+    if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(raw) && raw in vars) return vars[raw].trim();
+    return undefined;
+  };
+
   const metaMatch = /\bexport\s+const\s+metadata(?:\s*:\s*[^=]+)?\s*=\s*\{/.exec(source);
-  if (!metaMatch) return {};
+  if (!metaMatch) {
+    // Fallback: detect `robots: { index: false }` or `robots: "noindex"` inside `generateMetadata`.
+    const hasGenMetaNoindex =
+      /\bgenerateMetadata\b[\s\S]{0,1200}\brobots\s*:\s*(?:\{[^}]*\bindex\s*:\s*false\b|["'][^"']*noindex[^"']*["']|false\b)/.test(
+        source,
+      );
+    return hasGenMetaNoindex ? { noindex: true } : {};
+  }
   const braceStart = metaMatch.index + metaMatch[0].length - 1;
   const braceEnd = findMatchingDelimiter(source, braceStart, "{", "}");
   if (braceEnd === -1) return {};
@@ -200,27 +274,48 @@ export function extractNextMetadata(source: string): { title?: string; descripti
     if (rawTitle.startsWith("{") && rawTitle.endsWith("}")) {
       const inner = rawTitle.slice(1, -1);
       const absOrDef = readTopLevelProp(inner, "absolute") ?? readTopLevelProp(inner, "default");
-      title = absOrDef ? unquoteJsString(absOrDef)?.trim() : undefined;
+      title = resolveStr(absOrDef);
     } else {
-      title = unquoteJsString(rawTitle)?.trim();
+      title = resolveStr(rawTitle);
     }
   }
 
   const rawDesc = readTopLevelProp(block, "description");
-  const description = rawDesc ? unquoteJsString(rawDesc)?.trim() : undefined;
-  return { title, description };
+  const description = resolveStr(rawDesc);
+
+  let noindex = false;
+  const rawRobots = readTopLevelProp(block, "robots");
+  if (rawRobots) {
+    if (rawRobots === "false") {
+      noindex = true;
+    } else if (rawRobots.startsWith("{") && rawRobots.endsWith("}")) {
+      const inner = rawRobots.slice(1, -1);
+      const rawIndex = readTopLevelProp(inner, "index");
+      if (rawIndex === "false") noindex = true;
+    } else {
+      const strRobots = resolveStr(rawRobots);
+      if (strRobots && /\bnoindex\b/i.test(strRobots)) noindex = true;
+    }
+  }
+
+  return { title, description, ...(noindex ? { noindex: true } : {}) };
 }
 
-function extractHeadMetadata(source: string): { title?: string; description?: string } {
+function extractHeadMetadata(source: string): { title?: string; description?: string; noindex?: boolean } {
   const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(source);
   const title = titleMatch ? decodeEntities(titleMatch[1].replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim() : undefined;
   const descMatch =
     /<meta\s+[^>]*name=["']description["'][^>]*content=["']([^"']+)["'][^>]*>/i.exec(source) ??
     /<meta\s+[^>]*content=["']([^"']+)["'][^>]*name=["']description["'][^>]*>/i.exec(source);
   const description = descMatch ? decodeEntities(descMatch[1]).trim() : undefined;
+  const robotsMatch =
+    /<meta\s+[^>]*name=["']robots["'][^>]*content=["']([^"']+)["'][^>]*>/i.exec(source) ??
+    /<meta\s+[^>]*content=["']([^"']+)["'][^>]*name=["']robots["'][^>]*>/i.exec(source);
+  const noindex = Boolean(robotsMatch && /\bnoindex\b/i.test(robotsMatch[1]));
   return {
     title: title || undefined,
     description: description || undefined,
+    ...(noindex ? { noindex: true } : {}),
   };
 }
 
@@ -272,14 +367,19 @@ function normalizeInlineText(text: string): string {
 
 interface RenderContext {
   vars: Record<string, string>;
+  resolveComponent?: (tagName: string) => string | undefined;
 }
 
 /**
  * Converts a JSX / Astro template fragment into clean Markdown,
  * preserving inline spacing across animated spans (e.g. `<span>Build</span>{" "}<motion.span>fast</motion.span>`).
  */
-export function jsxFragmentToMarkdown(fragment: string, vars: Record<string, string> = {}): string {
-  const ctx: RenderContext = { vars };
+export function jsxFragmentToMarkdown(
+  fragment: string,
+  vars: Record<string, string> = {},
+  resolveComponent?: (tagName: string) => string | undefined,
+): string {
+  const ctx: RenderContext = { vars, resolveComponent };
   const raw = renderNodes(fragment, 0, fragment.length, ctx);
   return cleanupMarkdown(raw);
 }
@@ -399,6 +499,9 @@ function renderNodes(src: string, start: number, end: number, ctx: RenderContext
             else if (lower === "img") {
               const alt = extractStaticAttr(parsed.attrs, "alt");
               if (alt) out += alt;
+            } else if (/^[A-Z]/.test(tagName) && ctx.resolveComponent) {
+              const resolved = ctx.resolveComponent(tagName);
+              if (resolved) out += `\n\n${resolved}\n\n`;
             }
             i = parsed.end + 1;
             continue;
@@ -415,6 +518,15 @@ function renderNodes(src: string, start: number, end: number, ctx: RenderContext
           }
 
           const inner = renderNodes(src, innerStart, innerEnd, ctx);
+          if (/^[A-Z]/.test(tagName) && ctx.resolveComponent) {
+            const resolved = ctx.resolveComponent(tagName);
+            if (resolved) {
+              const combined = [resolved, inner.trim()].filter(Boolean).join("\n\n");
+              out += combined ? `\n\n${combined}\n\n` : "";
+              i = nextIdx;
+              continue;
+            }
+          }
           out += formatTag(lower, parsed.attrs, inner);
           i = nextIdx;
           continue;
@@ -466,12 +578,25 @@ function extractEmbeddedJsx(expr: string, ctx: RenderContext): string {
         const parsed = parseTagEnd(expr, i + openMatch[0].length);
         if (parsed) {
           if (parsed.selfClosing || VOID_TAGS.has(tagName.toLowerCase())) {
+            if (/^[A-Z]/.test(tagName) && ctx.resolveComponent) {
+              const resolved = ctx.resolveComponent(tagName);
+              if (resolved) parts.push(`\n\n${resolved}\n\n`);
+            }
             i = parsed.end + 1;
             continue;
           }
           const closing = findMatchingCloseTag(expr, parsed.end + 1, expr.length, tagName);
           if (closing) {
             const inner = renderNodes(expr, parsed.end + 1, closing.closeStart, ctx);
+            if (/^[A-Z]/.test(tagName) && ctx.resolveComponent) {
+              const resolved = ctx.resolveComponent(tagName);
+              if (resolved) {
+                const combined = [resolved, inner.trim()].filter(Boolean).join("\n\n");
+                if (combined) parts.push(`\n\n${combined}\n\n`);
+                i = closing.closeEnd;
+                continue;
+              }
+            }
             parts.push(formatTag(tagName.toLowerCase(), parsed.attrs, inner));
             i = closing.closeEnd;
             continue;
@@ -643,15 +768,16 @@ function extractTopLevelStringConsts(source: string): Record<string, string> {
 /**
  * Extracts title, description, and clean Markdown from a Next.js App Router or Pages Router `.tsx`/`.jsx` file.
  */
-export function extractNextJsxPage(source: string): ExtractedPage {
+export function extractNextJsxPage(source: string, options: ExtractJsxOptions = {}): ExtractedPage {
   const meta = extractNextMetadata(source);
   const headMeta = extractHeadMetadata(source);
   const title = meta.title || headMeta.title;
   const description = meta.description || headMeta.description;
+  const noindex = Boolean(meta.noindex || headMeta.noindex);
   const vars = extractTopLevelStringConsts(source);
 
   const bodies = extractJsxBodiesFromModule(source);
-  const renderedParts = bodies.map((b) => jsxFragmentToMarkdown(b, vars)).filter(Boolean);
+  const renderedParts = bodies.map((b) => jsxFragmentToMarkdown(b, vars, options.resolveComponent)).filter(Boolean);
   let markdown = renderedParts.join("\n\n").trim();
 
   if (description && !markdown.includes(description)) {
@@ -668,13 +794,13 @@ export function extractNextJsxPage(source: string): ExtractedPage {
     }
   }
 
-  return { title, description, markdown: markdown.trim() };
+  return { title, description, ...(noindex ? { noindex: true } : {}), markdown: markdown.trim() };
 }
 
 /**
  * Extracts title, description, and clean Markdown from an Astro `.astro` page file.
  */
-export function extractAstroPage(source: string): ExtractedPage {
+export function extractAstroPage(source: string, options: ExtractJsxOptions = {}): ExtractedPage {
   let frontmatterScript = "";
   let template = source;
   const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(source);
@@ -687,8 +813,9 @@ export function extractAstroPage(source: string): ExtractedPage {
   const headMeta = extractHeadMetadata(template);
   const title = vars.title || headMeta.title;
   const description = vars.description || headMeta.description;
+  const noindex = Boolean(headMeta.noindex);
 
-  let markdown = jsxFragmentToMarkdown(template, vars);
+  let markdown = jsxFragmentToMarkdown(template, vars, options.resolveComponent);
   if (description && !markdown.includes(description)) {
     if (markdown.startsWith("# ")) {
       const firstNl = markdown.indexOf("\n");
@@ -703,7 +830,7 @@ export function extractAstroPage(source: string): ExtractedPage {
     }
   }
 
-  return { title, description, markdown: markdown.trim() };
+  return { title, description, ...(noindex ? { noindex: true } : {}), markdown: markdown.trim() };
 }
 
 /**
