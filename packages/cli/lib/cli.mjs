@@ -211,10 +211,17 @@ async function cmdInit(cwd, positional, flags) {
   const name = String(flags.name || new URL(siteUrl).hostname.replace(/^www\./, ""));
   const agentHost = defaultAgentHost(siteUrl);
 
-  const rawVisitorKey =
-    typeof flags["visitor-key"] === "string"
-      ? flags["visitor-key"].trim()
-      : process.env.LETTER_VISITOR_KEY?.trim() || "";
+  const hasVisitorKeyFlag = Object.prototype.hasOwnProperty.call(flags, "visitor-key");
+  let rawVisitorKey = "";
+  if (hasVisitorKeyFlag) {
+    if (typeof flags["visitor-key"] !== "string" || !flags["visitor-key"].trim()) {
+      console.error("Missing value for --visitor-key. Expected a Letter publishable key (e.g. lv_pub_...).");
+      return 1;
+    }
+    rawVisitorKey = flags["visitor-key"].trim();
+  } else {
+    rawVisitorKey = process.env.LETTER_VISITOR_KEY?.trim() || "";
+  }
   if (rawVisitorKey && !VISITOR_KEY_RE.test(rawVisitorKey)) {
     console.error(`Invalid --visitor-key "${rawVisitorKey}". Expected a Letter publishable key (e.g. lv_pub_...).`);
     return 1;

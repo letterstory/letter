@@ -671,6 +671,8 @@ test("CLI init --visitor-key embeds Letter visitor script and deploy prints visi
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     const port = server.address().port;
 
+    assert.equal(await runCli(["init", "--url", "https://acme.com", "--visitor-key"], dir), 1);
+    assert.equal(await runCli(["init", "--url", "https://acme.com", "--visitor-key", ""], dir), 1);
     assert.equal(await runCli(["init", "--url", "https://acme.com", "--visitor-key", "bad<key>"], dir), 1);
     assert.equal(await runCli(["init", "--url", "https://acme.com", "--name", "Acme", "--visitor-key", key], dir), 0);
     await mkdir(path.join(dir, "docs"), { recursive: true });
