@@ -223,7 +223,7 @@ async function cmdInit(cwd, positional, flags) {
     rawVisitorKey = process.env.LETTER_VISITOR_KEY?.trim() || "";
   }
   if (rawVisitorKey && !VISITOR_KEY_RE.test(rawVisitorKey)) {
-    console.error(`Invalid --visitor-key "${rawVisitorKey}". Expected a Letter publishable key (e.g. lv_pub_...).`);
+    console.error("Invalid --visitor-key. Expected a Letter publishable key (e.g. lv_pub_...).");
     return 1;
   }
   const visitorKeyLine = rawVisitorKey ? `\n  visitorKey: ${JSON.stringify(rawVisitorKey)},` : "";

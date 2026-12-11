@@ -256,7 +256,7 @@ export const VISITORS_TAG_WAIT_MS = 300;
 export function buildVisitorScriptTag(visitorKey: string, scriptUrl = DEFAULT_VISITOR_SCRIPT_URL): string {
   const key = typeof visitorKey === "string" ? visitorKey.trim() : "";
   if (!VISITOR_KEY_RE.test(key)) {
-    throw new Error(`Invalid Letter visitor key: "${String(visitorKey)}"`);
+    throw new Error("Invalid Letter visitor key; expected a Letter publishable key (e.g. lv_pub_...)");
   }
   let parsed: URL;
   try {

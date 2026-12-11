@@ -386,11 +386,11 @@ test("visitorKey embeds Letter visitor script in compiled index.html and validat
   );
   assert.throws(
     () => buildVisitorScriptTag("ltr_secret_api_key_1234567890"),
-    /Invalid Letter visitor key/,
+    (err) => /Invalid Letter visitor key/.test(err.message) && !err.message.includes("ltr_secret_api_key_1234567890"),
   );
   assert.throws(
-    () => buildVisitorScriptTag("sk_live_secret_token_1234567890"),
-    /Invalid Letter visitor key/,
+    () => resolveConfig({ name: "Acme", siteUrl: "https://acme.com", source: "repo", visitorKey: "sk_live_secret_token_1234567890" }),
+    (err) => /invalid visitorKey/.test(err.message) && !err.message.includes("sk_live_secret_token_1234567890"),
   );
   assert.match(buildVisitorScriptTag("lp_live_0123456789abcdef"), /k=lp_live_0123456789abcdef/);
 

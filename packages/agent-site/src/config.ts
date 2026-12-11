@@ -170,7 +170,7 @@ export function resolveConfig(raw: AgentSiteConfig): ResolvedAgentSiteConfig {
   if (raw.visitorKey !== undefined) {
     const trimmedKey = typeof raw.visitorKey === "string" ? raw.visitorKey.trim() : "";
     if (!VISITOR_KEY_RE.test(trimmedKey)) {
-      throw new Error(`letter.config: invalid visitorKey "${String(raw.visitorKey)}"`);
+      throw new Error("letter.config: invalid visitorKey; expected a Letter publishable key (e.g. lv_pub_...)");
     }
     visitorKey = trimmedKey;
   }
