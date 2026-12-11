@@ -1,4 +1,8 @@
-import { cp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { resolveCname as dnsResolveCname } from "node:dns/promises";
+import { chmod, cp, mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,21 +16,35 @@ import {
 } from "@letterstory/agent-site";
 import { createNodeServer } from "@letterstory/agent-site/node";
 
-const DEFAULT_API_URL = process.env.LETTER_API_URL || "https://app.letterstory.com";
 const CONFIG_FILE = "letter.config.mjs";
+const DEFAULT_OAUTH_CLIENT_ID = "letterstory_cli";
+const DEVICE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code";
+const CNAME_TARGET = "cname.letteraq.com";
+const CALLBACK_TIMEOUT_MS = 180_000;
+const BOOLEAN_FLAGS = new Set(["offline", "device", "no-open", "force", "help"]);
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
+const HOSTNAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+
+function getDefaultApiUrl() {
+  return process.env.LETTER_API_URL || "https://app.letterstory.com";
+}
+
+function getConfigDir(ioOptions = {}) {
+  return ioOptions.configDir || process.env.LETTER_CONFIG_DIR || path.join(os.homedir(), ".letter");
+}
 
 function printHelp() {
   console.log(`letter — Open-source Agent Site CLI
 
 Usage:
-  letter init [url]              Create letter.config.mjs (repo mode or public URL crawl)
-  letter build                   Compile .letter/dist (Markdown twins, discovery files, index)
-  letter dev [--port 4321]       Run local Agent Site server (/ask, /mcp, Markdown twins)
-  letter deploy [--target ...]   Deploy to Letter (default, zero-auth preview) or self-host (docker, node, worker, vercel)
-  letter connect <domain>        Print DNS/CAA setup for a custom domain (e.g. letter.acme.com)
-  letter test "<question>"       Test grounded /ask locally against the compiled bundle
-  letter check [--offline]       Verify source-hash lineage and flag stale curated overrides offline
-  letter login --key <ls_...>    Save a Letter API key to ~/.letter/config.json
+  letter init [url]                         Create letter.config.mjs (repo mode or public URL crawl)
+  letter build                              Compile .letter/dist (Markdown twins, discovery files, index)
+  letter dev [--port 4321]                  Run local Agent Site server (/ask, /mcp, Markdown twins)
+  letter deploy [--target ...]              Deploy to Letter (default, zero-auth preview) or self-host (docker, node, worker, vercel)
+  letter connect [host] [--offline]         Attach custom domain, verify CNAME (cname.letteraq.com) & TLS
+  letter test "<question>"                  Test grounded /ask locally against the compiled bundle
+  letter check [--offline]                  Verify source-hash lineage and flag stale curated overrides offline
+  letter login [--device | --key <ls_...>]  Authenticate via OAuth 2.1 PKCE, device flow, or API key
 `);
 }
 
@@ -36,9 +54,13 @@ function parseFlags(args) {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a.startsWith("--")) {
-      const [k, inlineVal] = a.slice(2).split("=", 2);
+      const eqIdx = a.indexOf("=");
+      const k = eqIdx >= 0 ? a.slice(2, eqIdx) : a.slice(2);
+      const inlineVal = eqIdx >= 0 ? a.slice(eqIdx + 1) : undefined;
       if (inlineVal !== undefined) {
         flags[k] = inlineVal;
+      } else if (BOOLEAN_FLAGS.has(k)) {
+        flags[k] = true;
       } else if (i + 1 < args.length && !args[i + 1].startsWith("--")) {
         flags[k] = args[++i];
       } else {
@@ -62,17 +84,122 @@ async function loadProjectConfig(cwd) {
   return resolveConfig(mod.default ?? mod.config);
 }
 
-async function readSavedAuth() {
-  if (process.env.LETTER_API_KEY) {
-    return { apiKey: process.env.LETTER_API_KEY, apiUrl: DEFAULT_API_URL };
+function isOAuthTokenExpired(oauth, skewMs = 0) {
+  if (!oauth?.expires_at) return false;
+  const expiresMs = Date.parse(oauth.expires_at);
+  if (Number.isNaN(expiresMs)) return false;
+  return expiresMs <= Date.now() + skewMs;
+}
+
+async function ensureSecureConfigDir(dir) {
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") {
+    try {
+      await chmod(dir, 0o700);
+    } catch (err) {
+      const dirStat = await stat(dir);
+      const otherWritable = (dirStat.mode & 0o022) !== 0;
+      const hasStickyBit = (dirStat.mode & 0o1000) !== 0;
+      if (otherWritable && !hasStickyBit) {
+        throw new Error(
+          `Refusing to store credentials in insecure directory ${dir} (writable by other users without sticky bit).`,
+          { cause: err },
+        );
+      }
+    }
   }
+}
+
+async function refreshOAuthSession({ apiUrl, oauth, ioOptions = {} }) {
+  const dir = getConfigDir(ioOptions);
+  await ensureSecureConfigDir(dir);
+  const fetchImpl = ioOptions.fetchImpl || globalThis.fetch;
+  const metadata = await discoverOAuthMetadata(apiUrl, fetchImpl);
+  const clientId = oauth.client_id || process.env.LETTER_OAUTH_CLIENT_ID || DEFAULT_OAUTH_CLIENT_ID;
+  const res = await fetchImpl(metadata.token_endpoint, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      client_id: clientId,
+      refresh_token: oauth.refresh_token,
+    }).toString(),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const tokenJson = await res.json().catch(() => null);
+  if (!res.ok || !tokenJson?.access_token) {
+    const detail = tokenJson?.error_description || tokenJson?.error || `HTTP ${res.status}`;
+    throw new Error(`OAuth session expired and token refresh failed (${detail}). Run \`letter login\` again.`);
+  }
+  const refreshed = {
+    ...formatOAuthTokenRecord(tokenJson, clientId),
+    refresh_token:
+      typeof tokenJson.refresh_token === "string" && tokenJson.refresh_token
+        ? tokenJson.refresh_token
+        : oauth.refresh_token,
+  };
+  // Guard against overwriting newer credentials written concurrently by `letter login`
+  // or restoring credentials deleted while the refresh was in flight.
+  let shouldWrite = false;
   try {
-    const raw = await readFile(path.join(os.homedir(), ".letter", "config.json"), "utf8");
-    const parsed = JSON.parse(raw);
-    return { apiKey: parsed.apiKey || null, apiUrl: parsed.apiUrl || DEFAULT_API_URL };
+    const latestRaw = await readFile(path.join(dir, "config.json"), "utf8");
+    const latest = JSON.parse(latestRaw);
+    shouldWrite =
+      latest?.oauth?.refresh_token === oauth.refresh_token && latest?.oauth?.access_token === oauth.access_token;
   } catch {
-    return { apiKey: null, apiUrl: DEFAULT_API_URL };
+    shouldWrite = false;
   }
+  if (shouldWrite) {
+    await writeSavedAuth({ apiUrl, oauth: refreshed }, ioOptions);
+  }
+  return refreshed;
+}
+
+async function readSavedAuth(ioOptions = {}) {
+  const defaultUrl = getDefaultApiUrl();
+  if (process.env.LETTER_API_KEY) {
+    return { apiKey: process.env.LETTER_API_KEY, oauth: null, apiUrl: defaultUrl, authSource: "env" };
+  }
+  let parsed;
+  try {
+    const raw = await readFile(path.join(getConfigDir(ioOptions), "config.json"), "utf8");
+    parsed = JSON.parse(raw);
+  } catch {
+    return { apiKey: null, oauth: null, apiUrl: defaultUrl, authSource: "none" };
+  }
+  const apiUrl = parsed?.apiUrl || defaultUrl;
+  let oauth = parsed?.oauth || null;
+  let accessToken = typeof oauth?.access_token === "string" ? oauth.access_token : null;
+  const hasRefreshToken = typeof oauth?.refresh_token === "string" && Boolean(oauth.refresh_token);
+  if (accessToken && hasRefreshToken && isOAuthTokenExpired(oauth, 60_000)) {
+    oauth = await refreshOAuthSession({ apiUrl, oauth, ioOptions });
+    accessToken = oauth.access_token;
+  } else if (accessToken && !hasRefreshToken && isOAuthTokenExpired(oauth, 0)) {
+    throw new Error("OAuth session expired. Run `letter login` again.");
+  }
+  const apiKey = typeof parsed?.apiKey === "string" ? parsed.apiKey : null;
+  return {
+    apiKey: accessToken || apiKey || null,
+    oauth,
+    apiUrl,
+    authSource: accessToken ? "oauth" : apiKey ? "key" : "none",
+  };
+}
+
+async function writeSavedAuth(payload, ioOptions = {}) {
+  const dir = getConfigDir(ioOptions);
+  const configPath = path.join(dir, "config.json");
+  await ensureSecureConfigDir(dir);
+  const tmpPath = path.join(dir, `.config.${process.pid}.${randomBytes(8).toString("hex")}.tmp`);
+  await writeFile(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+  try {
+    await chmod(tmpPath, 0o600);
+    await rename(tmpPath, configPath);
+  } catch (err) {
+    await unlink(tmpPath).catch(() => {});
+    throw err;
+  }
+  return configPath;
 }
 
 async function cmdInit(cwd, positional, flags) {
@@ -317,7 +444,7 @@ CMD ["node", "/app/server.mjs"]
   return { dockerfilePath, serverPath };
 }
 
-async function cmdDeploy(cwd, flags) {
+async function cmdDeploy(cwd, flags, ioOptions = {}) {
   const target = String(flags.target || "letter");
   const config = await loadProjectConfig(cwd);
   const bundle = await compileAgentSite({ config, rootDir: cwd, writeToDisk: true });
@@ -335,12 +462,13 @@ async function cmdDeploy(cwd, flags) {
     return 0;
   }
 
-  const auth = await readSavedAuth();
-  const apiUrl = String(flags.url || auth.apiUrl).replace(/\/+$/, "");
+  const auth = await readSavedAuth(ioOptions);
+  const fetchImpl = ioOptions.fetchImpl || globalThis.fetch;
+  const apiUrl = assertSafeEndpointUrl(String(flags.url || auth.apiUrl), "API").replace(/\/+$/, "");
   const headers = { "content-type": "application/json" };
   if (auth.apiKey) headers["authorization"] = `Bearer ${auth.apiKey}`;
 
-  const res = await fetch(`${apiUrl}/api/agent-sites/deploy`, {
+  const res = await fetchImpl(`${apiUrl}/api/agent-sites/deploy`, {
     method: "POST",
     headers,
     body: JSON.stringify(buildDeployPayload(config, bundle)),
@@ -365,40 +493,484 @@ async function cmdDeploy(cwd, flags) {
   return 0;
 }
 
-async function cmdConnect(cwd, positional) {
-  const config = await loadProjectConfig(cwd);
-  const domain = positional[0] || config.agentHost;
-  console.log(`Custom domain setup for ${domain}:`);
-  console.log(`  Record type: CNAME`);
-  console.log(`  Host:        ${domain}`);
-  console.log(`  Target:      cname.letteraq.com`);
-  return 0;
+function normalizeHostInput(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return null;
+  let candidate = trimmed;
+  if (/^https?:\/\//i.test(candidate)) {
+    try {
+      candidate = new URL(candidate).hostname;
+    } catch {
+      return null;
+    }
+  }
+  candidate = candidate.replace(/\.+$/, "").toLowerCase();
+  if (!HOSTNAME_RE.test(candidate)) return null;
+  return candidate;
 }
 
-async function cmdLogin(flags) {
-  const apiKey = typeof flags.key === "string" ? flags.key.trim() : "";
-  if (!apiKey) {
-    console.error("Usage: letter login --key <ls_...>");
+function assertSafeEndpointUrl(rawUrl, label) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid ${label} URL: ${rawUrl}`);
+  }
+  if (parsed.protocol === "https:") return parsed.toString();
+  if (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname)) return parsed.toString();
+  throw new Error(`Refusing insecure ${label} URL (${parsed.protocol}//${parsed.hostname}). Use HTTPS or loopback.`);
+}
+
+async function discoverOAuthMetadata(apiUrl, fetchImpl) {
+  const base = assertSafeEndpointUrl(apiUrl, "API").replace(/\/+$/, "");
+  const fallback = {
+    issuer: base,
+    authorization_endpoint: `${base}/api/oauth/authorize`,
+    token_endpoint: `${base}/api/oauth/token`,
+    device_authorization_endpoint: `${base}/api/oauth/device_authorization`,
+  };
+  let res;
+  try {
+    res = await fetchImpl(`${base}/.well-known/oauth-authorization-server`, {
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    return fallback;
+  }
+  if (!res.ok) return fallback;
+  const meta = await res.json().catch(() => null);
+  if (!meta || typeof meta !== "object") return fallback;
+  return {
+    issuer: typeof meta.issuer === "string" ? meta.issuer : fallback.issuer,
+    authorization_endpoint:
+      typeof meta.authorization_endpoint === "string"
+        ? assertSafeEndpointUrl(meta.authorization_endpoint, "authorization_endpoint")
+        : fallback.authorization_endpoint,
+    token_endpoint:
+      typeof meta.token_endpoint === "string"
+        ? assertSafeEndpointUrl(meta.token_endpoint, "token_endpoint")
+        : fallback.token_endpoint,
+    device_authorization_endpoint:
+      typeof meta.device_authorization_endpoint === "string"
+        ? assertSafeEndpointUrl(meta.device_authorization_endpoint, "device_authorization_endpoint")
+        : fallback.device_authorization_endpoint,
+  };
+}
+
+function openBrowserDefault(url) {
+  let cmd;
+  let args;
+  if (process.platform === "darwin") {
+    cmd = "open";
+    args = [url];
+  } else if (process.platform === "win32") {
+    // Use rundll32 directly so cmd.exe never splits query parameters on '&'.
+    cmd = "rundll32";
+    args = ["url.dll,FileProtocolHandler", url];
+  } else {
+    cmd = "xdg-open";
+    args = [url];
+  }
+  try {
+    const child = spawn(cmd, args, { stdio: "ignore", detached: true });
+    child.on("error", () => {});
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const OAUTH_CALLBACK_OK_HTML = `<!doctype html><html><head><title>Letter CLI</title></head>
+<body style="font-family:system-ui,sans-serif;max-width:28rem;margin:4rem auto;text-align:center;">
+<h2>Signed in to Letter.</h2><p>You can close this tab and return to your terminal.</p>
+</body></html>`;
+
+const OAUTH_CALLBACK_ERR_HTML = `<!doctype html><html><head><title>Letter CLI</title></head>
+<body style="font-family:system-ui,sans-serif;max-width:28rem;margin:4rem auto;text-align:center;">
+<h2>Sign-in failed.</h2><p>Return to your terminal for details.</p>
+</body></html>`;
+
+function startLoopbackCallbackServer(expectedState) {
+  return new Promise((resolve, reject) => {
+    const server = createServer({ maxHeaderSize: 65536 });
+    let settled = false;
+
+    const callbackPromise = new Promise((resolveCallback, rejectCallback) => {
+      server.on("request", (req, res) => {
+        const url = new URL(req.url || "/", "http://127.0.0.1");
+        if (url.pathname !== "/callback") {
+          res.writeHead(404).end();
+          return;
+        }
+        const code = url.searchParams.get("code");
+        const state = url.searchParams.get("state");
+        const error = url.searchParams.get("error");
+        const errorDescription = url.searchParams.get("error_description");
+        if (!statesMatch(expectedState, state)) {
+          res.writeHead(400, { "content-type": "text/html; charset=utf-8" });
+          res.end(OAUTH_CALLBACK_ERR_HTML);
+          return;
+        }
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end(error ? OAUTH_CALLBACK_ERR_HTML : OAUTH_CALLBACK_OK_HTML);
+        if (!settled) {
+          settled = true;
+          resolveCallback(error ? { error, errorDescription } : { code, state });
+        }
+      });
+      server.on("error", (err) => {
+        if (!settled) {
+          settled = true;
+          rejectCallback(err);
+        }
+      });
+    });
+
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      resolve({
+        port,
+        redirectUri: `http://127.0.0.1:${port}/callback`,
+        waitForCallback: () => callbackPromise,
+        close: () => new Promise((done) => server.close(done)),
+      });
+    });
+    server.once("error", reject);
+  });
+}
+
+function statesMatch(expected, actual) {
+  if (typeof expected !== "string" || typeof actual !== "string") return false;
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(actual, "utf8");
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+function formatOAuthTokenRecord(tokenJson, clientId) {
+  const record = {
+    access_token: tokenJson.access_token,
+    token_type: tokenJson.token_type || "Bearer",
+  };
+  if (typeof clientId === "string" && clientId) {
+    record.client_id = clientId;
+  }
+  if (typeof tokenJson.refresh_token === "string" && tokenJson.refresh_token) {
+    record.refresh_token = tokenJson.refresh_token;
+  }
+  if (typeof tokenJson.scope === "string" && tokenJson.scope) {
+    record.scope = tokenJson.scope;
+  }
+  if (typeof tokenJson.expires_in === "number" && Number.isFinite(tokenJson.expires_in)) {
+    record.expires_at = new Date(Date.now() + tokenJson.expires_in * 1000).toISOString();
+  }
+  return record;
+}
+
+async function runOAuthPkceLogin({ apiUrl, clientId, scope, flags, ioOptions }) {
+  const fetchImpl = ioOptions.fetchImpl || globalThis.fetch;
+  const metadata = await discoverOAuthMetadata(apiUrl, fetchImpl);
+  const verifier = randomBytes(32).toString("base64url");
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  const state = randomBytes(16).toString("hex");
+  const server = await startLoopbackCallbackServer(state);
+
+  const authUrl = new URL(metadata.authorization_endpoint);
+  authUrl.searchParams.set("response_type", "code");
+  authUrl.searchParams.set("client_id", clientId);
+  authUrl.searchParams.set("redirect_uri", server.redirectUri);
+  authUrl.searchParams.set("state", state);
+  authUrl.searchParams.set("code_challenge", challenge);
+  authUrl.searchParams.set("code_challenge_method", "S256");
+  if (scope) authUrl.searchParams.set("scope", scope);
+
+  const authUrlStr = authUrl.toString();
+  console.log(`Open this URL to sign in:\n  ${authUrlStr}`);
+  if (!flags["no-open"] && ioOptions.openBrowser !== false) {
+    const opener = typeof ioOptions.openBrowser === "function" ? ioOptions.openBrowser : openBrowserDefault;
+    opener(authUrlStr);
+  }
+  if (typeof ioOptions.onAuthUrl === "function") {
+    void ioOptions.onAuthUrl(authUrlStr);
+  }
+
+  const timeoutMs = ioOptions.callbackTimeoutMs ?? CALLBACK_TIMEOUT_MS;
+  let timer;
+  try {
+    const callbackResult = await Promise.race([
+      server.waitForCallback(),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("Timed out waiting for OAuth callback. Use `letter login --device` for headless environments.")),
+          timeoutMs,
+        );
+      }),
+    ]);
+
+    if (callbackResult.error) {
+      throw new Error(`OAuth sign-in failed: ${callbackResult.errorDescription || callbackResult.error}`);
+    }
+    if (!statesMatch(state, callbackResult.state)) {
+      throw new Error("OAuth sign-in failed security check (state mismatch).");
+    }
+    if (!callbackResult.code) {
+      throw new Error("OAuth callback did not include an authorization code.");
+    }
+
+    const tokenRes = await fetchImpl(metadata.token_endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: clientId,
+        code: callbackResult.code,
+        redirect_uri: server.redirectUri,
+        code_verifier: verifier,
+      }).toString(),
+      signal: AbortSignal.timeout(30_000),
+    });
+    const tokenJson = await tokenRes.json().catch(() => null);
+    if (!tokenRes.ok || !tokenJson?.access_token) {
+      const detail = tokenJson?.error_description || tokenJson?.error || `HTTP ${tokenRes.status}`;
+      throw new Error(`OAuth token exchange failed: ${detail}`);
+    }
+    return tokenJson;
+  } finally {
+    clearTimeout(timer);
+    await server.close();
+  }
+}
+
+async function runOAuthDeviceLogin({ apiUrl, clientId, scope, ioOptions }) {
+  const fetchImpl = ioOptions.fetchImpl || globalThis.fetch;
+  const sleep = ioOptions.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const metadata = await discoverOAuthMetadata(apiUrl, fetchImpl);
+
+  const bodyParams = new URLSearchParams({ client_id: clientId });
+  if (scope) bodyParams.set("scope", scope);
+
+  const startRes = await fetchImpl(metadata.device_authorization_endpoint, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+    body: bodyParams.toString(),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const start = await startRes.json().catch(() => null);
+  if (!startRes.ok || !start?.device_code) {
+    const detail = start?.error_description || start?.error || `HTTP ${startRes.status}`;
+    throw new Error(`Device authorization failed: ${detail}`);
+  }
+
+  const verificationUri = start.verification_uri_complete || start.verification_uri;
+  console.log(`Open this URL to authorize this device:\n  ${verificationUri}`);
+  if (start.user_code) {
+    console.log(`User code: ${start.user_code}`);
+  }
+  console.log("Waiting for approval...");
+
+  let intervalMs =
+    typeof ioOptions.pollIntervalMs === "number"
+      ? ioOptions.pollIntervalMs
+      : Math.max(1000, Number(start.interval ?? 5) * 1000);
+  const slowDownStepMs = typeof ioOptions.slowDownStepMs === "number" ? ioOptions.slowDownStepMs : 5000;
+  const deadline = Date.now() + Math.max(1, Number(start.expires_in ?? 600)) * 1000;
+
+  while (Date.now() < deadline) {
+    await sleep(intervalMs);
+    let pollRes;
+    try {
+      pollRes = await fetchImpl(metadata.token_endpoint, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+        body: new URLSearchParams({
+          grant_type: DEVICE_GRANT_TYPE,
+          client_id: clientId,
+          device_code: start.device_code,
+        }).toString(),
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch {
+      continue;
+    }
+    const tokenJson = await pollRes.json().catch(() => null);
+    if (pollRes.ok && tokenJson?.access_token) {
+      return tokenJson;
+    }
+    const errCode = tokenJson?.error;
+    if (errCode === "authorization_pending") {
+      continue;
+    }
+    if (errCode === "slow_down") {
+      intervalMs += slowDownStepMs;
+      continue;
+    }
+    if (errCode === "access_denied") {
+      throw new Error("Device authorization was denied.");
+    }
+    if (errCode === "expired_token") {
+      throw new Error("Device authorization expired. Run `letter login --device` again.");
+    }
+    const detail = tokenJson?.error_description || errCode || `HTTP ${pollRes.status}`;
+    throw new Error(`Device token polling failed: ${detail}`);
+  }
+  throw new Error("Device authorization timed out. Run `letter login --device` again.");
+}
+
+async function verifyLocalCname(host, expectedTarget, resolveCnameImpl) {
+  try {
+    const records = await resolveCnameImpl(host);
+    const normalized = records.map((r) => String(r).replace(/\.+$/, "").toLowerCase());
+    const expected = expectedTarget.replace(/\.+$/, "").toLowerCase();
+    return {
+      ok: normalized.includes(expected),
+      records: normalized,
+      error: null,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      records: [],
+      error: err?.code || (err instanceof Error ? err.message : String(err)),
+    };
+  }
+}
+
+async function verifyHttpsReachability(host, fetchImpl) {
+  try {
+    const res = await fetchImpl(`https://${host}/healthz`, {
+      method: "GET",
+      signal: AbortSignal.timeout(5_000),
+    });
+    return { ok: res.ok, status: res.status, error: null };
+  } catch (err) {
+    return {
+      ok: false,
+      status: null,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+async function cmdConnect(cwd, positional, flags = {}, ioOptions = {}) {
+  const config = await loadProjectConfig(cwd);
+  const rawHost = positional[0] || config.agentHost;
+  const host = normalizeHostInput(rawHost);
+  if (!host) {
+    console.error(`Invalid custom host: ${rawHost}`);
     return 1;
   }
-  const dir = path.join(os.homedir(), ".letter");
-  await mkdir(dir, { recursive: true });
-  await writeFile(
-    path.join(dir, "config.json"),
-    JSON.stringify({ apiKey, apiUrl: flags.url || DEFAULT_API_URL }, null, 2),
-    { mode: 0o600 },
-  );
-  console.log("Saved credentials to ~/.letter/config.json");
+  const domain = new URL(config.siteUrl).hostname;
+
+  console.log(`Custom domain setup for ${host}:`);
+  console.log(`  Record type: CNAME`);
+  console.log(`  Host:        ${host}`);
+  console.log(`  Target:      ${CNAME_TARGET}`);
+
+  if (flags.offline) {
+    console.log("Offline mode: skipped Letter API attach and live DNS/TLS verification.");
+    return 0;
+  }
+
+  const auth = await readSavedAuth(ioOptions);
+  if (!auth.apiKey) {
+    console.log(`Not authenticated — run \`letter login\` to attach ${host} via Letter API and verify DNS/TLS.`);
+    return 0;
+  }
+
+  const fetchImpl = ioOptions.fetchImpl || globalThis.fetch;
+  const resolveCnameImpl = ioOptions.resolveCname || dnsResolveCname;
+  const apiUrl = assertSafeEndpointUrl(String(flags.url || auth.apiUrl), "API").replace(/\/+$/, "");
+
+  const res = await fetchImpl(`${apiUrl}/api/agent-sites/connect`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json",
+      authorization: `Bearer ${auth.apiKey}`,
+    },
+    body: JSON.stringify({ domain, host }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    console.error(`Connect failed (${res.status}): ${payload.error || res.statusText}`);
+    return 1;
+  }
+
+  const expectedTarget = String(payload.cname_target || payload.cnameTarget || CNAME_TARGET);
+  const dnsStatus = payload.dns_status || payload.dnsStatus || payload.status || "pending";
+  const tlsStatus = payload.tls_status || payload.tlsStatus || "pending";
+  console.log(`Attached ${host} to ${domain} via Letter API:`);
+  console.log(`  API DNS status: ${dnsStatus}`);
+  console.log(`  API TLS status: ${tlsStatus}`);
+
+  const cnameCheck = await verifyLocalCname(host, expectedTarget, resolveCnameImpl);
+  if (cnameCheck.ok) {
+    console.log(`  Local DNS:      OK (CNAME -> ${expectedTarget})`);
+  } else if (cnameCheck.records.length > 0) {
+    console.log(`  Local DNS:      MISMATCH (found ${cnameCheck.records.join(", ")}, expected ${expectedTarget})`);
+  } else {
+    console.log(`  Local DNS:      PENDING (${cnameCheck.error || "no CNAME record found"})`);
+  }
+
+  const tlsCheck = await verifyHttpsReachability(host, fetchImpl);
+  if (tlsCheck.ok) {
+    console.log(`  Local HTTPS:    OK (HTTP ${tlsCheck.status})`);
+  } else if (tlsCheck.status !== null) {
+    console.log(`  Local HTTPS:    REACHABLE (HTTP ${tlsCheck.status})`);
+  } else {
+    console.log(`  Local HTTPS:    PENDING (${tlsCheck.error || "unreachable"})`);
+  }
+
   return 0;
 }
 
-export async function runCli(argv, cwd = process.cwd()) {
+async function cmdLogin(flags, ioOptions = {}) {
+  const apiUrl = assertSafeEndpointUrl(String(flags.url || getDefaultApiUrl()), "API").replace(/\/+$/, "");
+
+  const apiKey = typeof flags.key === "string" ? flags.key.trim() : "";
+  if (flags.key !== undefined) {
+    if (!apiKey) {
+      console.error("Usage: letter login --key <ls_...>");
+      return 1;
+    }
+    await writeSavedAuth({ apiKey, apiUrl }, ioOptions);
+    console.log("Saved credentials to ~/.letter/config.json");
+    return 0;
+  }
+
+  const clientId = String(flags["client-id"] || process.env.LETTER_OAUTH_CLIENT_ID || DEFAULT_OAUTH_CLIENT_ID);
+  const scope = typeof flags.scope === "string" ? flags.scope.trim() : undefined;
+
+  const tokenJson = flags.device
+    ? await runOAuthDeviceLogin({ apiUrl, clientId, scope, ioOptions })
+    : await runOAuthPkceLogin({ apiUrl, clientId, scope, flags, ioOptions });
+
+  await writeSavedAuth(
+    {
+      apiUrl,
+      oauth: formatOAuthTokenRecord(tokenJson, clientId),
+    },
+    ioOptions,
+  );
+  console.log("Signed in. Saved credentials to ~/.letter/config.json");
+  return 0;
+}
+
+export async function runCli(argv, cwd = process.cwd(), ioOptions = {}) {
   const [cmd, ...rest] = argv;
   if (!cmd || cmd === "--help" || cmd === "-h") {
     printHelp();
     return 0;
   }
   const { positional, flags } = parseFlags(rest);
+  if (flags.help || rest.includes("-h")) {
+    printHelp();
+    return 0;
+  }
   switch (cmd) {
     case "init":
       return cmdInit(cwd, positional, flags);
@@ -411,11 +983,11 @@ export async function runCli(argv, cwd = process.cwd()) {
     case "dev":
       return cmdDev(cwd, flags);
     case "deploy":
-      return cmdDeploy(cwd, flags);
+      return cmdDeploy(cwd, flags, ioOptions);
     case "connect":
-      return cmdConnect(cwd, positional);
+      return cmdConnect(cwd, positional, flags, ioOptions);
     case "login":
-      return cmdLogin(flags);
+      return cmdLogin(flags, ioOptions);
     default:
       console.error(`Unknown command: ${cmd}`);
       printHelp();

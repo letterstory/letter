@@ -20,7 +20,27 @@ export interface ConversationEvent {
   timestamp: string;
 }
 
+export interface EventStoreSummaryOptions {
+  host?: string;
+  since?: string;
+  topLimit?: number;
+}
+
+export interface EventStoreSummary {
+  totalReads: number;
+  totalConversations: number;
+  answeredCount: number;
+  notInSourcesCount: number;
+  errorCount: number;
+  avgReadLatencyMs: number;
+  avgConversationLatencyMs: number;
+  topPaths: Array<{ path: string; count: number }>;
+  topQuestions: Array<{ questionOrTool: string; count: number; outcome: string }>;
+}
+
 export interface EventStore {
   recordRead(event: ReadEvent): Promise<void> | void;
   recordConversation(event: ConversationEvent): Promise<void> | void;
+  flush?(): Promise<void> | void;
+  querySummary?(options?: EventStoreSummaryOptions): Promise<EventStoreSummary>;
 }
