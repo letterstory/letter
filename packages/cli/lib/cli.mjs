@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { resolveCname as dnsResolveCname } from "node:dns/promises";
-import { chmod, cp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -84,33 +84,90 @@ async function loadProjectConfig(cwd) {
   return resolveConfig(mod.default ?? mod.config);
 }
 
+function isOAuthTokenExpired(oauth) {
+  if (!oauth?.expires_at) return false;
+  const expiresMs = Date.parse(oauth.expires_at);
+  if (Number.isNaN(expiresMs)) return false;
+  // Refresh slightly ahead of expiry (60s skew buffer)
+  return expiresMs <= Date.now() + 60_000;
+}
+
+async function refreshOAuthSession({ apiUrl, oauth, ioOptions = {} }) {
+  const fetchImpl = ioOptions.fetchImpl || globalThis.fetch;
+  const metadata = await discoverOAuthMetadata(apiUrl, fetchImpl);
+  const clientId = oauth.client_id || process.env.LETTER_OAUTH_CLIENT_ID || DEFAULT_OAUTH_CLIENT_ID;
+  const res = await fetchImpl(metadata.token_endpoint, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      client_id: clientId,
+      refresh_token: oauth.refresh_token,
+    }).toString(),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const tokenJson = await res.json().catch(() => null);
+  if (!res.ok || !tokenJson?.access_token) {
+    const detail = tokenJson?.error_description || tokenJson?.error || `HTTP ${res.status}`;
+    throw new Error(`OAuth session expired and token refresh failed (${detail}). Run \`letter login\` again.`);
+  }
+  const refreshed = {
+    ...formatOAuthTokenRecord(tokenJson, clientId),
+    refresh_token:
+      typeof tokenJson.refresh_token === "string" && tokenJson.refresh_token
+        ? tokenJson.refresh_token
+        : oauth.refresh_token,
+  };
+  await writeSavedAuth({ apiUrl, oauth: refreshed }, ioOptions);
+  return refreshed;
+}
+
 async function readSavedAuth(ioOptions = {}) {
   const defaultUrl = getDefaultApiUrl();
   if (process.env.LETTER_API_KEY) {
     return { apiKey: process.env.LETTER_API_KEY, oauth: null, apiUrl: defaultUrl, authSource: "env" };
   }
+  let parsed;
   try {
     const raw = await readFile(path.join(getConfigDir(ioOptions), "config.json"), "utf8");
-    const parsed = JSON.parse(raw);
-    const accessToken = typeof parsed?.oauth?.access_token === "string" ? parsed.oauth.access_token : null;
-    const apiKey = typeof parsed?.apiKey === "string" ? parsed.apiKey : null;
-    return {
-      apiKey: accessToken || apiKey || null,
-      oauth: parsed?.oauth || null,
-      apiUrl: parsed?.apiUrl || defaultUrl,
-      authSource: accessToken ? "oauth" : apiKey ? "key" : "none",
-    };
+    parsed = JSON.parse(raw);
   } catch {
     return { apiKey: null, oauth: null, apiUrl: defaultUrl, authSource: "none" };
   }
+  const apiUrl = parsed?.apiUrl || defaultUrl;
+  let oauth = parsed?.oauth || null;
+  let accessToken = typeof oauth?.access_token === "string" ? oauth.access_token : null;
+  if (accessToken && isOAuthTokenExpired(oauth)) {
+    if (typeof oauth?.refresh_token === "string" && oauth.refresh_token) {
+      oauth = await refreshOAuthSession({ apiUrl, oauth, ioOptions });
+      accessToken = oauth.access_token;
+    } else {
+      throw new Error("OAuth session expired. Run `letter login` again.");
+    }
+  }
+  const apiKey = typeof parsed?.apiKey === "string" ? parsed.apiKey : null;
+  return {
+    apiKey: accessToken || apiKey || null,
+    oauth,
+    apiUrl,
+    authSource: accessToken ? "oauth" : apiKey ? "key" : "none",
+  };
 }
 
 async function writeSavedAuth(payload, ioOptions = {}) {
   const dir = getConfigDir(ioOptions);
   const configPath = path.join(dir, "config.json");
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  await writeFile(configPath, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 });
-  await chmod(configPath, 0o600);
+  await chmod(dir, 0o700);
+  const tmpPath = path.join(dir, `.config.${process.pid}.${randomBytes(8).toString("hex")}.tmp`);
+  await writeFile(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+  try {
+    await chmod(tmpPath, 0o600);
+    await rename(tmpPath, configPath);
+  } catch (err) {
+    await unlink(tmpPath).catch(() => {});
+    throw err;
+  }
   return configPath;
 }
 
@@ -376,7 +433,7 @@ async function cmdDeploy(cwd, flags, ioOptions = {}) {
 
   const auth = await readSavedAuth(ioOptions);
   const fetchImpl = ioOptions.fetchImpl || globalThis.fetch;
-  const apiUrl = String(flags.url || auth.apiUrl).replace(/\/+$/, "");
+  const apiUrl = assertSafeEndpointUrl(String(flags.url || auth.apiUrl), "API").replace(/\/+$/, "");
   const headers = { "content-type": "application/json" };
   if (auth.apiKey) headers["authorization"] = `Bearer ${auth.apiKey}`;
 
@@ -477,8 +534,9 @@ function openBrowserDefault(url) {
     cmd = "open";
     args = [url];
   } else if (process.platform === "win32") {
-    cmd = "cmd";
-    args = ["/c", "start", '""', url];
+    // Use rundll32 directly so cmd.exe never splits query parameters on '&'.
+    cmd = "rundll32";
+    args = ["url.dll,FileProtocolHandler", url];
   } else {
     cmd = "xdg-open";
     args = [url];
@@ -503,7 +561,7 @@ const OAUTH_CALLBACK_ERR_HTML = `<!doctype html><html><head><title>Letter CLI</t
 <h2>Sign-in failed.</h2><p>Return to your terminal for details.</p>
 </body></html>`;
 
-function startLoopbackCallbackServer() {
+function startLoopbackCallbackServer(expectedState) {
   return new Promise((resolve, reject) => {
     const server = createServer({ maxHeaderSize: 65536 });
     let settled = false;
@@ -519,6 +577,11 @@ function startLoopbackCallbackServer() {
         const state = url.searchParams.get("state");
         const error = url.searchParams.get("error");
         const errorDescription = url.searchParams.get("error_description");
+        if (!statesMatch(expectedState, state)) {
+          res.writeHead(400, { "content-type": "text/html; charset=utf-8" });
+          res.end(OAUTH_CALLBACK_ERR_HTML);
+          return;
+        }
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
         res.end(error ? OAUTH_CALLBACK_ERR_HTML : OAUTH_CALLBACK_OK_HTML);
         if (!settled) {
@@ -556,11 +619,14 @@ function statesMatch(expected, actual) {
   return timingSafeEqual(a, b);
 }
 
-function formatOAuthTokenRecord(tokenJson) {
+function formatOAuthTokenRecord(tokenJson, clientId) {
   const record = {
     access_token: tokenJson.access_token,
     token_type: tokenJson.token_type || "Bearer",
   };
+  if (typeof clientId === "string" && clientId) {
+    record.client_id = clientId;
+  }
   if (typeof tokenJson.refresh_token === "string" && tokenJson.refresh_token) {
     record.refresh_token = tokenJson.refresh_token;
   }
@@ -579,7 +645,7 @@ async function runOAuthPkceLogin({ apiUrl, clientId, scope, flags, ioOptions }) 
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
   const state = randomBytes(16).toString("hex");
-  const server = await startLoopbackCallbackServer();
+  const server = await startLoopbackCallbackServer(state);
 
   const authUrl = new URL(metadata.authorization_endpoint);
   authUrl.searchParams.set("response_type", "code");
@@ -855,7 +921,7 @@ async function cmdLogin(flags, ioOptions = {}) {
   await writeSavedAuth(
     {
       apiUrl,
-      oauth: formatOAuthTokenRecord(tokenJson),
+      oauth: formatOAuthTokenRecord(tokenJson, clientId),
     },
     ioOptions,
   );
@@ -870,6 +936,10 @@ export async function runCli(argv, cwd = process.cwd(), ioOptions = {}) {
     return 0;
   }
   const { positional, flags } = parseFlags(rest);
+  if (flags.help || rest.includes("-h")) {
+    printHelp();
+    return 0;
+  }
   switch (cmd) {
     case "init":
       return cmdInit(cwd, positional, flags);

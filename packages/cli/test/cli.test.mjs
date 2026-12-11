@@ -295,19 +295,23 @@ test("CLI login OAuth 2.1 PKCE discovers metadata, verifies S256 & state, and st
     assert.equal((await stat(configPath)).mode & 0o777, 0o600);
     assert.doesNotMatch(logs.join("\n"), /oauth_access_tok_xyz|oauth_refresh_tok_xyz/);
 
-    // 2. CSRF state mismatch is rejected
-    await assert.rejects(
-      runCli(["login", "--url", apiBase, "--no-open"], configDir, {
-        configDir,
-        openBrowser: false,
-        onAuthUrl: async (authUrlStr) => {
-          const parsed = new URL(authUrlStr);
-          const redirectUri = parsed.searchParams.get("redirect_uri");
-          await fetch(`${redirectUri}?code=auth_code_999&state=wrong_state`);
-        },
-      }),
-      /state mismatch/,
-    );
+    // 2. Unverified callback with wrong state gets 400 and does NOT abort legitimate login
+    let wrongStateStatus = null;
+    const retryCode = await runCli(["login", "--url", apiBase, "--no-open"], configDir, {
+      configDir,
+      openBrowser: false,
+      onAuthUrl: async (authUrlStr) => {
+        const parsed = new URL(authUrlStr);
+        const redirectUri = parsed.searchParams.get("redirect_uri");
+        const state = parsed.searchParams.get("state");
+        const badRes = await fetch(`${redirectUri}?code=forged_code&state=wrong_state`);
+        wrongStateStatus = badRes.status;
+        const okRes = await fetch(`${redirectUri}?code=auth_code_999&state=${encodeURIComponent(state)}`);
+        assert.equal(okRes.status, 200);
+      },
+    });
+    assert.equal(wrongStateStatus, 400);
+    assert.equal(retryCode, 0);
   } finally {
     console.log = origLog;
     await new Promise((resolve) => server.close(resolve));
@@ -502,8 +506,115 @@ test("CLI connect attaches custom host via API and runs local CNAME + HTTPS chec
     assert.match(liveOutput, /API TLS status: active/);
     assert.match(liveOutput, /Local DNS:\s+OK \(CNAME -> cname\.letteraq\.com\)/);
     assert.match(liveOutput, /Local HTTPS:\s+OK \(HTTP 200\)/);
+
+    // 3. Subcommand --help prints usage without triggering login/connect network calls
+    let helpFetchCalls = 0;
+    const noopFetch = async () => {
+      helpFetchCalls += 1;
+      throw new Error("--help must not call fetch");
+    };
+    assert.equal(await runCli(["login", "--help"], dir, { configDir, fetchImpl: noopFetch }), 0);
+    assert.equal(await runCli(["connect", "--help"], dir, { configDir, fetchImpl: noopFetch }), 0);
+    assert.equal(helpFetchCalls, 0);
+
+    // 4. Deploy refuses non-loopback plaintext HTTP URLs
+    await assert.rejects(
+      runCli(["deploy", "--url", "http://example.com"], dir, { configDir, fetchImpl: noopFetch }),
+      /Refusing insecure API URL/,
+    );
   } finally {
     console.log = origLog;
+    await new Promise((resolve) => server.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+    await rm(configDir, { recursive: true, force: true });
+  }
+});
+
+test("CLI auto-refreshes expired OAuth access token via refresh_token before authenticated requests", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-refresh-"));
+  const configDir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-refresh-auth-"));
+  let refreshCalls = 0;
+  let connectAuth = null;
+
+  const server = http.createServer((req, res) => {
+    const port = server.address().port;
+    const base = `http://127.0.0.1:${port}`;
+    if (req.method === "GET" && req.url === "/.well-known/oauth-authorization-server") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          issuer: base,
+          authorization_endpoint: `${base}/oauth/authorize`,
+          token_endpoint: `${base}/oauth/token`,
+        }),
+      );
+      return;
+    }
+    if (req.method === "POST" && req.url === "/oauth/token") {
+      const chunks = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        const params = Object.fromEntries(new URLSearchParams(Buffer.concat(chunks).toString("utf8")));
+        assert.equal(params.grant_type, "refresh_token");
+        assert.equal(params.refresh_token, "refresh_old_1");
+        refreshCalls += 1;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            access_token: "fresh_access_tok_2",
+            refresh_token: "refresh_new_2",
+            token_type: "Bearer",
+            expires_in: 3600,
+          }),
+        );
+      });
+      return;
+    }
+    if (req.method === "POST" && req.url === "/api/agent-sites/connect") {
+      connectAuth = req.headers.authorization;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ dns_status: "verified", tls_status: "active" }));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  try {
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const apiBase = `http://127.0.0.1:${server.address().port}`;
+    await runCli(["init", "--url", "https://acme.com", "--name", "Acme"], dir);
+    await writeFile(
+      path.join(configDir, "config.json"),
+      JSON.stringify({
+        apiUrl: apiBase,
+        oauth: {
+          access_token: "expired_access_tok_1",
+          refresh_token: "refresh_old_1",
+          client_id: "letterstory_cli",
+          expires_at: "2020-01-01T00:00:00.000Z",
+        },
+      }),
+      { mode: 0o600 },
+    );
+
+    const code = await runCli(["connect", "letter.acme.com"], dir, {
+      configDir,
+      resolveCname: async () => ["cname.letteraq.com"],
+      fetchImpl: async (url, init) => {
+        if (String(url) === "https://letter.acme.com/healthz") {
+          return new Response("ok", { status: 200 });
+        }
+        return fetch(url, init);
+      },
+    });
+    assert.equal(code, 0);
+    assert.equal(refreshCalls, 1);
+    assert.equal(connectAuth, "Bearer fresh_access_tok_2");
+
+    const updated = JSON.parse(await readFile(path.join(configDir, "config.json"), "utf8"));
+    assert.equal(updated.oauth.access_token, "fresh_access_tok_2");
+    assert.equal(updated.oauth.refresh_token, "refresh_new_2");
+  } finally {
     await new Promise((resolve) => server.close(resolve));
     await rm(dir, { recursive: true, force: true });
     await rm(configDir, { recursive: true, force: true });
