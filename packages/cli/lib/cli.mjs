@@ -167,10 +167,20 @@ async function writeSavedAuth(payload, ioOptions = {}) {
   const dir = getConfigDir(ioOptions);
   const configPath = path.join(dir, "config.json");
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  try {
-    await chmod(dir, 0o700);
-  } catch {
-    // Directory may be shared/admin-owned; the credentials file itself is created 0600.
+  if (process.platform !== "win32") {
+    try {
+      await chmod(dir, 0o700);
+    } catch (err) {
+      const dirStat = await stat(dir);
+      const otherWritable = (dirStat.mode & 0o022) !== 0;
+      const hasStickyBit = (dirStat.mode & 0o1000) !== 0;
+      if (otherWritable && !hasStickyBit) {
+        throw new Error(
+          `Refusing to store credentials in insecure directory ${dir} (writable by other users without sticky bit).`,
+          { cause: err },
+        );
+      }
+    }
   }
   const tmpPath = path.join(dir, `.config.${process.pid}.${randomBytes(8).toString("hex")}.tmp`);
   await writeFile(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600, flag: "wx" });
