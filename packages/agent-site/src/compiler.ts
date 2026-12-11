@@ -409,7 +409,10 @@ export async function compileAgentSite(options: {
 
   if (options.writeToDisk !== false) {
     for (const [relPath, content] of Object.entries(files)) {
-      const target = path.join(outDirAbs, relPath);
+      const target = path.resolve(outDirAbs, relPath);
+      if (target !== outDirAbs && !target.startsWith(`${outDirAbs}${path.sep}`)) {
+        throw new Error(`Refusing to write bundle file outside outDir: "${relPath}"`);
+      }
       await mkdir(path.dirname(target), { recursive: true });
       await writeFile(target, content, "utf8");
     }

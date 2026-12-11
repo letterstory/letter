@@ -161,8 +161,16 @@ function normalizeRoute(rawRoute: string | undefined, fallbackSlug: string): str
     return `/evidence/${slugify(fallbackSlug)}`;
   }
   const trimmed = rawRoute.trim();
-  const withLeading = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
-  return withLeading === "/" ? "/" : withLeading.replace(/\/+$/, "");
+  if (trimmed.includes("\\") || trimmed.includes("\0")) {
+    throw new Error(`Invalid Evidence route (illegal path character): "${rawRoute}"`);
+  }
+  const segments = trimmed.split("/").filter(Boolean);
+  for (const seg of segments) {
+    if (seg === "." || seg === ".." || seg.includes("..")) {
+      throw new Error(`Invalid Evidence route (path traversal): "${rawRoute}"`);
+    }
+  }
+  return segments.length === 0 ? "/" : `/${segments.join("/")}`;
 }
 
 function renderSnapshotMarkdown(snapshot: EvidenceSnapshot, title: string): string {
