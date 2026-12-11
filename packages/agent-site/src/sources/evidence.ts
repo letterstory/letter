@@ -132,9 +132,8 @@ function decodeEd25519Signature(signature: string): Buffer | null {
 }
 
 /**
- * Verifies an Ed25519 signature on an Evidence snapshot.
- * Covers `signedPayload` / `payload` when provided as a string, otherwise
- * the canonicalized JSON of the snapshot with `signature` omitted.
+ * Verifies an Ed25519 signature over the canonicalized JSON of the Evidence
+ * snapshot (with `signature` omitted), authenticating every published field.
  */
 export function verifyEvidenceSignature(snapshot: EvidenceSnapshot, publicKey: string): boolean {
   if (typeof snapshot.signature !== "string" || !snapshot.signature.trim()) {
@@ -144,19 +143,6 @@ export function verifyEvidenceSignature(snapshot: EvidenceSnapshot, publicKey: s
   if (!sigBytes) return false;
 
   const keyObj = parseEd25519PublicKey(publicKey);
-
-  const explicitPayload =
-    typeof snapshot.signedPayload === "string"
-      ? snapshot.signedPayload
-      : typeof snapshot.payload === "string"
-        ? snapshot.payload
-        : null;
-  if (explicitPayload !== null) {
-    if (cryptoVerify(null, Buffer.from(explicitPayload, "utf8"), keyObj, sigBytes)) {
-      return true;
-    }
-  }
-
   const { signature: _sig, ...unsigned } = snapshot;
   const canonical = Buffer.from(canonicalizeEvidencePayload(unsigned), "utf8");
   return cryptoVerify(null, canonical, keyObj, sigBytes);
