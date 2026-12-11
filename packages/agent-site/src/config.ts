@@ -107,6 +107,7 @@ export const DEFAULT_PASSTHROUGH_PREFIXES = [
   "/oauth",
   "/invite",
   "/.well-known/oauth-authorization-server",
+  "/.well-known/acme-challenge",
 ];
 
 export function defaultAgentHost(siteUrl: string): string {
