@@ -4,6 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   answerQuestion,
+  checkManifestEvidence,
   compileAgentSite,
   createJsonlEventStore,
   defaultAgentHost,
@@ -129,6 +130,15 @@ async function cmdCheck(cwd, flags = {}) {
         console.error(`Invalid manifest at ${manifestPath}`);
         return 1;
       }
+      const evidenceIssues = checkManifestEvidence(manifest);
+      if (evidenceIssues.length > 0) {
+        for (const issue of evidenceIssues) {
+          console.error(
+            `${issue.reason === "expired" ? "EXPIRED EVIDENCE" : "INVALID EVIDENCE SIGNATURE"}: ${issue.message}`,
+          );
+        }
+        return 1;
+      }
       console.log(`OK (offline): verified ${manifest.pages.length} built page(s) in ${config.outDir}/manifest.json.`);
       return 0;
     } catch {
@@ -136,9 +146,19 @@ async function cmdCheck(cwd, flags = {}) {
       return 1;
     }
   }
-  const bundle = await compileAgentSite({ config, rootDir: cwd, writeToDisk: false });
+  const bundle = await compileAgentSite({
+    config,
+    rootDir: cwd,
+    writeToDisk: false,
+    offline: Boolean(flags.offline),
+    failClosedEvidence: false,
+  });
   if (bundle.drift.ok) {
-    console.log("OK: no source drift or stale curated overrides detected.");
+    console.log(
+      flags.offline
+        ? "OK (offline): no source drift, stale curated overrides, or expired Evidence detected."
+        : "OK: no source drift, stale curated overrides, or invalid/expired Evidence detected.",
+    );
     return 0;
   }
   for (const s of bundle.drift.staleOverrides) {
@@ -151,6 +171,11 @@ async function cmdCheck(cwd, flags = {}) {
   }
   for (const c of bundle.drift.changedSources) {
     console.error(`CHANGED SOURCE: ${c} changed since last build`);
+  }
+  for (const issue of bundle.drift.evidenceIssues ?? []) {
+    console.error(
+      `${issue.reason === "expired" ? "EXPIRED EVIDENCE" : "INVALID EVIDENCE SIGNATURE"}: ${issue.message}`,
+    );
   }
   return 1;
 }

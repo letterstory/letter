@@ -1,6 +1,6 @@
 {
   "name": "@letterstory/agent-site",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "description": "Open-source Agent Site compiler, grounded /ask + /mcp runtime, and edge adapters.",
   "type": "module",
   "license": "MIT",

@@ -8,6 +8,9 @@ export interface Citation {
   owner: "generated" | "curated" | "evidence";
   origin: "curated" | "website" | "evidence";
   source_hash?: string;
+  verified?: boolean;
+  signed_at?: string;
+  evidence_hash?: string;
 }
 
 export interface AskResult {
@@ -64,8 +67,9 @@ export function retrievePassages(question: string, passages: PassageRecord[], li
       }
       const exactPhrase = hay.includes(qLower);
       if (exactPhrase) score += 5;
-      // Curated overrides and signed evidence rank ahead of generated pages on ties.
-      if (p.owner === "curated" || p.owner === "evidence") score += 0.5;
+      // Signed evidence takes highest trust provenance, followed by curated overrides, then generated pages.
+      if (p.owner === "evidence") score += p.verified ? 1.0 : 0.75;
+      else if (p.owner === "curated") score += 0.5;
       const strongTitleCoverage = titleMatchedTokens >= 1 && matchedTokens / qTokens.length >= 0.5;
       return { passage: p, score, matchedTokens, exactPhrase, strongTitleCoverage };
     })
@@ -160,8 +164,11 @@ export async function answerQuestion(options: {
     canonicalUrl: p.canonicalUrl,
     quote: bestQuote(p, q),
     owner: p.owner,
-    origin: p.owner === "curated" ? "curated" : p.owner === "evidence" ? "evidence" : "website",
+    origin: p.origin ?? (p.owner === "curated" ? "curated" : p.owner === "evidence" ? "evidence" : "website"),
     ...(p.sourceHash ? { source_hash: p.sourceHash } : {}),
+    ...(p.owner === "evidence" || p.verified !== undefined ? { verified: Boolean(p.verified) } : {}),
+    ...(p.signedAt ? { signed_at: p.signedAt } : {}),
+    ...(p.evidenceHash ? { evidence_hash: p.evidenceHash } : {}),
   }));
 
   let answer = citations.map((c) => `${c.quote} (${c.canonicalUrl})`).join("\n\n");
@@ -205,6 +212,9 @@ export function formatNlwebResponse(question: string, result: AskResult): Record
         owner: c.owner,
         origin: c.origin,
         ...(c.source_hash ? { source_hash: c.source_hash } : {}),
+        ...(c.verified !== undefined ? { verified: c.verified } : {}),
+        ...(c.signed_at ? { signed_at: c.signed_at } : {}),
+        ...(c.evidence_hash ? { evidence_hash: c.evidence_hash } : {}),
         evidence: c.quote,
       },
     })),
