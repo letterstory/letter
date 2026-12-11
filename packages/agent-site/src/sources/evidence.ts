@@ -285,6 +285,9 @@ export async function fetchEvidenceSources(options: {
   if (config.apiKeyEnv) {
     const apiKey = process.env[config.apiKeyEnv]?.trim();
     if (apiKey) {
+      if (new URL(config.url).protocol !== "https:") {
+        throw new Error(`Refusing to send Evidence Bearer API key over non-HTTPS URL: ${config.url}`);
+      }
       headers["authorization"] = `Bearer ${apiKey}`;
     }
   }
