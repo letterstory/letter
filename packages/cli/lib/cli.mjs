@@ -91,7 +91,28 @@ function isOAuthTokenExpired(oauth, skewMs = 0) {
   return expiresMs <= Date.now() + skewMs;
 }
 
+async function ensureSecureConfigDir(dir) {
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") {
+    try {
+      await chmod(dir, 0o700);
+    } catch (err) {
+      const dirStat = await stat(dir);
+      const otherWritable = (dirStat.mode & 0o022) !== 0;
+      const hasStickyBit = (dirStat.mode & 0o1000) !== 0;
+      if (otherWritable && !hasStickyBit) {
+        throw new Error(
+          `Refusing to store credentials in insecure directory ${dir} (writable by other users without sticky bit).`,
+          { cause: err },
+        );
+      }
+    }
+  }
+}
+
 async function refreshOAuthSession({ apiUrl, oauth, ioOptions = {} }) {
+  const dir = getConfigDir(ioOptions);
+  await ensureSecureConfigDir(dir);
   const fetchImpl = ioOptions.fetchImpl || globalThis.fetch;
   const metadata = await discoverOAuthMetadata(apiUrl, fetchImpl);
   const clientId = oauth.client_id || process.env.LETTER_OAUTH_CLIENT_ID || DEFAULT_OAUTH_CLIENT_ID;
@@ -118,15 +139,16 @@ async function refreshOAuthSession({ apiUrl, oauth, ioOptions = {} }) {
         : oauth.refresh_token,
   };
   // Guard against overwriting newer credentials written concurrently by `letter login`.
+  let shouldWrite = true;
   try {
-    const latestRaw = await readFile(path.join(getConfigDir(ioOptions), "config.json"), "utf8");
+    const latestRaw = await readFile(path.join(dir, "config.json"), "utf8");
     const latest = JSON.parse(latestRaw);
-    const sameSession =
+    shouldWrite =
       latest?.oauth?.refresh_token === oauth.refresh_token && latest?.oauth?.access_token === oauth.access_token;
-    if (sameSession) {
-      await writeSavedAuth({ apiUrl, oauth: refreshed }, ioOptions);
-    }
   } catch {
+    shouldWrite = true;
+  }
+  if (shouldWrite) {
     await writeSavedAuth({ apiUrl, oauth: refreshed }, ioOptions);
   }
   return refreshed;
@@ -166,22 +188,7 @@ async function readSavedAuth(ioOptions = {}) {
 async function writeSavedAuth(payload, ioOptions = {}) {
   const dir = getConfigDir(ioOptions);
   const configPath = path.join(dir, "config.json");
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  if (process.platform !== "win32") {
-    try {
-      await chmod(dir, 0o700);
-    } catch (err) {
-      const dirStat = await stat(dir);
-      const otherWritable = (dirStat.mode & 0o022) !== 0;
-      const hasStickyBit = (dirStat.mode & 0o1000) !== 0;
-      if (otherWritable && !hasStickyBit) {
-        throw new Error(
-          `Refusing to store credentials in insecure directory ${dir} (writable by other users without sticky bit).`,
-          { cause: err },
-        );
-      }
-    }
-  }
+  await ensureSecureConfigDir(dir);
   const tmpPath = path.join(dir, `.config.${process.pid}.${randomBytes(8).toString("hex")}.tmp`);
   await writeFile(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600, flag: "wx" });
   try {
