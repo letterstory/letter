@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { cleanMdxBody, extractAstroPage, extractNextJsxPage, extractNextMetadata, parseLocalImports } from "./jsx.js";
@@ -71,6 +71,12 @@ function isPrivateAppRoute(route: string): boolean {
 
 function resolveLocalModuleFile(specifier: string, fromFile: string, rootDir: string): string | null {
   const absRoot = path.resolve(rootDir);
+  let realRoot = absRoot;
+  try {
+    realRoot = realpathSync(absRoot);
+  } catch {
+    realRoot = absRoot;
+  }
   const candidates: string[] = [];
   if (specifier.startsWith(".")) {
     candidates.push(path.resolve(path.dirname(fromFile), specifier));
@@ -82,15 +88,17 @@ function resolveLocalModuleFile(specifier: string, fromFile: string, rootDir: st
     return null;
   }
 
-  const isInsideRoot = (p: string): boolean => p === absRoot || p.startsWith(`${absRoot}${path.sep}`);
+  const isInside = (p: string, base: string): boolean => p === base || p.startsWith(`${base}${path.sep}`);
   const tryFile = (p: string): string | null => {
-    if (!isInsideRoot(p)) return null;
+    if (!isInside(p, absRoot)) return null;
     try {
-      if (existsSync(p) && statSync(p).isFile()) return p;
+      if (!existsSync(p) || !statSync(p).isFile()) return null;
+      const realPath = realpathSync(p);
+      if (!isInside(realPath, realRoot)) return null;
+      return realPath;
     } catch {
       return null;
     }
-    return null;
   };
 
   for (const base of candidates) {
@@ -360,7 +368,8 @@ export async function extractRepoSources(options: {
         markdown = extracted.markdown;
       } else if (ext === ".mdx") {
         const stripped = stripFrontmatter(raw);
-        const nextMeta = extractNextMetadata(stripped.body);
+        const bodyWithoutFences = stripped.body.replace(/```[\s\S]*?```/g, "");
+        const nextMeta = extractNextMetadata(bodyWithoutFences);
         title = stripped.title || nextMeta.title;
         noindex = Boolean(stripped.noindex || nextMeta.noindex);
         markdown = cleanMdxBody(stripped.body);
