@@ -223,46 +223,40 @@ function extractSnapshots(payload: unknown): EvidenceSnapshot[] {
 async function fetchEvidenceWithSafeRedirects(
   startUrl: string,
   headers: Record<string, string>,
-  timeoutMs: number,
+  signal: AbortSignal,
   fetchFn: typeof fetch,
 ): Promise<{ res: Response; finalUrl: string }> {
   let currentUrl = startUrl;
   const expectedHostname = new URL(startUrl).hostname.toLowerCase();
   let requireHttps = new URL(startUrl).protocol === "https:";
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-      if (!isSafePublicUrl(currentUrl)) {
-        throw new Error(`Refusing to fetch Evidence from non-public URL: ${currentUrl}`);
-      }
-      const parsed = new URL(currentUrl);
-      if (parsed.hostname.toLowerCase() !== expectedHostname) {
-        throw new Error(`Refusing to follow cross-host Evidence redirect to ${currentUrl}`);
-      }
-      if (requireHttps && parsed.protocol !== "https:") {
-        throw new Error(`Refusing to follow HTTPS-to-HTTP Evidence redirect to ${currentUrl}`);
-      }
-      if (parsed.protocol === "https:") requireHttps = true;
-
-      const res = await fetchFn(currentUrl, {
-        headers,
-        redirect: "manual",
-        signal: controller.signal,
-      });
-      if (res.status >= 300 && res.status < 400) {
-        const location = res.headers.get("location");
-        if (!location) return { res, finalUrl: currentUrl };
-        currentUrl = new URL(location, currentUrl).toString();
-        continue;
-      }
-      return { res, finalUrl: currentUrl };
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    if (!isSafePublicUrl(currentUrl)) {
+      throw new Error(`Refusing to fetch Evidence from non-public URL: ${currentUrl}`);
     }
-    throw new Error(`Too many redirects while fetching Evidence from ${startUrl}`);
-  } finally {
-    clearTimeout(timer);
+    const parsed = new URL(currentUrl);
+    if (parsed.hostname.toLowerCase() !== expectedHostname) {
+      throw new Error(`Refusing to follow cross-host Evidence redirect to ${currentUrl}`);
+    }
+    if (requireHttps && parsed.protocol !== "https:") {
+      throw new Error(`Refusing to follow HTTPS-to-HTTP Evidence redirect to ${currentUrl}`);
+    }
+    if (parsed.protocol === "https:") requireHttps = true;
+
+    const res = await fetchFn(currentUrl, {
+      headers,
+      redirect: "manual",
+      signal,
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
+      if (!location) return { res, finalUrl: currentUrl };
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+    return { res, finalUrl: currentUrl };
   }
+  throw new Error(`Too many redirects while fetching Evidence from ${startUrl}`);
 }
 
 export async function fetchEvidenceSources(options: {
@@ -292,18 +286,30 @@ export async function fetchEvidenceSources(options: {
     }
   }
 
-  const { res, finalUrl } = await fetchEvidenceWithSafeRedirects(config.url, headers, config.timeoutMs, fetchFn);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch Evidence from ${config.url}: HTTP ${res.status} ${res.statusText}`.trim());
-  }
-
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), config.timeoutMs);
+  let finalUrl: string;
   let parsedBody: unknown;
   try {
-    parsedBody = await res.json();
-  } catch (err) {
-    throw new Error(
-      `Invalid JSON response from Evidence endpoint ${config.url}: ${err instanceof Error ? err.message : String(err)}`,
-    );
+    const fetched = await fetchEvidenceWithSafeRedirects(config.url, headers, controller.signal, fetchFn);
+    finalUrl = fetched.finalUrl;
+    if (!fetched.res.ok) {
+      throw new Error(
+        `Failed to fetch Evidence from ${config.url}: HTTP ${fetched.res.status} ${fetched.res.statusText}`.trim(),
+      );
+    }
+    try {
+      parsedBody = await fetched.res.json();
+    } catch (err) {
+      if (controller.signal.aborted) {
+        throw new Error(`Timed out reading Evidence response body from ${config.url} after ${config.timeoutMs}ms`);
+      }
+      throw new Error(
+        `Invalid JSON response from Evidence endpoint ${config.url}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  } finally {
+    clearTimeout(timer);
   }
 
   const snapshots = extractSnapshots(parsedBody);
