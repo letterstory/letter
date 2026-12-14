@@ -1,4 +1,14 @@
-import { isCmsBuilderId, type CmsBuilderId } from "./cms/adapters.js";
+import type { CmsBuilderId } from "./cms/adapters.js";
+
+const VALID_CMS_BUILDERS = new Set<string>([
+  "webflow",
+  "framer",
+  "wordpress",
+  "shopify",
+  "squarespace",
+  "wix",
+  "custom",
+]);
 
 export type SourceMode = "repo" | "crawl";
 
@@ -174,12 +184,12 @@ export function resolveConfig(raw: AgentSiteConfig): ResolvedAgentSiteConfig {
   let builder: CmsBuilderId | undefined;
   if (raw.builder !== undefined) {
     const trimmedBuilder = typeof raw.builder === "string" ? raw.builder.trim().toLowerCase() : "";
-    if (!isCmsBuilderId(trimmedBuilder)) {
+    if (!VALID_CMS_BUILDERS.has(trimmedBuilder)) {
       throw new Error(
         `letter.config: invalid builder "${String(raw.builder)}"; expected one of webflow, framer, wordpress, shopify, squarespace, wix, custom`,
       );
     }
-    builder = trimmedBuilder;
+    builder = trimmedBuilder as CmsBuilderId;
   }
 
   let visitorKey: string | undefined;
