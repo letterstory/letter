@@ -1,64 +1,147 @@
-# Letter (`@letterstory/letter`)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.svg">
+    <img alt="Letter: your website, ready for agents" src=".github/assets/hero-light.svg" width="100%">
+  </picture>
+</p>
 
-Open-source CLI and Agent Site framework for building and hosting agent-native websites — clean Markdown twins, grounded `/ask` Q&A, a Streamable HTTP `/mcp` server, WebMCP tools, Letter visitor analytics (`lettervisit.com/v.js`), and standard discovery files (`llms.txt`, `agents.md`, `openapi.json`, `/.well-known/mcp.json`, `/mcp/server-card`, `/.well-known/ai-catalog.json`, `/.well-known/poppy.json`).
+<p align="center">
+  <a href="https://www.npmjs.com/package/@letterstory/letter"><img alt="npm" src="https://img.shields.io/npm/v/@letterstory/letter?color=ff4a1c&label=npm"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-111111"></a>
+  <a href="https://docs.letter.dev/"><img alt="Docs" src="https://img.shields.io/badge/docs-docs.letter.dev-111111"></a>
+</p>
 
-Host anywhere (Cloudflare Workers, Vercel, Node/Docker) with your own LLM key and event store, or run `letter deploy` to host free on Letter (`letter.<domain>`).
+AI agents read your website before they recommend you. Letter gives them a version built for them: every page as clean Markdown, an `/ask` endpoint that answers with quotes from your own pages, an MCP server, and the discovery files agents look for.
+
+It builds from your repo or from your public URL, and it runs anywhere. Host it free on Letter, or on your own servers.
 
 ## Quickstart
 
 ```bash
-# In your site repo (repo-native extraction, zero scrape loss):
-npx @letterstory/letter init
-npx @letterstory/letter build
-npx @letterstory/letter dev
-npx @letterstory/letter deploy          # free Letter hosting (zero-auth preview + claim link)
-
-# Or from any live public URL:
 npx @letterstory/letter init https://acme.com
 npx @letterstory/letter build
-npx @letterstory/letter deploy --target node
+npx @letterstory/letter deploy
 ```
 
-## Package (`@letterstory/letter`)
+Inside your site's repo, run `init --url https://acme.com` instead. It reads your pages from the code (Markdown, MDX, Next.js, Astro, OpenAPI) and doesn't miss any that a crawl can't reach.
 
-A single zero-dependency TypeScript/ESM package shipping both:
+`deploy` gives you a live preview right away, with no account needed:
 
-- **CLI (`letter` binary):** `init`, `build`, `dev`, `deploy`, `connect`, `test`, `check`, `login`.
-- **Core & subpath adapters:** Config schema, repo-native extractors (Markdown/MDX, Next.js App & Pages Router, Astro, OpenAPI 3.x + optional read-only `GET` MCP tools), public-URL crawler, anti-drift content-hash compiler, Letter visitor script loader (`visitorKey`), grounded `/ask` + `/mcp` runtime, and subpath exports (`@letterstory/letter/next`, `/worker`, `/vercel`, `/node`, `/stores/jsonl`, `/stores/sqlite`, `/stores/postgres`, `/stores/clickhouse`).
+```
+Deployed: https://preview-f6775c1d27.letteraq.com
+Claim it to keep it: https://app.letterstory.com/agent-sites/claim?...
+```
 
-## Coding Agent Plugins
+Claim it to keep it, then point `letter.acme.com` at it with one CNAME.
 
-Install the bundled skill/plugin to let Claude Code or Codex run `init -> build -> check -> deploy` (and optional fail-open Next.js `createNextAgentSiteProxy` middleware wiring):
+## What agents get
 
-**Claude Code** (2.1.275 or later), inside Claude Code:
+| Address | What it is |
+|---|---|
+| `/ask?q=…` | Answers a question by quoting your pages, with a link to each source. No AI key needed. |
+| `/mcp` | An MCP server (Streamable HTTP) with an `ask` tool. |
+| `/pricing.md` | Every page as clean Markdown, without the nav, scripts and styling. |
+| `/llms.txt` | The index agents read first. |
+| `/agents.md` | How an agent should use this site. |
+| `/openapi.json` | The API for `/ask`, plus your own API's read-only endpoints if you have an OpenAPI file. |
+| `/.well-known/mcp.json` · `/mcp/server-card` · `/.well-known/ai-catalog.json` · `/.well-known/poppy.json` | Where agents look to find your MCP server. |
+| WebMCP | The `ask` tool, registered for agents browsing the page. |
+
+People who open the Agent Site in a browser get a page where they can ask it questions and see what agents read.
+
+## Set it up from your coding agent
+
+**Claude Code**
 
 ```
 /plugin install letter-agent-site --marketplace letterstory/letter
 ```
 
-Older versions: `/plugin marketplace add letterstory/letter`, then `/plugin install letter-agent-site@letter`. Then run `/agent-site` in your site's repo.
+Then run `/agent-site` in your site's repo. On older versions, run `/plugin marketplace add letterstory/letter` first, then `/plugin install letter-agent-site@letter`.
 
-**Codex:**
+**Codex**
 
 ```bash
 git clone --depth 1 https://github.com/letterstory/letter /tmp/letter
 mkdir -p ~/.agents/skills && cp -r /tmp/letter/plugins/codex ~/.agents/skills/letter-agent-site
 ```
 
-Restart Codex, then ask `$letter-agent-site set up an Agent Site for this repo and deploy it`. For one repo only, copy into `.agents/skills/letter-agent-site` there instead.
+Restart Codex and ask it: `$letter-agent-site set up an Agent Site for this repo and deploy it`.
 
-## Integration Levels (1–3)
+The agent writes the config, builds, checks what it built and deploys. It doesn't change your app unless you ask for level 2 or 3.
 
-- **Level 1 — Hosted Agent Site (default):** Creates `letter.config.mjs`, builds, drift-checks, and deploys the Agent Site to Letter hosting (instant preview at `preview-<id>.letteraq.com`, then `letter.<domain>` after claiming + CNAME). Never touches app middleware or routing.
-- **Level 2 — First-Party Proxy (opt-in):** Wires `createNextAgentSiteProxy` from `@letterstory/letter/next` into `middleware.ts` with private-path exclusions so `/llms.txt`, `/agents.md`, `/ask`, `/mcp`, and `.md` twins serve directly on your primary domain (`acme.com`).
-- **Level 3 — CI / Build Hook (opt-in):** Adds `npx @letterstory/letter build && npx @letterstory/letter check && npx @letterstory/letter deploy` to your CI/CD workflow (with `LETTER_API_KEY`) so repo-native content updates automatically on every release.
+## Three ways to run it
 
-## Anti-Drift Contract
+| | What it does | Changes your app? |
+|---|---|---|
+| **1. Hosted** (default) | The Agent Site lives at `letter.acme.com`. | No |
+| **2. On your own domain** | Next.js middleware serves `/llms.txt`, `/ask`, `/mcp` and the `.md` pages on `acme.com` itself. | Adds `middleware.ts` |
+| **3. Always up to date** | A CI step rebuilds and deploys on every release. | Adds one CI job |
 
-1. Each site declares one primary source (`repo` or `crawl`) in `letter.config.mjs`.
-2. Every compiled page records SHA-256 `source_hashes` in `.letter/dist/manifest.json`.
-3. Curated overrides (`agent-site/*.md`) record `based_on_hashes` and are flagged `stale` by `letter check` whenever an underlying source changes — never silently overwritten.
-4. Grounded `/ask` verifies citations against current passage text and refuses unsupported claims.
+Level 2 in Next.js:
+
+```ts
+// middleware.ts
+import { createNextAgentSiteProxy } from "@letterstory/letter/next";
+
+const agentSite = createNextAgentSiteProxy({ agentOrigin: "https://letter.acme.com" });
+
+export async function middleware(request: Request) {
+  return (await agentSite(request)) ?? undefined;
+}
+```
+
+Level 3 in CI:
+
+```bash
+npx @letterstory/letter build && npx @letterstory/letter check && npx @letterstory/letter deploy
+```
+
+Set `LETTER_API_KEY` in your CI secrets.
+
+## Host it yourself
+
+```bash
+npx @letterstory/letter deploy --target node     # or docker, worker (Cloudflare), vercel
+```
+
+Adapters ship in the package: `@letterstory/letter/node`, `/worker`, `/vercel` and `/next`. Events (what agents read and ask) go to the store you pick: `/stores/jsonl`, `/stores/sqlite`, `/stores/postgres` or `/stores/clickhouse`. Hosted on Letter, you see them in the Letter app for free.
+
+## How it stays accurate
+
+1. Each site has one source: your repo or your public URL.
+2. Every built page records a hash of the source it came from.
+3. Pages you write by hand in `agent-site/*.md` record what they were based on. When that source changes, `letter check` flags them as stale. Nothing is overwritten.
+4. `/ask` only quotes text that is on your pages today. If your pages don't answer a question, it says so.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `letter init [url]` | Writes `letter.config.mjs`. With a URL it crawls the site; with `--url` or nothing it reads your repo. |
+| `letter build` | Builds the Agent Site into `.letter/dist`. |
+| `letter dev` | Runs it locally on port 4321. |
+| `letter test "question"` | Asks the built site a question. |
+| `letter check` | Flags hand-written pages whose source changed. |
+| `letter deploy [--target …]` | Deploys to Letter, or builds for Node, Docker, Cloudflare or Vercel. |
+| `letter connect [host]` | Connects your own domain and checks its DNS and certificate. |
+| `letter login` | Signs in (browser, `--device` or `--key`). |
+
+## Configuration
+
+`letter init` writes this for you:
+
+```js
+// letter.config.mjs
+export default {
+  name: "Acme",
+  siteUrl: "https://acme.com",
+  agentHost: "letter.acme.com",
+  source: "repo",          // or "crawl"
+  overridesDir: "agent-site",
+  outDir: ".letter/dist",
+};
+```
 
 ## Development
 
@@ -66,3 +149,9 @@ Restart Codex, then ask `$letter-agent-site set up an Agent Site for this repo a
 npm install
 npm test
 ```
+
+Requires Node 20 or later. Issues and pull requests are welcome.
+
+## License
+
+MIT
