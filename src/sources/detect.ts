@@ -70,16 +70,14 @@ const COMMON_SUBDIRS = [
 
 const PUBLIC_DOCS_OVERRIDE_RE = /(?:^|[-_/])(docs|documentation|reference|help-center|guides)(?:$|[-_/])/i;
 
+function isNonPublicSegment(segment: string): boolean {
+  if (PUBLIC_DOCS_OVERRIDE_RE.test(segment)) return false;
+  return NON_PUBLIC_APP_PATTERNS.some((re) => re.test(segment));
+}
+
 function isNonPublicApp(appRoot: string): boolean {
   const segments = appRoot.split("/").filter((s) => s && s !== ".");
-  if (segments.length === 0) return false;
-  // Any non-public parent directory (e.g. examples/docs, demos/web) disqualifies the entire subtree.
-  for (let i = 0; i < segments.length - 1; i++) {
-    if (NON_PUBLIC_APP_PATTERNS.some((re) => re.test(segments[i]))) return true;
-  }
-  const leaf = segments[segments.length - 1];
-  if (PUBLIC_DOCS_OVERRIDE_RE.test(leaf)) return false;
-  return NON_PUBLIC_APP_PATTERNS.some((re) => re.test(leaf));
+  return segments.some((seg) => isNonPublicSegment(seg));
 }
 
 const NEXT_APP_PAGE_RE = /^page\.(tsx|jsx|mdx|ts|js)$/;
