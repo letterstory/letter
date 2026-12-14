@@ -18,6 +18,7 @@ export {
 
 export {
   compileAgentSite,
+  buildPageBundle,
   buildVisitorScriptTag,
   VISITORS_TAG_WAIT_MS,
   type CompiledBundle,

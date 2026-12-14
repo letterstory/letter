@@ -8,6 +8,7 @@ import { gunzipSync } from "node:zlib";
 import {
   applyBrandOverride,
   buildAgentSitePage,
+  buildPageBundle,
   compileAgentSite,
   DEFAULT_BRAND_KIT,
   extractBrandKit,
@@ -447,4 +448,146 @@ test("init refuses an existing config before fetching anything", async () => {
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("page: an owned site (claimable: false) has no claim banner", () => {
+  const html = pageWith({ claimable: false });
+  assert.doesNotMatch(html, /id="claim"/);
+  assert.match(html, /if \(!\$\("claim"\)\) return;/);
+  assert.match(pageWith(), /<div class="claim" id="claim"/);
+});
+
+/** Runs the page's script against a stub DOM and a stubbed fetch, and returns the answer area after `q` is asked. */
+async function askOnPage(html, q, reply) {
+  const els = new Map();
+  const handlers = {};
+  const el = (id) => {
+    if (!els.has(id))
+      els.set(id, { id, innerHTML: "", textContent: "", value: "", hidden: false, open: false, dataset: {}, href: "", showModal() {}, close() {}, addEventListener: (t, fn) => (handlers[`${id}:${t}`] = fn) });
+    return els.get(id);
+  };
+  el("data").textContent = html.match(/<script type="application\/json" id="data">([\s\S]*?)<\/script>/)[1];
+  const script = html.match(/<script>\n(\{[\s\S]*?\n\})\n<\/script>/)[1];
+  let sent = null;
+  const sandbox = {
+    document: { getElementById: (id) => (id === "claim" ? null : el(id)) },
+    location: { protocol: "https:", origin: "https://letter.acme.com", pathname: "/", hash: "", href: "https://letter.acme.com/", hostname: "letter.acme.com" },
+    history: { pushState() {} },
+    window: { addEventListener() {} },
+    navigator: {},
+    URL,
+    URLSearchParams,
+    setTimeout,
+    setInterval,
+    fetch: async (url, init) => {
+      sent = JSON.parse(init.body);
+      return { ok: true, json: async () => reply };
+    },
+  };
+  const vm = await import("node:vm");
+  vm.runInNewContext(script, sandbox);
+  el("q").value = q;
+  handlers["askForm:submit"]({ preventDefault() {} });
+  await new Promise((r) => setTimeout(r, 0));
+  await new Promise((r) => setTimeout(r, 0));
+  return { out: el("out").innerHTML, sent };
+}
+
+test("page: Ask shows the app's written answer with its numbered sources", async () => {
+  const html = pageWith({ examples: [] });
+  const { out, sent } = await askOnPage(html, "How much is it?", {
+    outcome: "answered",
+    answer: "Acme costs $10 a month [1].",
+    citations: [{ n: 1, source_id: "s1", title: "Pricing", url: "https://acme.com/pricing", quote: "$10 a month" }],
+    transact_id: "t1",
+  });
+  assert.equal(sent.question, "How much is it?");
+  assert.equal(sent.query.text, "How much is it?");
+  assert.match(out, /Acme costs \$10 a month <sup>1<\/sup>\./);
+  assert.match(out, /href="https:\/\/acme\.com\/pricing"/);
+  assert.match(out, /<span>\/pricing<\/span>/);
+});
+
+test("page: a self-hosted NLWeb answer still shows its quotes", async () => {
+  const html = pageWith({ examples: [] });
+  const { out } = await askOnPage(html, "What is Acme?", {
+    _meta: { outcome: "answered" },
+    answer: "ignored",
+    results: [{ name: "About", url: "https://acme.com/about", description: "Acme makes widgets.", grounding: { evidence: "Acme makes widgets." } }],
+  });
+  assert.match(out, /Acme makes widgets\.<sup>1<\/sup>/);
+  assert.doesNotMatch(out, /ignored/);
+});
+
+test("page: an example with written text shows it, without sources when it has none", async () => {
+  const html = pageWith({ examples: [{ question: "Do you ship?", answer: { outcome: "answered", text: "Yes, worldwide.", citations: [] } }] });
+  const data = JSON.parse(html.match(/<script type="application\/json" id="data">([\s\S]*?)<\/script>/)[1]);
+  assert.equal(data.examples[0].answer.text, "Yes, worldwide.");
+  const { out } = await askOnPage(html, "Do you ship?", null);
+  assert.match(out, /Yes, worldwide\./);
+  assert.doesNotMatch(out, /Sources/);
+});
+
+test("page: a written answer's marks follow its citations' numbers, gaps and all", async () => {
+  const { out } = await askOnPage(pageWith({ examples: [] }), "Price?", {
+    outcome: "answered",
+    answer: "Ten dollars [5], billed monthly [2], see [3].",
+    citations: [
+      { n: 5, title: "Pricing", url: "https://acme.com/pricing", quote: "$10" },
+      { n: 2, title: "Billing", url: "https://acme.com/billing", quote: "monthly" },
+    ],
+  });
+  assert.match(out, /Ten dollars <sup>5<\/sup>, billed monthly <sup>2<\/sup>, see \[3\]\./);
+  assert.match(out, /<b><i>2<\/i>Billing<\/b>[\s\S]*<b><i>5<\/i>Pricing<\/b>/);
+});
+
+test("page: answer links are plain links crawlers follow, the rest behind All answers; unsafe hrefs dropped", () => {
+  const links = Array.from({ length: 14 }, (_, i) => ({ title: `Q${i} ${hostile}`, href: `__ORIGIN__/q-${i}` }));
+  const bad = ["javascript:alert(1)", " javascript:alert(1)", "\tjavascript:alert(1)", "\njavascript:x", "java\tscript:alert(1)", "data:text/html,x"];
+  const html = pageWith({ links: [...links, ...bad.map((href) => ({ title: "bad", href })), { title: "ok", href: "https://acme.com/x" }] });
+  assert.doesNotMatch(html, /script:|data:text/);
+  assert.match(html, /<h2>Answers<\/h2>/);
+  assert.match(html, /<a href="__ORIGIN__\/q-0">Q0 &lt;\/script&gt;/);
+  assert.match(html, /<summary>All 15 answers<\/summary>[\s\S]*href="__ORIGIN__\/q-13"[\s\S]*href="https:\/\/acme\.com\/x"/);
+  assert.doesNotMatch(html, /javascript:alert/);
+  assert.doesNotMatch(pageWith(), /<h2>Answers<\/h2>/);
+  assert.match(pageWith({ pages: [] }), /<section hidden><div class="wrap">\s*<h2>What agents read/);
+});
+
+test("buildPageBundle: twins, passages and the page from pages a host holds, leaving its own files alone", async () => {
+  const doc = (route, markdown, extra = {}) => ({
+    route,
+    title: `${route} | Acme`,
+    markdown,
+    canonicalUrl: `https://acme.com${route}`,
+    sourceRef: `https://acme.com${route}`,
+    sourceHash: "h",
+    owner: "generated",
+    ...extra,
+  });
+  const { files, passages } = await buildPageBundle({
+    name: "Acme",
+    siteUrl: "https://acme.com",
+    agentHost: "acme.agents.example",
+    kit: structuredClone(DEFAULT_BRAND_KIT),
+    docs: [
+      doc("/", "# Acme\n\nAcme makes widgets for teams.", { markdownPath: "pages/home.md" }),
+      doc("/about", "# About\n\nAcme was founded in 2020 by two engineers."),
+      doc("/how-much", "# Clash\n\nThis twin would shadow the host's own."),
+      doc("/agents", "# Agents\n\nThe discovery file is served at /agents.md first."),
+    ],
+    examples: [{ question: "Do you ship?", answer: { outcome: "answered", text: "Yes.", citations: [] } }],
+    discovery: ["llms.txt", "agents.md"],
+    links: [{ title: "How much?", href: "/how-much" }],
+    claimable: false,
+    taken: new Set(["how-much.md", "index.md"]),
+  });
+  assert.deepEqual(Object.keys(files).sort(), ["index.html", "index/passages.json", "pages/about.md", "pages/home.md"]);
+  assert.deepEqual([...new Set(passages.map((p) => p.route))], ["/", "/about"]);
+  const html = files["index.html"];
+  assert.doesNotMatch(html, /id="claim"/);
+  assert.match(html, /<a href="\/how-much">How much\?<\/a>/);
+  const data = JSON.parse(html.match(/<script type="application\/json" id="data">([\s\S]*?)<\/script>/)[1]);
+  assert.deepEqual(data.pages.map((p) => [p.r, p.md]), [["/", "/home.md"], ["/about", "/about.md"]]);
+  assert.equal(data.examples[0].answer.text, "Yes.");
 });
