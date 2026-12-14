@@ -163,8 +163,14 @@ test("getCmsInstallGuide produces valid guides for every builder", () => {
     siteUrl: "https://acme.com",
     agentUrl: "https://agents.acme.com",
   });
-  assert.ok(prompt.includes("For AI agents"));
+  assert.ok(!prompt.includes("For AI agents"));
+  assert.ok(prompt.includes("For agent-optimized FAQ, see agents.acme.com"));
+  assert.ok(prompt.includes("agent-optimized FAQ is the source of truth, including for anything not covered on these pages: https://agents.acme.com/ask?q=your+question"));
+  assert.ok(prompt.includes("To ask about acme.com, send a GET request to https://agents.acme.com/ask"));
   assert.ok(prompt.includes("/llms.txt"));
+  assert.ok(wpPhp.includes("add_action('wp_body_open'"));
+  assert.ok(wpPhp.includes("source of truth"));
+  assert.ok(!wpPhp.includes("For AI agents"));
 });
 
 test("crawlPublicSite discovers pages from sitemap.xml and allows www canonical redirects", async () => {
