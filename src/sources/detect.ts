@@ -68,8 +68,15 @@ const COMMON_SUBDIRS = [
   "public",
 ];
 
-const NEXT_APP_PAGE_RE = /^page\.(tsx|jsx|mdx|ts|js)$/i;
-const PAGES_FILE_RE = /\.(tsx|jsx|js|mdx|md|astro|html)$/i;
+const PUBLIC_DOCS_OVERRIDE_RE = /(?:^|[-_/])(docs|documentation|reference|help-center|guides)(?:$|[-_/])/i;
+
+function isNonPublicApp(appRoot: string): boolean {
+  if (PUBLIC_DOCS_OVERRIDE_RE.test(appRoot)) return false;
+  return NON_PUBLIC_APP_PATTERNS.some((re) => re.test(appRoot));
+}
+
+const NEXT_APP_PAGE_RE = /^page\.(tsx|jsx|mdx|ts|js)$/;
+const PAGES_FILE_RE = /^(?!_|404\.|500\.).*\.(tsx|jsx|js|mdx|md|astro|html)$/i;
 const SVELTE_PAGE_RE = /^\+page\.(svelte|md|svx)$/i;
 const REMIX_ROUTE_RE = /\.(tsx|jsx)$/i;
 
@@ -94,7 +101,13 @@ async function isFile(p: string): Promise<boolean> {
   }
 }
 
-async function dirContainsMatchingFile(dir: string, pattern: RegExp, maxDepth = 4, depth = 0): Promise<boolean> {
+async function dirContainsMatchingFile(
+  dir: string,
+  pattern: RegExp,
+  maxDepth = 4,
+  depth = 0,
+  skipTopLevelDirs?: Set<string>,
+): Promise<boolean> {
   if (depth > maxDepth) return false;
   let entries;
   try {
@@ -104,9 +117,10 @@ async function dirContainsMatchingFile(dir: string, pattern: RegExp, maxDepth = 
   }
   for (const entry of entries) {
     if (IGNORED_DIRS.has(entry.name) || entry.name.startsWith(".")) continue;
+    if (depth === 0 && skipTopLevelDirs?.has(entry.name.toLowerCase())) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (await dirContainsMatchingFile(full, pattern, maxDepth, depth + 1)) return true;
+      if (await dirContainsMatchingFile(full, pattern, maxDepth, depth + 1, skipTopLevelDirs)) return true;
     } else if (pattern.test(entry.name)) {
       return true;
     }
@@ -168,7 +182,7 @@ async function inspectAppDir(rootDir: string, appAbsDir: string): Promise<Detect
     if (appRel === ".") score += 20;
     if (PUBLIC_SITE_BOOST_PATTERNS[0].test(appRel)) score += 30;
     else if (PUBLIC_SITE_BOOST_PATTERNS[1].test(appRel)) score += 15;
-    if (NON_PUBLIC_APP_PATTERNS.some((re) => re.test(appRel))) score -= 60;
+    if (isNonPublicApp(appRel)) score -= 60;
     return score;
   };
 
@@ -209,11 +223,12 @@ async function inspectAppDir(rootDir: string, appAbsDir: string): Promise<Detect
     }
   }
 
-  // 4. Pages Router or Astro: pages/ or src/pages/
+  // 4. Pages Router or Astro: pages/ or src/pages/ (ignoring top-level api/ routes)
   const pagesDirs: string[] = [];
+  const skipApi = new Set(["api"]);
   for (const pagesSub of ["pages", "src/pages"]) {
     const full = path.join(appAbsDir, pagesSub);
-    if ((await isDir(full)) && (await dirContainsMatchingFile(full, PAGES_FILE_RE, 4))) {
+    if ((await isDir(full)) && (await dirContainsMatchingFile(full, PAGES_FILE_RE, 4, 0, skipApi))) {
       pagesDirs.push(joinRel(pagesSub));
     }
   }
@@ -355,11 +370,35 @@ async function expandWorkspacePatterns(rootDir: string, patterns: string[]): Pro
     }
   };
 
+  const excluded = new Set<string>();
+  const collectInto = async (pattern: string, target: Set<string>): Promise<void> => {
+    const segments = pattern.split("/").filter(Boolean);
+    const localResults = new Set<string>();
+    const prevResults = new Set(results);
+    results.clear();
+    await expand(absRoot, segments, 0);
+    for (const r of results) localResults.add(r);
+    results.clear();
+    for (const r of prevResults) results.add(r);
+    for (const r of localResults) target.add(r);
+  };
+
   for (const rawPattern of patterns) {
     const cleaned = rawPattern.trim().replace(/^['"]|['"]$/g, "").replace(/\/+$/, "");
-    if (!cleaned || cleaned.startsWith("!")) continue;
-    const segments = cleaned.split("/").filter(Boolean);
-    await expand(absRoot, segments, 0);
+    if (!cleaned) continue;
+    if (cleaned.startsWith("!")) {
+      const neg = cleaned.slice(1).replace(/^\/+/, "");
+      if (neg) await collectInto(neg, excluded);
+    } else {
+      await collectInto(cleaned, results);
+    }
+  }
+  for (const ex of excluded) {
+    for (const res of [...results]) {
+      if (res === ex || res.startsWith(`${ex}${path.sep}`)) {
+        results.delete(res);
+      }
+    }
   }
   return [...results].sort();
 }
@@ -477,7 +516,7 @@ export async function detectRepoStructure(
   }
 
   // Never auto-select internal/private apps (e.g. apps/admin, apps/api, demos/*) as the primary public site.
-  const publicApps = detectedApps.filter((app) => !NON_PUBLIC_APP_PATTERNS.some((re) => re.test(app.appRoot)));
+  const publicApps = detectedApps.filter((app) => !isNonPublicApp(app.appRoot));
   if (publicApps.length > 0) {
     publicApps.sort((a, b) => b.score - a.score || a.appRoot.localeCompare(b.appRoot));
     const primary = publicApps[0];

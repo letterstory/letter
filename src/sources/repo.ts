@@ -112,7 +112,7 @@ function isPrivateAppRoute(route: string): boolean {
 
 interface TsconfigPaths {
   baseDir: string;
-  entries: Array<{ prefix: string; suffix: string; targets: string[] }>;
+  entries: Array<{ prefix: string; suffix: string; hasStar: boolean; targets: string[] }>;
 }
 
 function loadTsconfigPaths(appRoot: string, cache: Map<string, TsconfigPaths | null>): TsconfigPaths | null {
@@ -143,9 +143,10 @@ function loadTsconfigPaths(appRoot: string, cache: Map<string, TsconfigPaths | n
     for (const [pattern, targets] of Object.entries(paths)) {
       if (!Array.isArray(targets) || targets.length === 0) continue;
       const starIdx = pattern.indexOf("*");
-      const prefix = starIdx === -1 ? pattern : pattern.slice(0, starIdx);
-      const suffix = starIdx === -1 ? "" : pattern.slice(starIdx + 1);
-      entries.push({ prefix, suffix, targets: targets.filter((t): t is string => typeof t === "string") });
+      const hasStar = starIdx !== -1;
+      const prefix = hasStar ? pattern.slice(0, starIdx) : pattern;
+      const suffix = hasStar ? pattern.slice(starIdx + 1) : "";
+      entries.push({ prefix, suffix, hasStar, targets: targets.filter((t): t is string => typeof t === "string") });
     }
     const result = { baseDir, entries };
     cache.set(appRoot, result);
@@ -178,8 +179,13 @@ function resolveLocalModuleFile(
     const tsPaths = loadTsconfigPaths(absAppRoot, tsconfigCache);
     if (tsPaths) {
       for (const entry of tsPaths.entries) {
-        if (specifier.startsWith(entry.prefix) && specifier.endsWith(entry.suffix)) {
-          const matched = specifier.slice(entry.prefix.length, specifier.length - entry.suffix.length);
+        const matches = entry.hasStar
+          ? specifier.startsWith(entry.prefix) && specifier.endsWith(entry.suffix)
+          : specifier === entry.prefix;
+        if (matches) {
+          const matched = entry.hasStar
+            ? specifier.slice(entry.prefix.length, specifier.length - entry.suffix.length)
+            : "";
           for (const target of entry.targets) {
             const resolvedTarget = target.includes("*") ? target.replace("*", matched) : target;
             candidates.push(path.resolve(tsPaths.baseDir, resolvedTarget));
@@ -375,7 +381,7 @@ async function classifyDir(relDir: string, absDir: string): Promise<DirKind> {
   }
 
   if (existsSync(path.join(absDir, "src", "App.tsx")) || existsSync(path.join(absDir, "src", "App.jsx"))) {
-    if (!(await hasMatchingFile(absDir, /^page\.(tsx|jsx|mdx|ts|js)$/i, 3))) {
+    if (last !== "app" || !(await hasMatchingFile(absDir, /^page\.(tsx|jsx|mdx|ts|js)$/, 3))) {
       return "vite-spa";
     }
   }
