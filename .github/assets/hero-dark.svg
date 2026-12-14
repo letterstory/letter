@@ -24,7 +24,7 @@
   <rect x="672" y="174" width="512" height="128" rx="12" fill="#2a2321"/>
   <text x="692" y="206" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="17" fill="#f4efec">Yes. New accounts start free, and no card</text>
   <text x="692" y="232" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="17" fill="#f4efec">is needed to begin.</text>
-  <text x="868" y="232" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="700" fill="#ff4a1c">1</text>
+  <text x="842" y="226" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="700" fill="#ff4a1c">1</text>
   <rect x="692" y="252" width="150" height="30" rx="8" fill="#1f1816" stroke="#3a312e"/>
   <text x="706" y="272" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" fill="#d9d1cc"><tspan fill="#ff4a1c" font-weight="700">1 </tspan> acme.com/pricing</text>
   <circle cx="1060" cy="267" r="5" fill="#4cd28b"/>
