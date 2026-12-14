@@ -448,6 +448,8 @@ test("init refuses an existing config before fetching anything", async () => {
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
 test("page: an owned site (claimable: false) has no claim banner", () => {
   const html = pageWith({ claimable: false });
   assert.doesNotMatch(html, /id="claim"/);
