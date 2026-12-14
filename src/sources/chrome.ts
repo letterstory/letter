@@ -32,6 +32,13 @@ const CHROME_ROLES = new Set([
 /** Class or id words of banners that sit over the page. */
 const CHROME_NAMES = /(?:^|[\s_"'{.-])(?:cookie|cookies|consent|gdpr|announcement|announcement-bar|skip-link|skip-to-content)(?=$|[\s_"'}.-])/i;
 
+/**
+ * Class or id words of a mock product surface drawn into the page: a fake chat, an app or browser window, a phone
+ * frame. Its text is illustration (made-up questions, timestamps, sample numbers), never the site's own answer.
+ */
+const MOCK_NAMES =
+  /(?:^|[\s_"'{.-])(?:mocks?|mock-?up|mock-?ui|fake-?ui|chat-?(?:pane|body|thread|window|mock|demo|preview)|app-?(?:window|frame|preview|mock)|browser-?(?:frame|window|mock)|device-?frame|phone-?(?:frame|mock)|product-?(?:preview|demo|mock)|demo-?(?:window|ui|app|chat))(?=$|[\s_"'}.-])/i;
+
 function attr(attrs: string, name: string): string | undefined {
   const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|\\{\\s*["'\`]([^"'\`]*)["'\`]\\s*\\}|([^\\s>]+))`, "i").exec(attrs);
   return m ? (m[1] ?? m[2] ?? m[3] ?? m[4]) : undefined;
@@ -50,8 +57,10 @@ export function isChromeElement(tag: string, attrs: string, inner?: string): boo
   const role = attr(attrs, "role")?.trim().toLowerCase();
   if (role && CHROME_ROLES.has(role)) return true;
   if (attr(attrs, "aria-modal") === "true") return true;
+  // Hidden from assistive tech: decorative, and not what the page says.
+  if (/(?:^|\s)aria-hidden\s*=\s*(?:"true"|'true'|true\b|\{\s*true\s*\})/i.test(attrs)) return true;
   const names = `${attr(attrs, "class") ?? attr(attrs, "classname") ?? ""} ${attr(attrs, "id") ?? ""}`;
-  if (CHROME_NAMES.test(names)) return true;
+  if (CHROME_NAMES.test(names) || MOCK_NAMES.test(names)) return true;
   // className={styles.cookieBanner}
   if (/class(?:name)?\s*=\s*\{[^}]*\b(?:cookie|consent)/i.test(attrs)) return true;
   return false;

@@ -363,6 +363,28 @@ async function fetchPublicWithSafeRedirects(
   throw new Error(`Too many redirects while crawling ${startUrl}`);
 }
 
+/** Pages people ask about most: crawled first when the page budget can't cover the whole site. */
+const KEY_PAGE = /^\/(?:pricing|plans?|about|about-us|company|security|trust|faq|faqs|docs|documentation|product|products|features|platform|customers|contact|contact-us|enterprise|integrations|careers|jobs|support|how-it-works|solutions|compare|why-[\w-]+)$/i;
+
+/**
+ * Crawl order within the page budget: the homepage, then key pages, then shallow paths before deep ones, and dated
+ * or paginated posts last. Ties keep discovery order.
+ */
+export function crawlRank(url: string): number {
+  let path: string;
+  try {
+    path = new URL(url).pathname.replace(/\/+$/, "") || "/";
+  } catch {
+    return 1e9;
+  }
+  if (path === "/") return -100;
+  const depth = path.split("/").filter(Boolean).length;
+  let score = depth * 10;
+  if (KEY_PAGE.test(path)) score -= 25;
+  if (/\/(?:19|20)\d\d\b|\/page\/\d+|\/tags?\/|\/authors?\//i.test(path)) score += 20;
+  return score;
+}
+
 export async function crawlPublicSite(options: {
   siteUrl: string;
   maxPages: number;
@@ -389,7 +411,9 @@ export async function crawlPublicSite(options: {
   }
 
   while (queue.length > 0 && docs.length < options.maxPages) {
-    const nextUrl = queue.shift()!;
+    let best = 0;
+    for (let i = 1; i < queue.length; i++) if (crawlRank(queue[i]) < crawlRank(queue[best])) best = i;
+    const nextUrl = queue.splice(best, 1)[0];
     if (visited.has(nextUrl) || !isSafePublicUrl(nextUrl)) continue;
     visited.add(nextUrl);
 
@@ -444,7 +468,8 @@ export async function crawlPublicSite(options: {
 
     if (contentType.includes("text/html")) {
       for (const link of extractInternalLinks(raw, resolvedUrl)) {
-        if (!visited.has(link) && queue.length + visited.size < options.maxPages * 3) {
+        // Links are always queued: the rank, not the order found, decides what the page budget covers.
+        if (!visited.has(link) && !queue.includes(link) && queue.length < options.maxPages * 20) {
           queue.push(link);
         }
       }
