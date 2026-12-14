@@ -102,7 +102,10 @@ function htmlPageToMarkdown(html: string, title: string): string {
   html = stripHiddenElements(html.replace(/<!--[\s\S]*?-->|<(script|style|template)\b[^>]*>[\s\S]*?<\/\1>/gi, ""));
   const mainMatch = html.match(/<main[^>]*>([\s\S]*?)<\/main>/i) ?? html.match(/<article[^>]*>([\s\S]*?)<\/article>/i);
   const body = mainMatch ? mainMatch[1] : html.replace(/^[\s\S]*?<body[^>]*>/i, "").replace(/<\/body>[\s\S]*$/i, "");
-  const stripped = body.replace(/<(script|style|noscript|svg|nav|header|footer)[^>]*>[\s\S]*?<\/\1>/gi, "");
+  const stripTags = mainMatch
+    ? /<(script|style|noscript|svg|nav|footer)[^>]*>[\s\S]*?<\/\1>/gi
+    : /<(script|style|noscript|svg|nav|header|footer)[^>]*>[\s\S]*?<\/\1>/gi;
+  const stripped = body.replace(stripTags, "");
   const hasExplicitH1 = /<h1[^>]*>[\s\S]*?<\/h1>/i.test(stripped);
   const withMarkers = stripped
     .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, "\n\u0000H1\u0000 $1\n")
@@ -178,6 +181,7 @@ function normalizeCrawlUrl(raw: string, baseUrl: URL): string | null {
   try {
     const u = new URL(raw, baseUrl);
     if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+    if (baseUrl.protocol === "https:" && u.protocol !== "https:") return null;
     if (!isCanonicalSameHost(u.hostname, baseUrl.hostname)) return null;
     if (ASSET_EXT_RE.test(u.pathname)) return null;
     u.search = "";
@@ -229,7 +233,12 @@ async function discoverSitemapUrls(
     }
     if (!res.ok) continue;
     const ct = (res.headers.get("content-type") ?? "").toLowerCase();
-    const xml = await res.text();
+    let xml: string;
+    try {
+      xml = await res.text();
+    } catch {
+      continue;
+    }
     if (!ct.includes("xml") && !xml.trimStart().startsWith("<")) continue;
 
     const base = new URL(finalUrl);
