@@ -1064,10 +1064,17 @@ export function extractNextJsxPage(source: string, options: ExtractJsxOptions = 
 
   const only = options.component ? componentSource(source, options.component) : null;
   const bodies = extractJsxBodiesFromModule(only ?? source);
-  // A component that renders a link or a button (a fragment around one counts) is an action, not content.
-  const action = Boolean(only && bodies.length > 0 && /^(?:<>\s*)?<(?:a|button|[A-Z][\w$]*Link|Link)[\s/>]/.test(bodies[0]));
   const renderedParts = bodies.map((b) => jsxFragmentToMarkdown(b, vars, options.resolveComponent, options.resolveValue)).filter(Boolean);
   let markdown = renderedParts.join("\n\n").trim();
+  // A component that renders a link or a button (a fragment around one counts) is an action, not content, when
+  // what it wraps is a short label. A clickable card (a heading and a description inside a link) is content.
+  const action = Boolean(
+    only &&
+      bodies.length > 0 &&
+      /^(?:<>\s*)?<(?:a|button|[A-Z][\w$]*Link|Link)[\s/>]/.test(bodies[0]) &&
+      !/<(?:h[1-6]|p|ul|ol|li|table|img)[\s/>]/i.test(bodies[0]) &&
+      markdown.replace(/[#*_`>\[\]()-]/g, " ").split(/\s+/).filter(Boolean).length < 8,
+  );
 
   if (description && !markdown.includes(description)) {
     if (markdown.startsWith("# ")) {

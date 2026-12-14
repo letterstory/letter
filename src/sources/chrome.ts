@@ -82,7 +82,8 @@ const MIN_PAGES = 4;
 /**
  * Lines most pages share (a footer blurb, a sign-up form's labels, a repeated call to action) are chrome the
  * per-element rules missed. Each is kept once, on the first page that has it (the homepage first), and
- * dropped from the rest. A line repeated inside one page is kept once there too. Code blocks are left alone.
+ * dropped from the rest. A line repeated inside one page is kept once there too. Code blocks, table rows and
+ * headings are left alone.
  */
 export function dropRepeatedChrome(docs: SourceDocument[]): SourceDocument[] {
   const eligible = docs.filter((d) => d.owner === "generated");
@@ -119,6 +120,8 @@ export function dropRepeatedChrome(docs: SourceDocument[]): SourceDocument[] {
         return true;
       }
       first = false;
+      // Structure stays: a table's header row and divider, and section headings, repeat across pages by design.
+      if (/^\s*\|/.test(line) || /^\s*#{1,6}\s/.test(line)) return true;
       if (key.length >= 40 && seenHere.has(key)) return false;
       seenHere.add(key);
       if (!repeated(key)) return true;

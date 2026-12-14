@@ -30,6 +30,9 @@ const STOP_WORDS = new Set([
   "for", "from", "had", "has", "have", "how", "in", "is", "it", "many", "me", "much", "of",
   "on", "or", "should", "tell", "that", "the", "this", "to", "what", "when", "where",
   "which", "who", "why", "will", "with", "would", "you", "your",
+  // Filler a question carries and a page rarely says: "Is there a free plan?" is about "free" and "plan".
+  "there", "any", "some", "get", "i", "we", "our", "us", "my", "if", "was", "were", "been", "being", "may", "might",
+  "know", "need", "want", "please", "also", "just", "really", "they", "them", "their", "its", "into", "than", "then",
 ]);
 
 function tokenize(text: string): string[] {
@@ -47,14 +50,16 @@ const TERM_OF = new Map(SAME_TERM.flatMap((group) => group.map((w) => [w, group[
 
 /**
  * A word's stem, so "compliant" meets "compliance", "integrate" meets "integrations" and "certification" meets
- * "certified": a common ending comes off, and a long word is read by its first seven letters.
+ * "certified": a common ending comes off, and a stem up to nine letters is read by its first seven. A longer one
+ * stays whole, so "internationalization" never meets "internal".
  */
 function stem(word: string): string {
   if (/\d/.test(word) || word.length <= 4) return word;
+  const cut = (s: string) => (s.length > 9 ? s : s.slice(0, 7));
   for (const suffix of ["ations", "ation", "ances", "ance", "ants", "ant", "ents", "ent", "ings", "ing", "ated", "ates", "ate", "ies", "ed", "es", "s"]) {
-    if (word.endsWith(suffix) && word.length - suffix.length >= 4) return word.slice(0, -suffix.length).slice(0, 7);
+    if (word.endsWith(suffix) && word.length - suffix.length >= 4) return cut(word.slice(0, -suffix.length));
   }
-  return word.slice(0, 7);
+  return cut(word);
 }
 
 function terms(text: string): string[] {
@@ -219,8 +224,8 @@ function isSynthesizedAnswerGrounded(synthesized: string, passages: PassageRecor
 
 /**
  * The line of a passage that answers the question: the one naming the question's rarest terms, or for a
- * question of a known kind, one that looks like its answer (a price for a pricing question). A short value
- * line ("$10 per user/month") is quoted with the heading it sits under ("Basic: $10 per user/month").
+ * question of a known kind, one that looks like its answer (a price for a pricing question). A bare figure
+ * ("$10 per user/month") is quoted with the heading it sits under ("Basic: $10 per user/month").
  * Null when no line has any of it: the passage only matched on its other lines' words, so quoting it would
  * quote something unrelated.
  */
@@ -267,7 +272,8 @@ function bestQuote(passage: PassageRecord, qTerms: string[], weights: Map<string
     if (words >= 6 && /[.!?](\s|$)/.test(line)) score += 0.75;
     // A short line that is neither a sentence nor a value ("Agent Site agents.letter.dev") is a label.
     else if (words < 6 && !isValueLine) score *= 0.5;
-    const quote = isValueLine && heading ? `${heading.replace(/[.:]$/, "")}: ${line}` : line;
+    // A bare figure ("$500 / month") says nothing without its heading ("Pro"); any other line is quoted as written.
+    const quote = isValueLine && heading && /^[$€£\d]/.test(line) ? `${heading.replace(/[.:]$/, "")}: ${line}` : line;
     if (score > bestScore) {
       bestScore = score;
       best = quote;
