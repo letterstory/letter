@@ -85,6 +85,10 @@ test("brand kit: the top bar is the first header or nav, not a <header> further 
   assert.deepEqual(supabase.nav.map((n) => n.text), ["Pricing", "Docs", "Blog"]);
   const cal = await extractBrandKit(fixtureFetch("cal.com"));
   assert.ok(cal.logo, "cal.com logo");
+  // extend.ai's first <nav> is its closed mobile menu (aria-hidden, inside lg:hidden): the bar is the next one.
+  const extend = await extractBrandKit(fixtureFetch("extend.ai"));
+  assert.ok(extend.logo && "svg" in extend.logo, "extend.ai logo");
+  assert.ok(extend.nav.some((n) => n.text === "Customers"));
 });
 
 test("brand kit: a rule scoped to another component doesn't hide the logo", async () => {
@@ -93,6 +97,19 @@ test("brand kit: a rule scoped to another component doesn't hide the logo", asyn
   const kit = await extractBrandKit(fixtureFetch("posthog.com"));
   assert.ok(kit.logo && "svg" in kit.logo, "posthog logo");
   assert.match(kit.logo.svg, /viewBox="0 0 52 28"/); // the desktop mark, not the hidden mobile wordmark
+  // Their self-hosted font: the upright regular file for text and the bold one for headings, never the italic.
+  assert.equal(kit.fonts.body.family, "RoundHog");
+  assert.doesNotMatch(kit.fonts.body.src, /Italic/);
+  assert.match(kit.fonts.heading.src, /RoundHog-Bold-/);
+  const page = pageWith({ kit: finalizeKit(kit) });
+  assert.match(page, /RoundHog-Bold-[^)]*\);font-weight:501 1000/);
+});
+
+test("brand kit: :host rules (shadow DOM only) don't override the body's font", async () => {
+  // paradedb.com: body.__className_… { font-family: Inter } and later `:host,html { font-family: var(--default-font-family…) }`.
+  const kit = await extractBrandKit(fixtureFetch("paradedb.com"));
+  assert.equal(kit.fonts.body.family, "Inter");
+  assert.equal(kit.fonts.heading.family, "Inter");
 });
 
 test("brand kit: a strong hero colour over a plain page becomes the hero band", async () => {

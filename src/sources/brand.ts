@@ -295,6 +295,7 @@ export interface FontFace {
   family: string;
   src: string | null;
   weight: string;
+  style: string;
 }
 
 interface ParsedCss {
@@ -427,7 +428,7 @@ export function parseCss(input: string): ParsedCss {
         if (family) {
           const srcs = [...(get("src") ?? "").matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)(?:\s*format\(\s*["']?([\w-]+)["']?\s*\))?/g)];
           const pick = srcs.find((m) => /woff2/.test(m[2] ?? m[1])) ?? srcs.find((m) => /woff/.test(m[2] ?? m[1])) ?? srcs[0];
-          out.faces.push({ family, src: pick ? pick[1] : null, weight: get("font-weight") ?? "400" });
+          out.faces.push({ family, src: pick ? pick[1] : null, weight: get("font-weight") ?? "400", style: (get("font-style") ?? "normal").toLowerCase() });
         }
       } else if (!at) {
         if (prelude) out.rules.push({ selector: prelude, decls: parseDecls(body), order: ruleCounter++ });
@@ -564,7 +565,11 @@ function parseCompound(sel: string): Compound | null {
       } else if (name === "not") {
         c.nots.push(arg);
         c.spec[1]++;
-      } else if (name === "link" || name === "any-link" || name === "host") {
+      } else if (name === "host" || name === "host-context" || name === "slotted") {
+        // Shadow-DOM only: never matches an element of the page itself. (`:host,html {…}` from Tailwind's preflight
+        // would otherwise outrank the body's own font class.)
+        return null;
+      } else if (name === "link" || name === "any-link") {
         c.spec[1]++;
       } else if (STATE_PSEUDO.test(name) || name) {
         c.state = true;
@@ -804,13 +809,16 @@ function balancedElement(html: string, start: number, tag: string): string | nul
  * The page's top bar: the first <header>, <nav> or ARIA banner/navigation/menubar in the body. The first one, not
  * the first <header>: a page whose bar is a <nav> often has <header>s far down inside articles and cards.
  */
-function headerRegion(html: string): { text: string; at: number } {
+function headerRegion(html: string, visible: Visible = () => true): { text: string; at: number } {
   const bodyAt = Math.max(0, html.search(/<body\b/i));
   const body = html.slice(bodyAt);
   const re = /<(header|nav)\b[^>]*>|<([a-z][\w-]*)\b[^>]*\brole=["'](?:banner|navigation|menubar)["'][^>]*>/gi;
   let m: RegExpExecArray | null;
   while ((m = re.exec(body)) !== null && m.index < 400_000) {
     const tag = (m[1] ?? m[2]).toLowerCase();
+    // A closed mobile menu or a bar that only shows on scroll isn't the bar a visitor sees.
+    const open = elementFromTag(tag, m[0].replace(/^<[\w-]+|>$/g, ""));
+    if (open.attrs.get("aria-hidden") === "true" || open.attrs.has("inert") || !visible(open, bodyAt + m.index)) continue;
     const el = balancedElement(body, m.index, tag);
     if (!el || el.length <= 200) continue;
     // A bar that isn't a <header> often leaves the logo just before it and the CTA just after: take a little context.
@@ -1292,7 +1300,16 @@ export function analyzeBrand(input: { url: string; html: string; css: string; na
 
   // Fonts.
   const rootVars = scope.vars;
-  const facesByName = new Map(parsed.faces.map((f) => [f.family.toLowerCase(), f]));
+  // One file per family stands for every weight on our page: the upright face nearest the weight it is used at.
+  const faceFor = (cssName: string, weight = 400): FontFace | undefined => {
+    const faces = parsed.faces.filter((f) => f.family.toLowerCase() === cssName.toLowerCase() && f.src);
+    const score = (f: FontFace) => {
+      const ws = f.weight.split(/\s+/).map((w) => weightOf(w) ?? 400);
+      const dist = ws.length > 1 && weight >= ws[0] && weight <= ws[ws.length - 1] ? 0 : Math.min(...ws.map((w) => Math.abs(w - weight)));
+      return (/italic|oblique/.test(f.style) ? 10_000 : 0) + dist;
+    };
+    return faces.sort((a, b) => score(a) - score(b))[0];
+  };
   const googleLinks = [...html.matchAll(/<link[^>]+href=["']([^"']*fonts\.googleapis\.com\/css[^"']*)["']/gi)].map((m) => decodeEntities(m[1]));
   const fontCandidate = (stack: string | undefined, weight?: number): BrandFontCandidate | null => {
     const fam = brandFamily(stack ? resolveVars(stack, rootVars) : undefined);
@@ -1303,7 +1320,7 @@ export function analyzeBrand(input: { url: string; html: string; css: string; na
     const generic = splitTopLevel(resolveVars(stack ?? "", rootVars), ",")
       .map((f) => f.trim().replace(/^["']|["']$/g, "").toLowerCase())
       .find((f) => /^(?:serif|sans-serif|monospace|system-ui|ui-serif|ui-sans-serif|ui-monospace|cursive)$/.test(f));
-    return { cssName, family, weight, face: facesByName.get(cssName.toLowerCase()), ...(generic ? { generic } : {}), ...(googleHref ? { googleHref } : {}) };
+    return { cssName, family, weight, face: faceFor(cssName, weight), ...(generic ? { generic } : {}), ...(googleHref ? { googleHref } : {}) };
   };
   const fontStack = fontStackOf;
   const bodyFont = fontCandidate(fontStack(scope) ?? fontStack(bodyStyle));
@@ -1315,7 +1332,6 @@ export function analyzeBrand(input: { url: string; html: string; css: string; na
   const headingFont = fontCandidate(fontStack(h1Style), headingWeight) ?? (bodyFont ? { ...bodyFont, weight: headingWeight } : null);
 
   // Header: logo, nav, CTA.
-  const region = headerRegion(html);
   const siteName = input.name ?? siteNameFromHtml(html, url);
   // Shown when neither it nor anything it sits in is hidden. Matched against its real ancestors, so a rule like
   // `.date-picker svg { display: none }` hides only the SVGs inside a date picker, not every SVG on the page.
@@ -1331,6 +1347,7 @@ export function analyzeBrand(input: { url: string; html: string; css: string; na
     }
     return true;
   };
+  const region = headerRegion(html, visible);
   const logo = findLogo(region.text, region.at, url, origin, siteName, visible);
   const headerAnchors = anchorsIn(region.text, url, region.at);
   let ctaAnchor = pickCta(headerAnchors);
@@ -1762,8 +1779,8 @@ export function siteNameFromHtml(html: string, url: string): string {
 /** Fetches a homepage and reads the company's name from it; the domain's label when it can't. */
 export async function fetchSiteName(options: { siteUrl: string; fetchImpl?: typeof fetch; timeoutMs?: number }): Promise<string> {
   const home = await fetchText(options.fetchImpl ?? globalThis.fetch, options.siteUrl, {
-    timeoutMs: options.timeoutMs ?? 8_000,
-    maxBytes: 1_000_000,
+    timeoutMs: options.timeoutMs ?? 10_000,
+    maxBytes: 4_000_000,
     headers: { accept: "text/html" },
   });
   return siteNameFromHtml(home?.ok ? home.text : "", home?.url || options.siteUrl);

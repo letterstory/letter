@@ -70,14 +70,20 @@ function fontCss(kit: BrandKit): { links: string; faces: string } {
   const links: string[] = [];
   const faces: string[] = [];
   const seen = new Set<string>();
-  for (const f of [kit.fonts.heading, kit.fonts.body]) {
+  const { heading, body } = kit.fonts;
+  // One family with a bold file for headings and a regular one for text: each file covers its half of the weights.
+  const split = heading.family === body.family && heading.src !== body.src && (heading.weight ?? 700) > 500;
+  for (const [f, weights] of [
+    [heading, split ? "501 1000" : "100 900"],
+    [body, split ? "1 500" : "100 900"],
+  ] as const) {
     const src = httpUrl(f.src);
     if (!src || seen.has(src)) continue;
     seen.add(src);
     if (/^https:\/\/fonts\.googleapis\.com\/css2?\?/.test(src)) links.push(`<link rel="stylesheet" href="${escapeHtml(src)}">`);
     else
       faces.push(
-        `@font-face{font-family:${cssString(f.family)};src:url(${JSON.stringify(src).replace(/[<>]/g, "")});font-weight:100 900;font-display:swap}`,
+        `@font-face{font-family:${cssString(f.family)};src:url(${JSON.stringify(src).replace(/[<>]/g, "")});font-weight:${weights};font-display:swap}`,
       );
   }
   return { links: links.join("\n"), faces: faces.join("") };
