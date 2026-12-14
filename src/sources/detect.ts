@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
@@ -69,7 +69,7 @@ const COMMON_SUBDIRS = [
 ];
 
 const NEXT_APP_PAGE_RE = /^page\.(tsx|jsx|mdx|ts|js)$/i;
-const PAGES_FILE_RE = /\.(tsx|jsx|mdx|md|astro|html)$/i;
+const PAGES_FILE_RE = /\.(tsx|jsx|js|mdx|md|astro|html)$/i;
 const SVELTE_PAGE_RE = /^\+page\.(svelte|md|svx)$/i;
 const REMIX_ROUTE_RE = /\.(tsx|jsx)$/i;
 
@@ -285,19 +285,43 @@ async function inspectAppDir(rootDir: string, appAbsDir: string): Promise<Detect
   return null;
 }
 
+function isInsideRoot(candidateAbs: string, absRoot: string, realRoot: string): boolean {
+  const inside = (p: string, base: string): boolean => p === base || p.startsWith(`${base}${path.sep}`);
+  if (!inside(candidateAbs, absRoot) && !inside(candidateAbs, realRoot)) return false;
+  try {
+    const realCand = realpathSync(candidateAbs);
+    return inside(realCand, realRoot);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Expands simple workspace glob patterns from `pnpm-workspace.yaml` or `package.json` `workspaces`
- * (e.g. `apps/*`, `packages/*`, `web/marketing/harperinsuredotcom`, `sdks/star/typescript`).
+ * (e.g. `apps/*`, `services/**`, `web/marketing/harperinsuredotcom`), enforcing containment inside `rootDir`.
  */
 async function expandWorkspacePatterns(rootDir: string, patterns: string[]): Promise<string[]> {
+  const absRoot = path.resolve(rootDir);
+  let realRoot = absRoot;
+  try {
+    realRoot = realpathSync(absRoot);
+  } catch {
+    realRoot = absRoot;
+  }
   const results = new Set<string>();
-  const expand = async (baseDir: string, segments: string[], idx: number): Promise<void> => {
+  const MAX_GLOBSTAR_DEPTH = 4;
+
+  const expand = async (baseDir: string, segments: string[], idx: number, globDepth = 0): Promise<void> => {
+    if (!isInsideRoot(baseDir, absRoot, realRoot)) return;
     if (idx >= segments.length) {
       if (await isDir(baseDir)) results.add(baseDir);
       return;
     }
     const seg = segments[idx];
-    if (seg === "*" || seg === "**") {
+    if (seg === "**") {
+      // Match zero directories (current baseDir)
+      await expand(baseDir, segments, idx + 1, globDepth);
+      if (globDepth >= MAX_GLOBSTAR_DEPTH) return;
       let entries;
       try {
         entries = await readdir(baseDir, { withFileTypes: true });
@@ -306,12 +330,27 @@ async function expandWorkspacePatterns(rootDir: string, patterns: string[]): Pro
       }
       for (const entry of entries) {
         if (!entry.isDirectory() || IGNORED_DIRS.has(entry.name) || entry.name.startsWith(".")) continue;
-        await expand(path.join(baseDir, entry.name), segments, idx + 1);
+        const child = path.join(baseDir, entry.name);
+        if (!isInsideRoot(child, absRoot, realRoot)) continue;
+        await expand(child, segments, idx, globDepth + 1);
+      }
+    } else if (seg === "*") {
+      let entries;
+      try {
+        entries = await readdir(baseDir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (!entry.isDirectory() || IGNORED_DIRS.has(entry.name) || entry.name.startsWith(".")) continue;
+        const child = path.join(baseDir, entry.name);
+        if (!isInsideRoot(child, absRoot, realRoot)) continue;
+        await expand(child, segments, idx + 1, globDepth);
       }
     } else {
-      const next = path.join(baseDir, seg);
-      if (await isDir(next)) {
-        await expand(next, segments, idx + 1);
+      const next = path.resolve(baseDir, seg);
+      if (isInsideRoot(next, absRoot, realRoot) && (await isDir(next))) {
+        await expand(next, segments, idx + 1, globDepth);
       }
     }
   };
@@ -320,7 +359,7 @@ async function expandWorkspacePatterns(rootDir: string, patterns: string[]): Pro
     const cleaned = rawPattern.trim().replace(/^['"]|['"]$/g, "").replace(/\/+$/, "");
     if (!cleaned || cleaned.startsWith("!")) continue;
     const segments = cleaned.split("/").filter(Boolean);
-    await expand(rootDir, segments, 0);
+    await expand(absRoot, segments, 0);
   }
   return [...results].sort();
 }
@@ -382,9 +421,18 @@ export async function detectRepoStructure(
   options: { appDir?: string } = {},
 ): Promise<RepoStructureDetection> {
   const absRoot = path.resolve(rootDir);
+  let realRoot = absRoot;
+  try {
+    realRoot = realpathSync(absRoot);
+  } catch {
+    realRoot = absRoot;
+  }
 
   if (options.appDir) {
     const targetAbs = path.resolve(absRoot, options.appDir);
+    if (!isInsideRoot(targetAbs, absRoot, realRoot)) {
+      throw new Error(`--app path must stay inside the repository root: ${options.appDir}`);
+    }
     const detected = await inspectAppDir(absRoot, targetAbs);
     if (detected) {
       return { primary: detected, all: [detected], contentDirs: detected.contentDirs };
@@ -423,14 +471,17 @@ export async function detectRepoStructure(
 
   const detectedApps: DetectedApp[] = [];
   for (const cand of [...candidateAbsDirs].sort()) {
+    if (!isInsideRoot(cand, absRoot, realRoot)) continue;
     const app = await inspectAppDir(absRoot, cand);
     if (app) detectedApps.push(app);
   }
 
-  if (detectedApps.length > 0) {
-    detectedApps.sort((a, b) => b.score - a.score || a.appRoot.localeCompare(b.appRoot));
-    const primary = detectedApps[0];
-    return { primary, all: detectedApps, contentDirs: primary.contentDirs };
+  // Never auto-select internal/private apps (e.g. apps/admin, apps/api, demos/*) as the primary public site.
+  const publicApps = detectedApps.filter((app) => !NON_PUBLIC_APP_PATTERNS.some((re) => re.test(app.appRoot)));
+  if (publicApps.length > 0) {
+    publicApps.sort((a, b) => b.score - a.score || a.appRoot.localeCompare(b.appRoot));
+    const primary = publicApps[0];
+    return { primary, all: publicApps, contentDirs: primary.contentDirs };
   }
 
   // 3. Fallback: pure docs/content repository (no web app found).

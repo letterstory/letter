@@ -46,7 +46,7 @@ export interface SourceDocument {
 
 const CONTENT_EXTENSIONS = new Set([".md", ".mdx", ".txt", ".html"]);
 const NEXT_APP_PAGE_FILES = new Set(["page.tsx", "page.jsx", "page.mdx", "page.ts", "page.js"]);
-const PAGES_ROUTER_EXTENSIONS = new Set([".tsx", ".jsx", ".mdx", ".md", ".astro", ".html", ".txt"]);
+const PAGES_ROUTER_EXTENSIONS = new Set([".tsx", ".jsx", ".js", ".mdx", ".md", ".astro", ".html", ".txt"]);
 const REMIX_ROUTE_EXTENSIONS = new Set([".tsx", ".jsx", ".mdx", ".md"]);
 const SVELTE_PAGE_FILES = new Set(["+page.svelte", "+page.md", "+page.svx"]);
 const IGNORED_DIRS = new Set([
@@ -374,6 +374,12 @@ async function classifyDir(relDir: string, absDir: string): Promise<DirKind> {
     return "remix-routes";
   }
 
+  if (existsSync(path.join(absDir, "src", "App.tsx")) || existsSync(path.join(absDir, "src", "App.jsx"))) {
+    if (!(await hasMatchingFile(absDir, /^page\.(tsx|jsx|mdx|ts|js)$/i, 3))) {
+      return "vite-spa";
+    }
+  }
+
   if (last === "app" || lastTwo === "src/app") {
     return "next-app";
   }
@@ -384,10 +390,6 @@ async function classifyDir(relDir: string, absDir: string): Promise<DirKind> {
 
   if (last === "content" || lastTwo === "src/content") {
     return "content";
-  }
-
-  if (existsSync(path.join(absDir, "src", "App.tsx")) || existsSync(path.join(absDir, "src", "App.jsx"))) {
-    return "vite-spa";
   }
 
   if (existsSync(path.join(absDir, "index.html"))) {
@@ -427,6 +429,10 @@ function remixFileToRoute(relFromDir: string): string | null {
   const withoutExt = normalizedPath.replace(/\.(tsx|jsx|mdx|md)$/i, "");
   const pathSegs = withoutExt.split("/").filter(Boolean);
   if (pathSegs.length === 0) return null;
+  // Remix v2 route folders: `about/route.tsx` -> `/about`, `_index/route.tsx` -> `/`
+  if (pathSegs.length >= 2 && pathSegs[pathSegs.length - 1].toLowerCase() === "route") {
+    pathSegs.pop();
+  }
 
   // Flat-route dot notation (Remix v2 / React Router v7), e.g. `_marketing.pricing`, `docs.getting-started`, `_index`
   const flatTokens: string[] = [];
@@ -486,7 +492,7 @@ function filePathToRoute(relFromDir: string, dirPrefix: string, kind: DirKind): 
     const lastBase = rawSegments[rawSegments.length - 1].replace(/\.[^.]+$/, "");
     if (lastBase.startsWith("_") || lastBase === "404" || lastBase === "500") return null;
     if (rawSegments.some((seg) => seg.startsWith("_"))) return null;
-    const withoutExt = normalizedPath.replace(/\.(tsx|jsx|mdx|md|astro|txt|html)$/i, "");
+    const withoutExt = normalizedPath.replace(/\.(tsx|jsx|js|mdx|md|astro|txt|html)$/i, "");
     const segs = withoutExt.split("/").filter(Boolean);
     if (hasDynamicSegment(segs)) return null;
     const normalized = withoutExt.replace(/\/index$|^index$/i, "");
@@ -577,8 +583,26 @@ export async function extractRepoSources(options: {
   const contentDirs =
     options.contentDirs.length > 0 ? options.contentDirs : (await detectRepoStructure(options.rootDir)).contentDirs;
 
+  const absRoot = path.resolve(options.rootDir);
+  let realRoot = absRoot;
+  try {
+    realRoot = realpathSync(absRoot);
+  } catch {
+    realRoot = absRoot;
+  }
+  const isInsideRoot = (p: string): boolean => {
+    const inside = (cand: string, base: string) => cand === base || cand.startsWith(`${base}${path.sep}`);
+    if (!inside(p, absRoot) && !inside(p, realRoot)) return false;
+    try {
+      return inside(realpathSync(p), realRoot);
+    } catch {
+      return false;
+    }
+  };
+
   for (const relDir of contentDirs) {
-    const absDir = path.resolve(options.rootDir, relDir);
+    const absDir = path.resolve(absRoot, relDir);
+    if (!isInsideRoot(absDir)) continue;
     try {
       const info = await stat(absDir);
       if (!info.isDirectory()) continue;

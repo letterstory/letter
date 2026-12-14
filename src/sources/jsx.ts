@@ -16,12 +16,12 @@ export interface ExtractJsxOptions {
  */
 export function parseLocalImports(source: string): Record<string, string> {
   const imports: Record<string, string> = {};
-  const re = /^\s*import\s+(?!type\b)([\s\S]*?)\s+from\s+["']([^"']+)["']\s*;?/gm;
+  const re = /(?:^|<script\b[^>]*>)\s*import\s+(?!type\b)([\s\S]*?)\s+from\s+["']([^"']+)["']\s*;?/gm;
   let m: RegExpExecArray | null;
   while ((m = re.exec(source)) !== null) {
     const clause = m[1].trim();
     const spec = m[2].trim();
-    if (!spec.startsWith(".") && !spec.startsWith("@/") && !spec.startsWith("~/")) continue;
+    if (!spec || spec.startsWith("node:")) continue;
     // Split default import and named imports: `Default, { A, B as C }`
     const braceStart = clause.indexOf("{");
     if (braceStart === -1) {

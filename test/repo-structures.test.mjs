@@ -308,3 +308,77 @@ test("structure: Static HTML sites (root index.html, site/ subfolder, public/ su
   );
   assert.deepEqual([...publicStatic.pagesByRoute.keys()].sort(), ["/", "/terms"]);
 });
+
+test("review regressions: private workspaces, checkout boundary, apps/app Vite, pages/*.js, ** globs, Remix route folders, custom aliases", async () => {
+  // 1. Private-only workspace (apps/admin) must NOT be auto-selected
+  const { detectRepoStructure } = await import("../dist/index.js");
+  const privDir = await mkdtemp(path.join(os.tmpdir(), "letter-priv-"));
+  try {
+    await mkdir(path.join(privDir, "apps/admin/app"), { recursive: true });
+    await writeFile(path.join(privDir, "pnpm-workspace.yaml"), "packages:\n  - 'apps/*'\n  - '../outside'\n", "utf8");
+    await writeFile(path.join(privDir, "apps/admin/app/page.tsx"), `export default function Admin() { return <h1>Secret Admin</h1>; }`, "utf8");
+    const detected = await detectRepoStructure(privDir);
+    assert.equal(detected.primary, null, "private-only workspace should not be auto-selected");
+  } finally {
+    await rm(privDir, { recursive: true, force: true });
+  }
+
+  // 2. Vite SPA inside a folder named `apps/app`
+  const viteAppDir = await runOneShotFixture(
+    {
+      "pnpm-workspace.yaml": "packages:\n  - 'apps/*'\n",
+      "apps/app/package.json": JSON.stringify({ name: "app", dependencies: { react: "19.0.0" }, devDependencies: { vite: "6.0.0" } }),
+      "apps/app/index.html": `<!doctype html><html><head><title>Named App Vite</title></head><body><div id="root"></div></body></html>`,
+      "apps/app/src/App.tsx": `export function App() { return <main><h1>Named App Vite</h1><p>Streams live telemetry at 60fps.</p></main>; }`,
+    },
+    { question: "Does Named App Vite stream live telemetry at 60fps?" },
+  );
+  assert.deepEqual([...viteAppDir.pagesByRoute.keys()], ["/"]);
+
+  // 3. JavaScript Pages Router (`pages/index.js`)
+  const jsPages = await runOneShotFixture(
+    {
+      "package.json": JSON.stringify({ name: "js-pages", dependencies: { next: "14.0.0" } }),
+      "pages/index.js": `export default function Home() { return <main><h1>JS Pages</h1><p>Plain JavaScript Pages Router works.</p></main>; }`,
+    },
+    { question: "Does plain JavaScript Pages Router work?" },
+  );
+  assert.deepEqual([...jsPages.pagesByRoute.keys()], ["/"]);
+
+  // 4. Recursive `services/**` workspace glob + custom tsconfig alias (`@components/*`)
+  const globstarRes = await runOneShotFixture(
+    {
+      "pnpm-workspace.yaml": "packages:\n  - 'services/**'\n",
+      "services/public/web/package.json": JSON.stringify({ name: "web", dependencies: { next: "15.0.0" } }),
+      "services/public/web/tsconfig.json": JSON.stringify({ compilerOptions: { paths: { "@components/*": ["./components/*"] } } }),
+      "services/public/web/components/Hero.tsx": `export function Hero() { return <p>Global edge caching across 300 PoPs.</p>; }`,
+      "services/public/web/app/page.tsx": `import { Hero } from "@components/Hero";\nexport default function Home() { return <main><h1>Deep Web</h1><Hero /></main>; }`,
+    },
+    { question: "How many PoPs does Global edge caching cover?" },
+  );
+  assert.deepEqual([...globstarRes.pagesByRoute.keys()], ["/"]);
+  assert.match(globstarRes.pagesByRoute.get("/").markdown, /300 PoPs/);
+
+  // 5. Remix v2 route folders (`_index/route.tsx` and `about/route.tsx`)
+  const remixFolders = await runOneShotFixture(
+    {
+      "package.json": JSON.stringify({ name: "remix-folders", dependencies: { "@remix-run/react": "2.15.0" } }),
+      "app/routes/_index/route.tsx": `export default function Index() { return <main><h1>Remix Folder Home</h1><p>Zero-downtime blue-green deploys.</p></main>; }`,
+      "app/routes/about/route.tsx": `export default function About() { return <main><h1>About Remix Folder</h1><p>Headquartered in Austin Texas.</p></main>; }`,
+    },
+    { question: "Where is About Remix Folder headquartered?" },
+  );
+  assert.deepEqual([...remixFolders.pagesByRoute.keys()].sort(), ["/", "/about"]);
+
+  // 6. SvelteKit `$lib/` component alias resolution
+  const svelteAlias = await runOneShotFixture(
+    {
+      "package.json": JSON.stringify({ name: "svelte-alias", devDependencies: { "@sveltejs/kit": "2.0.0" } }),
+      "src/lib/Pitch.svelte": `<p>Built-in Prometheus metrics exporter.</p>`,
+      "src/routes/+page.svelte": `<script>import Pitch from "$lib/Pitch.svelte";</script><main><h1>Svelte Alias</h1><Pitch /></main>`,
+    },
+    { question: "Does Svelte Alias include a Prometheus metrics exporter?" },
+  );
+  assert.deepEqual([...svelteAlias.pagesByRoute.keys()], ["/"]);
+  assert.match(svelteAlias.pagesByRoute.get("/").markdown, /Prometheus metrics exporter/);
+});
