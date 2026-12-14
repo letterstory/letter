@@ -71,8 +71,15 @@ const COMMON_SUBDIRS = [
 const PUBLIC_DOCS_OVERRIDE_RE = /(?:^|[-_/])(docs|documentation|reference|help-center|guides)(?:$|[-_/])/i;
 
 function isNonPublicApp(appRoot: string): boolean {
-  if (PUBLIC_DOCS_OVERRIDE_RE.test(appRoot)) return false;
-  return NON_PUBLIC_APP_PATTERNS.some((re) => re.test(appRoot));
+  const segments = appRoot.split("/").filter((s) => s && s !== ".");
+  if (segments.length === 0) return false;
+  // Any non-public parent directory (e.g. examples/docs, demos/web) disqualifies the entire subtree.
+  for (let i = 0; i < segments.length - 1; i++) {
+    if (NON_PUBLIC_APP_PATTERNS.some((re) => re.test(segments[i]))) return true;
+  }
+  const leaf = segments[segments.length - 1];
+  if (PUBLIC_DOCS_OVERRIDE_RE.test(leaf)) return false;
+  return NON_PUBLIC_APP_PATTERNS.some((re) => re.test(leaf));
 }
 
 const NEXT_APP_PAGE_RE = /^page\.(tsx|jsx|mdx|ts|js)$/;
@@ -370,8 +377,7 @@ async function expandWorkspacePatterns(rootDir: string, patterns: string[]): Pro
     }
   };
 
-  const excluded = new Set<string>();
-  const collectInto = async (pattern: string, target: Set<string>): Promise<void> => {
+  const collectPattern = async (pattern: string): Promise<Set<string>> => {
     const segments = pattern.split("/").filter(Boolean);
     const localResults = new Set<string>();
     const prevResults = new Set(results);
@@ -380,7 +386,7 @@ async function expandWorkspacePatterns(rootDir: string, patterns: string[]): Pro
     for (const r of results) localResults.add(r);
     results.clear();
     for (const r of prevResults) results.add(r);
-    for (const r of localResults) target.add(r);
+    return localResults;
   };
 
   for (const rawPattern of patterns) {
@@ -388,16 +394,18 @@ async function expandWorkspacePatterns(rootDir: string, patterns: string[]): Pro
     if (!cleaned) continue;
     if (cleaned.startsWith("!")) {
       const neg = cleaned.slice(1).replace(/^\/+/, "");
-      if (neg) await collectInto(neg, excluded);
-    } else {
-      await collectInto(cleaned, results);
-    }
-  }
-  for (const ex of excluded) {
-    for (const res of [...results]) {
-      if (res === ex || res.startsWith(`${ex}${path.sep}`)) {
-        results.delete(res);
+      if (!neg) continue;
+      const excluded = await collectPattern(neg);
+      for (const ex of excluded) {
+        for (const res of [...results]) {
+          if (res === ex || res.startsWith(`${ex}${path.sep}`)) {
+            results.delete(res);
+          }
+        }
       }
+    } else {
+      const matched = await collectPattern(cleaned);
+      for (const m of matched) results.add(m);
     }
   }
   return [...results].sort();
