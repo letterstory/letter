@@ -140,6 +140,16 @@ export default {
 };
 ```
 
+## Which Letter package do I need?
+
+This repository is **`@letterstory/letter`**, the open-source Agent Site package. Letterstory also maintains separate packages and MCP servers for the hosted platform:
+
+| Package / CLI | MCP endpoint | What it does | Docs |
+|---|---|---|---|
+| **`@letterstory/letter`** (`letter`, this repo) | `https://letter.<yourdomain>/mcp` (public, per-site) | Open-source Agent Site compiler, CLI, runtime, and edge adapters. | [docs.letter.dev](https://docs.letter.dev) |
+| **`@letterstory/letterpress`** (`letterpress`) | `https://app.letterstory.com/api/letterpress/mcp` (authenticated) | Letterpress terminal agent that plans site changes, builds in a cloud sandbox, and opens PRs. | [Letterpress docs](https://app.letterstory.com/docs/letterpress) |
+| **`@letterstory/cli`** (`letterstory`, `phantom`) | `https://app.letterstory.com/api/mcp` (authenticated) | Authenticated platform CLI and MCP for managing your Letterstory account, sites, Visitors, Evidence, and Phantom blogs. | [Platform docs](https://app.letterstory.com/docs) |
+
 ## Development
 
 ```bash
