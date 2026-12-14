@@ -33,7 +33,7 @@ export {
   type EvidenceCheckFinding,
 } from "./drift.js";
 
-export { extractRepoSources, sha256, type SourceDocument } from "./sources/repo.js";
+export { extractRepoSources, sha256, staticParamPaths, type DynamicRoute, type SourceDocument } from "./sources/repo.js";
 export {
   detectRepoStructure,
   type DetectedApp,
@@ -66,7 +66,7 @@ export {
   type OpenApiSourceOptions,
   type OpenApiExtractionResult,
 } from "./sources/openapi.js";
-export { crawlPublicSite, isSafePublicUrl } from "./sources/crawl.js";
+export { crawlDynamicRoutes, crawlPublicSite, isSafePublicUrl, routePatternRegex } from "./sources/crawl.js";
 export {
   extractBrandKit,
   analyzeBrand,
