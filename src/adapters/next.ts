@@ -109,10 +109,15 @@ export function createNextAgentSiteProxy(options: NextProxyOptions): (request: R
         "signature",
         "signature-input",
         "signature-agent",
+        "mcp-session-id",
+        "mcp-protocol-version",
+        "last-event-id",
       ]) {
         const val = request.headers.get(h);
         if (val) headers.set(h, val);
       }
+      const forwardedHost = request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? url.host;
+      if (forwardedHost) headers.set("x-forwarded-host", forwardedHost);
       headers.set("x-letter-origin-fetch", "1");
 
       const upstream = await fetchFn(targetUrl, {
@@ -123,7 +128,13 @@ export function createNextAgentSiteProxy(options: NextProxyOptions): (request: R
         signal: controller.signal,
       });
 
-      if (!upstream.ok && upstream.status !== 304 && upstream.status !== 405) return null;
+      const isProtocolRoute = pathname === "/mcp" || pathname === "/ask";
+      const preserveStatus =
+        upstream.ok ||
+        upstream.status === 304 ||
+        upstream.status === 405 ||
+        (isProtocolRoute && (upstream.status === 400 || upstream.status === 413 || upstream.status === 429));
+      if (!preserveStatus) return null;
       const outHeaders = new Headers(upstream.headers);
       // fetch() transparently decompresses the response body, so drop stale encoding/length headers.
       outHeaders.delete("content-encoding");

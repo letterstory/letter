@@ -228,12 +228,20 @@ test("review regressions: crawl SSRF redirect, empty crawl error, MCP 202, Next 
     /Failed to crawl https:\/\/acme\.com: HTTP 503/,
   );
 
-  // 2. Next.js proxy forwards POST body and strips content-encoding / content-length
+  // 2. Next.js proxy forwards POST body, Streamable HTTP MCP headers, x-forwarded-host, and strips encoding headers
   let capturedBody = "";
+  let capturedHeaders = new Headers();
   const proxy = createNextAgentSiteProxy({
     agentOrigin: "https://letter.acme.com",
     fetchImpl: async (_url, init) => {
       capturedBody = Buffer.from(init?.body ?? new ArrayBuffer(0)).toString("utf8");
+      capturedHeaders = new Headers(init?.headers);
+      if (capturedBody.includes("bad-request")) {
+        return new Response('{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request"}}', {
+          status: 400,
+          headers: { "content-type": "application/json" },
+        });
+      }
       return new Response('{"ok":true}', {
         status: 200,
         headers: {
@@ -247,14 +255,32 @@ test("review regressions: crawl SSRF redirect, empty crawl error, MCP 202, Next 
   const proxiedPost = await proxy(
     new Request("https://acme.com/mcp", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        "mcp-session-id": "sess-123",
+        "mcp-protocol-version": "2025-03-26",
+        "last-event-id": "evt-9",
+      },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" }),
     }),
   );
   assert.equal(proxiedPost?.status, 200);
   assert.match(capturedBody, /"initialize"/);
+  assert.equal(capturedHeaders.get("mcp-session-id"), "sess-123");
+  assert.equal(capturedHeaders.get("mcp-protocol-version"), "2025-03-26");
+  assert.equal(capturedHeaders.get("last-event-id"), "evt-9");
+  assert.equal(capturedHeaders.get("x-forwarded-host"), "acme.com");
   assert.equal(proxiedPost?.headers.get("content-encoding"), null);
   assert.equal(proxiedPost?.headers.get("content-length"), null);
+
+  const proxiedBadReq = await proxy(
+    new Request("https://acme.com/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ bad: "bad-request" }),
+    }),
+  );
+  assert.equal(proxiedBadReq?.status, 400);
 
   // 3. Grounded /ask rejects single-keyword unrelated overlap and ungrounded synthesizer numbers
   const passages = [
