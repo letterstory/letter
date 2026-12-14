@@ -168,6 +168,10 @@ brand: {
 },
 ```
 
+A strong colour behind your homepage's main heading becomes `colors.hero`, the band behind the ask box; set
+`hero: null` to turn it off. A font the page can't load (self-hosted without CORS, or licensed) is drawn in the
+closest Google Font after your own family name.
+
 `brand: false` uses the plain default look.
 
 ## Which Letter package do I need?
