@@ -1,0 +1,468 @@
+/**
+ * The page a person sees when they open an Agent Site in a browser (`index.html`), themed by the site's brand kit:
+ * their header, an ask box with cited answers, how to connect an agent, the discovery files and every page agents
+ * read. The claim banner shows only when the URL hash carries a claim token (`#claim=<token>&exp=<unix seconds>`),
+ * so the token is never in the page source.
+ */
+import type { BrandKit } from "./sources/brand.js";
+
+export interface PageEntry {
+  route: string;
+  title: string;
+  markdownPath: string;
+  canonicalUrl: string;
+  words: number;
+}
+
+export interface ExampleAnswer {
+  outcome: "answered" | "not_in_sources";
+  citations: Array<{ route: string; title: string; canonicalUrl: string; quote: string }>;
+}
+
+export interface AgentSitePageInput {
+  name: string;
+  siteUrl: string;
+  agentHost: string;
+  kit: BrandKit;
+  pages: PageEntry[];
+  examples: Array<{ question: string; answer: ExampleAnswer }>;
+  discovery: string[];
+  visitorScriptTag?: string;
+}
+
+const MAX_PAGE_CARDS = 12;
+
+export function escapeHtml(s: string): string {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+}
+
+/** JSON safe inside <script type="application/json">: no `</script>`, no comment openers, no line separators. */
+export function jsonForScript(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
+const cssString = (s: string) => (s === "system-ui" ? "system-ui" : `"${s.replace(/["\\<>;{}\n\r]/g, "")}"`);
+const HEX = /^#[0-9a-f]{6}$/i;
+const cssColor = (s: string | undefined, fallback: string) => (s && HEX.test(s) ? s : fallback);
+const cssRadius = (s: string) => (/^\d{1,4}(?:\.\d+)?(px|rem|em|%)$/.test(s) ? s : "10px");
+const httpUrl = (s: string | undefined | null): string | null => {
+  if (!s) return null;
+  try {
+    const u = new URL(s);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.href : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Strips a "Page | Brand" suffix from a title. */
+export function shortTitle(title: string): string {
+  const t = title.replace(/\s+[·|–—-]\s+[^·|–—-]*$/, "").trim();
+  return t || title;
+}
+
+function fontCss(kit: BrandKit): { links: string; faces: string } {
+  const links: string[] = [];
+  const faces: string[] = [];
+  const seen = new Set<string>();
+  for (const f of [kit.fonts.heading, kit.fonts.body]) {
+    const src = httpUrl(f.src);
+    if (!src || seen.has(src)) continue;
+    seen.add(src);
+    if (/^https:\/\/fonts\.googleapis\.com\/css2?\?/.test(src)) links.push(`<link rel="stylesheet" href="${escapeHtml(src)}">`);
+    else
+      faces.push(
+        `@font-face{font-family:${cssString(f.family)};src:url(${JSON.stringify(src).replace(/[<>]/g, "")});font-weight:100 900;font-display:swap}`,
+      );
+  }
+  return { links: links.join("\n"), faces: faces.join("") };
+}
+
+/** The ask questions' URL-safe markdown address: `pages/about.md` → `/about.md`, `pages/index.md` → `/index.md`. */
+export function markdownUrl(markdownPath: string): string {
+  return `/${markdownPath.replace(/^pages\//, "")}`;
+}
+
+const LETTER_TILES =
+  '<i style="background:#F0DD6D;border-radius:2px"></i><i style="background:#9CD1F5;border-radius:50%"></i><i style="background:#EE724A;border-radius:9px 0 0 0"></i><i style="background:#9AF2E0;border-radius:50%"></i><i style="background:#EE724A;border-radius:2px"></i><i style="background:#9CD1F5;border-radius:0 9px 0 0"></i><i style="background:#9AF2E0;border-radius:0 0 0 9px"></i><i style="background:#F0DD6D;border-radius:50%"></i><i style="background:#9CD1F5;border-radius:2px"></i>';
+
+const TICK =
+  '<svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="currentColor" opacity=".18"/><path d="M6 10.2l2.6 2.6L14 7.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+export function buildAgentSitePage(input: AgentSitePageInput): string {
+  const { kit, name } = input;
+  const host = new URL(input.siteUrl).hostname.replace(/^www\./, "");
+  const c = kit.colors;
+  const dark = kit.scheme === "dark";
+  const fonts = fontCss(kit);
+  const headFamily = cssString(kit.fonts.heading.family);
+  const bodyFamily = cssString(kit.fonts.body.family);
+  const hw = Math.min(1000, Math.max(100, Math.round(kit.fonts.heading.weight ?? 700)));
+  const accent = cssColor(c.accent, cssColor(c.ink, "#111111"));
+
+  const logo = kit.logo
+    ? "svg" in kit.logo
+      ? `${kit.logo.svg}${kit.logo.square ? `<span class="nm">${escapeHtml(name)}</span>` : ""}`
+      : `<img src="${escapeHtml(httpUrl(kit.logo.src) ?? (/^data:image\/(?:png|webp|jpeg|svg\+xml)[;,]/.test(kit.logo.src) ? kit.logo.src : ""))}" alt="${escapeHtml(name)}">${kit.logo.square ? `<span class="nm">${escapeHtml(name)}</span>` : ""}`
+    : `<span class="init">${escapeHtml((name.trim()[0] ?? "?").toUpperCase())}</span><span class="nm">${escapeHtml(name)}</span>`;
+
+  const navLinks = kit.nav
+    .slice(0, 5)
+    .map((l) => {
+      const href = httpUrl(l.href);
+      return href ? `<a href="${escapeHtml(href)}">${escapeHtml(l.text)}</a>` : "";
+    })
+    .join("");
+  const ctaHref = httpUrl(kit.cta?.href) ?? input.siteUrl;
+  const ctaText = kit.cta?.text ?? `Visit ${host}`;
+
+  const cards = input.pages.slice(0, MAX_PAGE_CARDS);
+  const pageCards = cards
+    .map(
+      (p, i) =>
+        `<button class="pg" type="button" data-i="${i}"><b>${escapeHtml(shortTitle(p.title))}</b><span><code>${escapeHtml(p.route)}</code><span>${p.words.toLocaleString("en-US")} words</span></span></button>`,
+    )
+    .join("");
+  const more = input.pages.length > cards.length ? `And ${input.pages.length - cards.length} more pages.` : "";
+
+  const files = input.discovery
+    .map((p) => `<li><a href="/${escapeHtml(p)}">${TICK}<code>/${escapeHtml(p)}</code></a></li>`)
+    .join("");
+
+  const data = {
+    name,
+    host,
+    agentHost: input.agentHost,
+    siteUrl: input.siteUrl,
+    examples: input.examples,
+    // Every page, so a deep link (/about) opens its panel even when it has no card.
+    pages: input.pages.map((p) => ({ r: p.route, t: p.title, md: markdownUrl(p.markdownPath), u: p.canonicalUrl })),
+    cards: cards.length,
+  };
+
+  const chips = input.examples
+    .map((e, i) => `<button type="button" data-i="${i}">${escapeHtml(e.question)}</button>`)
+    .join("");
+
+  return `<!doctype html>
+<html lang="en" style="color-scheme:${dark ? "dark" : "light"}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ask ${escapeHtml(name)} · Agent Site</title>
+<meta name="description" content="${escapeHtml(`Ask ${name} anything. Answers quoted from ${host}, with sources.`)}">
+<link rel="canonical" href="${escapeHtml(input.siteUrl)}">${httpUrl(kit.icon) ? `\n<link rel="icon" href="${escapeHtml(httpUrl(kit.icon)!)}">` : ""}${input.visitorScriptTag ? `\n${input.visitorScriptTag}` : ""}
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Ibarra+Real+Nova:wght@400&family=DM+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400&display=swap">
+${fonts.links}
+<style>
+${fonts.faces}
+:root{--bg:${cssColor(c.bg, "#ffffff")};--ink:${cssColor(c.ink, "#111111")};--acc:${accent};--btn:${cssColor(c.button.bg, "#111111")};--btn-ink:${cssColor(c.button.ink, "#ffffff")};--r:${cssRadius(c.button.radius)};--head:${headFamily};--hw:${hw};--body:${bodyFamily};
+--rc:min(var(--r),12px);--mute:color-mix(in srgb,var(--ink) 62%,var(--bg));--line:color-mix(in srgb,var(--ink) 14%,var(--bg));
+--soft:color-mix(in srgb,var(--ink) 5%,var(--bg));--soft2:color-mix(in srgb,var(--ink) 9%,var(--bg));
+--mono:"JetBrains Mono",ui-monospace,Menlo,monospace}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 var(--body),system-ui,sans-serif;overflow-x:clip}
+a{color:inherit}button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+code,pre{font-family:var(--mono);font-size:13.5px}pre{overflow-x:auto;margin:0}code{overflow-wrap:anywhere}
+.wrap{max-width:1180px;margin:0 auto;padding-inline:max(16px,4vw)}
+.btn{background:var(--btn);color:var(--btn-ink);border:0;border-radius:var(--r);font-weight:500;padding:0 18px;min-height:42px;display:inline-flex;align-items:center;text-decoration:none;cursor:pointer;white-space:nowrap}
+.btn:hover{filter:brightness(1.06)}
+.claim{position:sticky;top:0;z-index:5;background:#201e1f;color:#f3f1ec;font-family:"DM Sans",system-ui,sans-serif;box-shadow:0 6px 24px #0005}
+.claim[hidden]{display:none}
+.claim .wrap{display:flex;flex-wrap:wrap;gap:12px 22px;align-items:center;padding-block:14px}
+.claim .tiles{display:grid;grid-template-columns:repeat(3,9px);gap:2px;flex:none}
+.claim .tiles i{width:9px;height:9px;display:block}
+.claim .msg{flex:1 1 300px;display:grid;gap:2px}
+.claim .msg b{font:400 22px/1.15 "Ibarra Real Nova",Georgia,serif}
+.claim .msg span{color:#bdb7b0;font-size:14.5px}
+.clock{display:flex;gap:6px;flex:none}
+.clock div{background:#2f2b2c;border:1px solid #403b3c;border-radius:8px;padding:5px 9px;text-align:center;min-width:52px}
+.clock strong{display:block;font:500 20px/1.1 "DM Sans",system-ui;font-variant-numeric:tabular-nums}
+.clock small{font-size:11.5px;color:#a39e98}
+.claim a.go{background:#ee724a;color:#201e1f;text-decoration:none;font-weight:600;font-size:16px;border-radius:8px;padding:0 22px;min-height:48px;display:inline-flex;align-items:center;gap:8px;flex:none;white-space:nowrap}
+.claim a.go:hover{background:#f4885f}
+@media(max-width:640px){.claim .msg b{font-size:19px}.clock div{min-width:46px}.claim a.go{flex:1;justify-content:center}.clock div:last-child{display:none}}
+header .wrap{display:flex;align-items:center;gap:22px;padding-block:16px;border-bottom:1px solid var(--line)}
+.logo{display:flex;align-items:center;gap:10px;text-decoration:none;height:30px;color:var(--ink);flex:none;max-width:45%}
+.logo svg,.logo img{height:100%;width:auto;max-width:180px;display:block;object-fit:contain}
+.logo .init{width:30px;height:30px;border-radius:8px;background:var(--ink);color:var(--bg);display:grid;place-items:center;font:800 17px/1 var(--head),system-ui}
+.logo .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag{font-size:12.5px;color:var(--mute);border:1px solid var(--line);border-radius:999px;padding:2px 9px;white-space:nowrap}
+nav{display:flex;gap:20px;margin-left:auto;align-items:center;font-size:14.5px}
+nav a{text-decoration:none;color:var(--mute);white-space:nowrap}nav a:hover{color:var(--ink)}
+@media(max-width:860px){nav a:not(.btn){display:none}}
+@media(max-width:420px){.tag{display:none}}
+.hero{padding-block:clamp(32px,6vw,72px) clamp(28px,4vw,44px)}
+h1{font:var(--hw) clamp(36px,5.6vw,66px)/1.04 var(--head),system-ui,sans-serif;letter-spacing:-.01em;margin:0 0 24px;max-width:20ch;overflow-wrap:anywhere}
+.ask{background:var(--soft);border:1px solid var(--line);border-radius:calc(var(--rc) + 6px);padding:clamp(14px,2.2vw,24px)}
+.ask form{display:flex;gap:8px;background:var(--bg);border:1px solid var(--line);border-radius:max(var(--rc),min(var(--r),26px));padding:5px 5px 5px 16px;align-items:center}
+.ask form:focus-within{border-color:var(--ink)}
+.ask input{flex:1;background:none;border:0;font-size:17px;padding:9px 0;outline:none}
+.ask input::placeholder{color:var(--mute)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.chips button{background:none;border:1px solid var(--line);color:var(--mute);border-radius:999px;padding:7px 13px;min-height:38px;cursor:pointer;font-size:14px;text-align:left}
+.chips button:hover{color:var(--ink);border-color:var(--mute)}
+.ans{margin-top:20px;padding-top:18px;border-top:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:24px}
+.ans .q{color:var(--mute);font-size:14px;margin:0 0 8px}
+.ans .a{font-size:17.5px;line-height:1.6;margin:0;white-space:pre-line;overflow-wrap:anywhere}
+.ans sup{color:var(--acc);font-weight:700;font-size:11.5px;margin-left:2px}
+.srcs{display:grid;gap:8px;align-content:start}
+.srcs h3{margin:0;font-size:13px;font-weight:500;color:var(--mute)}
+.src{display:block;text-decoration:none;background:var(--bg);border:1px solid var(--line);border-radius:var(--rc);padding:10px 13px}
+.src:hover{border-color:var(--mute)}
+.src b{display:flex;gap:8px;font-weight:600;font-size:14px}.src b i{font-style:normal;color:var(--acc);font-size:12px}
+.src span{display:block;color:var(--mute);font-size:13px;margin-top:2px;overflow-wrap:anywhere}
+.meta{margin-top:14px;color:var(--mute);font-size:13px}
+.gap{font-size:17.5px;margin:0}
+.gap+p{color:var(--mute);font-size:14px;margin:8px 0 0}
+@media(max-width:760px){.ans{grid-template-columns:minmax(0,1fr)}}
+section{padding-block:clamp(28px,4vw,52px);border-top:1px solid var(--line)}
+h2{font:var(--hw) clamp(26px,3.2vw,36px)/1.08 var(--head),system-ui,sans-serif;margin:0 0 6px}
+.lede{color:var(--mute);margin:0 0 20px}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,4vw,56px)}
+@media(max-width:860px){.cols{grid-template-columns:minmax(0,1fr)}}
+.tabs{display:flex;gap:4px;background:var(--soft);border-radius:calc(var(--rc) + 2px);padding:4px;overflow-x:auto}
+.tabs button{flex:1 0 auto;border:0;background:none;border-radius:var(--rc);padding:7px 13px;min-height:38px;cursor:pointer;color:var(--mute)}
+.tabs button[aria-pressed=true]{background:var(--bg);color:var(--ink);box-shadow:0 1px 2px #0002}
+.cmd{position:relative;margin-top:10px;background:var(--soft);border:1px solid var(--line);border-radius:var(--rc);padding:16px}
+.cmd pre{padding-right:72px;line-height:1.6}
+.copy{position:absolute;top:9px;right:9px;min-height:34px;padding:0 12px;font-size:13px}
+.files{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:8px}
+.files a{display:flex;align-items:center;gap:10px;text-decoration:none;border:1px solid var(--line);border-radius:var(--rc);padding:10px 13px;min-height:46px}
+.files a:hover{border-color:var(--mute)}
+.files svg{flex:none;color:var(--acc)}
+.pages{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:8px}
+.pg{text-align:left;background:var(--soft);border:1px solid transparent;border-radius:var(--rc);padding:14px;cursor:pointer;display:grid;gap:4px;min-height:84px}
+.pg:hover{border-color:var(--line);background:var(--soft2)}
+.pg b{font-weight:600;overflow-wrap:anywhere}.pg span{display:flex;justify-content:space-between;gap:10px;color:var(--mute);font-size:13px}
+.pg code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.more{margin-top:12px;color:var(--mute);font-size:14px}
+footer{border-top:1px solid var(--line);padding-block:24px;color:var(--mute);font-size:14px}
+footer .wrap{display:flex;flex-wrap:wrap;gap:8px 22px;align-items:center}
+footer a{text-decoration:none;color:var(--ink);font-weight:500}
+dialog{border:0;padding:0;margin:0 0 0 auto;height:100%;max-height:100%;width:min(700px,100%);background:var(--bg);color:var(--ink);box-shadow:-20px 0 60px #0006}
+dialog::backdrop{background:#0007}
+.dh{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg)}
+.dh h3{margin:0;font-size:16px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dh a{color:var(--mute);font-size:14px;white-space:nowrap}
+.db{padding:16px 18px 40px}.db pre{white-space:pre-wrap;line-height:1.65;background:var(--soft);border-radius:var(--rc);padding:14px;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<div class="claim" id="claim" role="region" aria-label="Claim this Agent Site" hidden><div class="wrap">
+  <div class="tiles" aria-hidden="true">${LETTER_TILES}</div>
+  <div class="msg"><b>This Agent Site is a preview.</b><span>Claim it to keep it live and put it on letter.${escapeHtml(host)}.</span></div>
+  <div class="clock" id="clock" aria-label="Time left"></div>
+  <a class="go" id="claimGo" href="https://letter.dev/agentsite" rel="noreferrer">Claim it free <span aria-hidden="true">→</span></a>
+</div></div>
+
+<header><div class="wrap">
+  <a class="logo" href="${escapeHtml(input.siteUrl)}" aria-label="${escapeHtml(name)}">${logo}</a>
+  <span class="tag">Agent Site</span>
+  <nav>${navLinks}<a class="btn" href="${escapeHtml(ctaHref)}">${escapeHtml(ctaText)}</a></nav>
+</div></header>
+
+<main>
+  <div class="wrap hero">
+    <h1>Ask ${escapeHtml(name)} anything.</h1>
+    <div class="ask">
+      <form id="askForm" autocomplete="off"><input id="q" name="q" aria-label="Your question" placeholder="Ask about ${escapeHtml(name)}" maxlength="500"><button class="btn" type="submit">Ask</button></form>
+      <div class="chips" id="chips">${chips}</div>
+      <div id="out" aria-live="polite"></div>
+    </div>
+  </div>
+
+  <section><div class="wrap cols">
+    <div>
+      <h2>Connect your agent</h2>
+      <p class="lede">One line, and your agent can ask this site directly.</p>
+      <div class="tabs" id="tabs"></div>
+      <div class="cmd"><pre id="cmd"></pre><button class="btn copy" id="copy" type="button">Copy</button></div>
+    </div>
+    <div>
+      <h2>Discovery files</h2>
+      <p class="lede">Where agents look first.</p>
+      <ul class="files">${files}</ul>
+    </div>
+  </div></section>
+
+  <section><div class="wrap">
+    <h2>What agents read</h2>
+    <p class="lede">Every page, as clean Markdown.</p>
+    <div class="pages" id="pages">${pageCards}</div>
+    ${more ? `<p class="more">${escapeHtml(more)}</p>` : ""}
+  </div></section>
+</main>
+
+<footer><div class="wrap"><span>The Agent Site for ${escapeHtml(host)}.</span><a href="https://github.com/letterstory/letter">Built with Letter</a><a href="https://letter.dev/agentsite">Make one for your site</a></div></footer>
+
+<dialog id="dlg" aria-labelledby="dT"><div class="dh"><h3 id="dT"></h3><a id="dU" href="#">Open page</a><button class="btn" id="dX" type="button">Close</button></div><div class="db"><pre id="dB"></pre></div></dialog>
+
+<script type="application/json" id="data">${jsonForScript(data)}</script>
+<script>
+${PAGE_SCRIPT}
+</script>
+<script>
+if (typeof navigator !== "undefined" && navigator.modelContext && typeof navigator.modelContext.registerTool === "function") {
+  navigator.modelContext.registerTool({
+    name: "ask",
+    description: ${jsonForScript(`Ask a grounded question about ${name}`)},
+    inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+    execute: async ({ query }) => {
+      const res = await fetch("/ask?via=webmcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ query: { text: query } }),
+      });
+      return res.json();
+    },
+  });
+}
+</script>
+</body>
+</html>
+`;
+}
+
+/** The page's behaviour. Every value from data or the network goes through esc() or textContent. */
+const PAGE_SCRIPT = String.raw`{
+const D = JSON.parse(document.getElementById("data").textContent);
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const http = (u) => { try { const x = new URL(u, location.href); return x.protocol === "https:" || x.protocol === "http:" ? x.href : ""; } catch (e) { return ""; } };
+const short = (t) => String(t || "").replace(/\s+[·|–—-]\s+[^·|–—-]*$/, "").trim() || String(t || "");
+const origin = /^https?:$/.test(location.protocol) ? location.origin : "https://" + D.agentHost;
+
+function render(q, r) {
+  const cites = (r && r.citations || []).slice(0, 3);
+  if (!r || r.outcome !== "answered" || !cites.length) {
+    $("out").innerHTML = '<div class="ans"><div><p class="q">' + esc(q) + '</p><p class="gap">' + esc(D.name) + "'s pages don't answer that yet.</p><p>The team sees this question and can add the answer.</p></div></div>";
+    return;
+  }
+  $("out").innerHTML = '<div class="ans"><div><p class="q">' + esc(q) + '</p><p class="a">' +
+    cites.map((c, i) => esc(c.quote) + "<sup>" + (i + 1) + "</sup>").join("\n\n") +
+    '</p><p class="meta">Quoted from ' + esc(D.host) + '</p></div><div class="srcs"><h3>Sources</h3>' +
+    cites.map((c, i) => '<a class="src" href="' + esc(http(c.canonicalUrl) || "#") + '"><b><i>' + (i + 1) + "</i>" + esc(short(c.title)) + "</b><span>" + esc(c.route) + "</span></a>").join("") +
+    "</div></div>";
+}
+function fail(q) {
+  $("out").innerHTML = '<div class="ans"><div><p class="q">' + esc(q) + '</p><p class="gap">Couldn\'t reach this site. Try again.</p></div></div>';
+}
+// The local /ask returns citations; the self-hosted one returns NLWeb results. Both become citations.
+function normalize(j) {
+  if (!j || typeof j !== "object") return null;
+  if (Array.isArray(j.citations)) return { outcome: j.outcome, citations: j.citations };
+  const outcome = j.outcome || (j._meta && j._meta.outcome);
+  const citations = (Array.isArray(j.results) ? j.results : []).map((x) => {
+    let route = "/"; try { route = new URL(x.url).pathname; } catch (e) {}
+    return { title: x.name || "", canonicalUrl: x.url || "", quote: (x.grounding && x.grounding.evidence) || x.description || "", route: route };
+  });
+  return { outcome: outcome, citations: citations };
+}
+let pending = 0;
+async function ask(q) {
+  const ex = D.examples.find((e) => e.question === q);
+  if (ex) return render(q, ex.answer);
+  const n = ++pending;
+  $("out").innerHTML = '<div class="ans"><div><p class="q">' + esc(q) + '</p><p class="meta">Reading ' + esc(D.host) + "…</p></div></div>";
+  try {
+    const res = await fetch("/ask", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ query: { text: q } }) });
+    const j = normalize(await res.json());
+    if (n !== pending) return;
+    if (!res.ok || !j) return fail(q);
+    render(q, j);
+  } catch (e) { if (n === pending) fail(q); }
+}
+$("chips").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; const q = D.examples[+b.dataset.i].question; $("q").value = q; ask(q); });
+$("askForm").addEventListener("submit", (e) => { e.preventDefault(); const q = $("q").value.trim(); if (q) ask(q.slice(0, 500)); });
+if (D.examples.length) { $("q").value = D.examples[0].question; render(D.examples[0].question, D.examples[0].answer); }
+
+const slug = (D.host.replace(/^www\./, "").split(".")[0] || "site").replace(/[^a-z0-9-]/gi, "-").toLowerCase();
+const mcp = origin + "/mcp";
+const sampleQ = (D.examples[0] && D.examples[0].question) || "What does " + D.name + " do?";
+const clients = [
+  ["Claude Code", "claude mcp add --transport http " + slug + " " + mcp],
+  ["Codex", "codex mcp add " + slug + " --url " + mcp],
+  ["Cursor", JSON.stringify({ mcpServers: { [slug]: { url: mcp } } }, null, 2)],
+  ["curl", 'curl "' + origin + "/ask?q=" + encodeURIComponent(sampleQ) + '"'],
+];
+function pickTab(i) {
+  $("tabs").innerHTML = clients.map((c, j) => '<button type="button" data-i="' + j + '" aria-pressed="' + (i === j) + '">' + esc(c[0]) + "</button>").join("");
+  $("cmd").textContent = clients[i][1];
+}
+pickTab(0);
+$("tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) pickTab(+b.dataset.i); });
+$("copy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText($("cmd").textContent); $("copy").textContent = "Copied"; } catch (e) { $("copy").textContent = "Select to copy"; }
+  setTimeout(() => { $("copy").textContent = "Copy"; }, 1500);
+});
+
+// Side panel: a page's Markdown, fetched from its .md twin.
+let opened = null;
+async function openPage(p, push) {
+  opened = p;
+  $("dT").textContent = short(p.t);
+  const u = http(p.u); $("dU").href = u || "#"; $("dU").hidden = !u;
+  $("dB").textContent = "Loading…";
+  if (!$("dlg").open) $("dlg").showModal();
+  if (push && /^https?:$/.test(location.protocol) && location.pathname !== p.r) { try { history.pushState({ r: p.r }, "", p.r + location.hash); } catch (e) {} }
+  try {
+    const res = await fetch(p.md, { headers: { accept: "text/markdown" } });
+    const text = await res.text();
+    if (opened === p) $("dB").textContent = res.ok ? text : "This page couldn't be loaded.";
+  } catch (e) { if (opened === p) $("dB").textContent = "This page couldn't be loaded."; }
+}
+let fromHistory = false;
+function closePage() { if ($("dlg").open) $("dlg").close(); }
+$("dlg").addEventListener("close", () => {
+  opened = null;
+  // Closing by Back already moved the URL; closing by hand returns it to /.
+  if (fromHistory) { fromHistory = false; return; }
+  if (/^https?:$/.test(location.protocol) && location.pathname !== "/") { try { history.pushState({}, "", "/" + location.hash); } catch (e) {} }
+});
+$("pages").addEventListener("click", (e) => { const b = e.target.closest(".pg"); if (b) openPage(D.pages[+b.dataset.i], true); });
+$("dX").addEventListener("click", closePage);
+$("dlg").addEventListener("click", (e) => { if (e.target === $("dlg")) closePage(); });
+function fromPath() {
+  const path = location.pathname.replace(/\/+$/, "") || "/";
+  let decoded = path;
+  try { decoded = decodeURIComponent(path); } catch (e) {}
+  const p = path !== "/" && D.pages.find((x) => x.r === path || x.r === decoded);
+  if (p) openPage(p, false);
+  else if ($("dlg").open) { fromHistory = true; closePage(); }
+}
+window.addEventListener("popstate", fromPath);
+fromPath();
+
+// Claim banner: only while the URL hash carries the claim token, so the token is never in the page or in storage.
+(function () {
+  const h = location.hash.slice(1);
+  if (!/^claim=/.test(h)) return;
+  const p = new URLSearchParams(h);
+  const token = p.get("claim") || "", exp = Number(p.get("exp") || 0);
+  if (!/^[A-Za-z0-9_-]{16,200}$/.test(token)) return;
+  // The claim page is Letter's app; another origin is allowed only when this page itself runs locally.
+  let app = "https://app.letterstory.com";
+  const local = /^(localhost|127\.0\.0\.1)$/;
+  try { const a = new URL(p.get("app") || app); if (local.test(location.hostname) && local.test(a.hostname)) app = a.origin; } catch (e) {}
+  const q = new URLSearchParams({ slug: location.hostname.split(".")[0], token: token, domain: D.host });
+  $("claimGo").href = app + "/agent-sites/claim?" + q.toString();
+  $("claim").hidden = false;
+  const clock = $("clock");
+  if (!exp) { clock.hidden = true; return; }
+  const tick = () => {
+    const left = Math.max(0, exp * 1000 - Date.now()), d = Math.floor(left / 864e5), hr = Math.floor(left / 36e5) % 24, m = Math.floor(left / 6e4) % 60, s = Math.floor(left / 1e3) % 60;
+    clock.innerHTML = [[d, "days"], [hr, "hours"], [m, "min"], [s, "sec"]].map((x) => "<div><strong>" + String(x[0]).padStart(2, "0") + "</strong><small>" + x[1] + "</small></div>").join("");
+  };
+  tick(); setInterval(tick, 1000);
+})();
+}`;

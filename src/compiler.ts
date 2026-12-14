@@ -12,6 +12,9 @@ import { fetchEvidenceSources } from "./sources/evidence.js";
 import { extractOpenApiSources } from "./sources/openapi.js";
 import { loadCuratedOverrides } from "./sources/overrides.js";
 import { extractRepoSources, sha256, type SourceDocument } from "./sources/repo.js";
+import { applyBrandOverride, DEFAULT_BRAND_KIT, extractBrandKit, type BrandKit } from "./sources/brand.js";
+import { buildAgentSitePage, type ExampleAnswer, type PageEntry } from "./page.js";
+import { answerQuestion } from "./runtime/ask.js";
 
 export interface PassageRecord {
   id: string;
@@ -33,6 +36,8 @@ export interface CompiledBundle {
   files: Record<string, string>;
   passages: PassageRecord[];
   drift: DriftReport;
+  /** The brand kit the page was themed with (also written as brand.json). */
+  brand?: BrandKit;
 }
 
 const BUILTIN_ACTIONS = [
@@ -287,45 +292,87 @@ export function buildVisitorScriptTag(visitorKey: string, scriptUrl = DEFAULT_VI
   );
 }
 
-function buildDirectoryHtml(config: ResolvedAgentSiteConfig, pages: ManifestPageEntry[]): string {
-  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-  const listItems = pages
-    .map((p) => `<li><a href="/${esc(p.markdownPath.replace(/^pages\//, ""))}">${esc(p.title)}</a> (${esc(p.route)})</li>`)
-    .join("\n");
-  const visitorScriptLine = config.visitorKey ? `\n${buildVisitorScriptTag(config.visitorKey)}` : "";
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<title>${esc(config.name)} — Agent Site</title>
-<link rel="canonical" href="${esc(config.siteUrl)}">${visitorScriptLine}
-</head>
-<body>
-<h1>${esc(config.name)}</h1>
-<p>Ask a question: <code>GET /ask?q=your+question</code> or connect MCP at <code>/mcp</code>.</p>
-<ul>
-${listItems}
-</ul>
-<script>
-if (typeof navigator !== "undefined" && navigator.modelContext && typeof navigator.modelContext.registerTool === "function") {
-  navigator.modelContext.registerTool({
-    name: "ask",
-    description: "Ask a grounded question about ${esc(config.name)}",
-    inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
-    execute: async ({ query }) => {
-      const res = await fetch("/ask?via=webmcp", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ query: { text: query } }),
-      });
-      return res.json();
-    },
-  });
+/** Questions a visitor might ask any site; the ones this site answers best become the page's example chips. */
+function candidateQuestions(name: string, pages: ManifestPageEntry[]): string[] {
+  const qs = [
+    `What is ${name}?`,
+    `How much does ${name} cost?`,
+    `How do I get started with ${name}?`,
+    `Who uses ${name}?`,
+    `Does ${name} have an API?`,
+    `Is ${name} secure?`,
+    `What does ${name} integrate with?`,
+    `How do I contact ${name}?`,
+    `Is there a free trial?`,
+    `What's new at ${name}?`,
+    `Is ${name} open source?`,
+    `Where is the documentation?`,
+  ];
+  const topics: Array<[RegExp, string]> = [
+    [/pricing|plans/i, `How much does ${name} cost?`],
+    [/security|trust|compliance/i, `Is ${name} SOC 2 compliant?`],
+    [/integration/i, `What integrations does ${name} have?`],
+    [/customer|case stud/i, `Which companies use ${name}?`],
+    [/changelog|release/i, `What changed recently in ${name}?`],
+    [/careers|jobs/i, `Is ${name} hiring?`],
+    [/about|company/i, `Who is behind ${name}?`],
+    [/docs|documentation|guide/i, `How do I set up ${name}?`],
+  ];
+  const titles = pages.map((p) => `${p.title} ${p.route}`).join("\n");
+  for (const [re, q] of topics) if (re.test(titles) && !qs.includes(q)) qs.push(q);
+  return qs;
 }
-</script>
-</body>
-</html>
-`;
+
+function readsAsProse(quote: string): boolean {
+  const words = quote.split(/\s+/).filter(Boolean);
+  if (words.length < 5 || words.length > 80) return false;
+  const capitalized = words.filter((w) => /^[A-Z0-9$]/.test(w)).length;
+  return capitalized / words.length < 0.45 && /[.!?:)]$/.test(quote.trim());
+}
+
+/** Up to three example questions: the best-answered ones, plus one the site can't answer when fewer than three are. */
+async function pickExamples(
+  name: string,
+  pages: ManifestPageEntry[],
+  passages: PassageRecord[],
+): Promise<Array<{ question: string; answer: ExampleAnswer }>> {
+  const scored: Array<{ question: string; answer: ExampleAnswer; score: number; top: string }> = [];
+  const unanswered: string[] = [];
+  const candidates = candidateQuestions(name, pages);
+  const nameWords = new Set(name.toLowerCase().split(/\W+/));
+  for (const [idx, question] of candidates.entries()) {
+    const r = await answerQuestion({ question, passages });
+    // Only quotes that read as sentences: a table or nav dump is a poor first impression.
+    const citations = r.citations
+      .filter((c) => readsAsProse(c.quote))
+      .slice(0, 3)
+      .map((c) => ({ route: c.route, title: c.title, canonicalUrl: c.canonicalUrl, quote: c.quote }));
+    if (r.outcome !== "answered" || r.citations.length === 0) {
+      unanswered.push(question);
+      continue;
+    }
+    if (citations.length === 0) continue;
+    const routes = new Set(citations.map((c) => c.route)).size;
+    const quoteLen = citations[0].quote.length;
+    // A source page named for the question (pricing for "cost") is the answer people expect.
+    const terms = question.toLowerCase().match(/[a-z]{4,}/g)?.filter((w) => !nameWords.has(w) && !/^(what|does|have|there|with|where|which)$/.test(w)) ?? [];
+    const topic = `${citations[0].title} ${citations[0].route}`.toLowerCase();
+    const onTopic = terms.some((t) => topic.includes(t.slice(0, 5))) || (/cost|price/.test(question.toLowerCase()) && /pric|plan/.test(topic));
+    const score =
+      citations.length + routes * 0.5 + (quoteLen >= 60 && quoteLen <= 320 ? 1 : 0) + (onTopic ? 2 : 0) + (candidates.length - idx) * 0.05;
+    scored.push({ question, answer: { outcome: "answered", citations }, score, top: citations[0].route + citations[0].quote.slice(0, 40) });
+  }
+  scored.sort((a, b) => b.score - a.score);
+  const picked: Array<{ question: string; answer: ExampleAnswer }> = [];
+  const seenTop = new Set<string>();
+  for (const s of scored) {
+    if (picked.length >= 3) break;
+    if (seenTop.has(s.top)) continue;
+    seenTop.add(s.top);
+    picked.push({ question: s.question, answer: s.answer });
+  }
+  if (picked.length < 3 && unanswered.length) picked.push({ question: unanswered[0], answer: { outcome: "not_in_sources", citations: [] } });
+  return picked;
 }
 
 export async function compileAgentSite(options: {
@@ -438,7 +485,26 @@ export async function compileAgentSite(options: {
   const actions = mergeActionSchemas(config.actions, openApiTools);
   const discovery = buildDiscoveryFiles(config, pages, actions);
   Object.assign(files, discovery);
-  files["index.html"] = buildDirectoryHtml(config, pages);
+  const brand = await brandKitFor(config, options);
+  files["brand.json"] = JSON.stringify(brand, null, 2);
+  const wordsByRoute = new Map(sortedDocs.map((d) => [d.route, d.markdown.split(/\s+/).filter(Boolean).length]));
+  const pageEntries: PageEntry[] = pages.map((p) => ({
+    route: p.route,
+    title: p.title,
+    markdownPath: p.markdownPath,
+    canonicalUrl: p.canonicalUrl,
+    words: wordsByRoute.get(p.route) ?? 0,
+  }));
+  files["index.html"] = buildAgentSitePage({
+    name: config.name,
+    siteUrl: config.siteUrl,
+    agentHost: config.agentHost,
+    kit: brand,
+    pages: pageEntries,
+    examples: await pickExamples(config.name, pages, passages),
+    discovery: Object.keys(discovery),
+    ...(config.visitorKey ? { visitorScriptTag: buildVisitorScriptTag(config.visitorKey) } : {}),
+  });
   files["index/passages.json"] = JSON.stringify(passages);
 
   const bundleHash = sha256(
@@ -474,5 +540,21 @@ export async function compileAgentSite(options: {
     }
   }
 
-  return { manifest, files, passages, drift };
+  return { manifest, files, passages, drift, brand };
+}
+
+/**
+ * The site's brand kit, read from its homepage, with `brand:` from the config over it. Offline builds and
+ * LETTER_BRAND_FETCH=0 skip the fetch and use the default kit (still with the config's overrides).
+ */
+async function brandKitFor(
+  config: ResolvedAgentSiteConfig,
+  options: { offline?: boolean; fetchImpl?: typeof fetch },
+): Promise<BrandKit> {
+  if (config.brand === false) return applyBrandOverride(DEFAULT_BRAND_KIT, false);
+  const skip = options.offline || process.env.LETTER_BRAND_FETCH === "0";
+  const found = skip
+    ? structuredClone(DEFAULT_BRAND_KIT)
+    : await extractBrandKit({ siteUrl: config.siteUrl, name: config.name, fetchImpl: options.fetchImpl }).catch(() => structuredClone(DEFAULT_BRAND_KIT));
+  return applyBrandOverride(found, config.brand);
 }

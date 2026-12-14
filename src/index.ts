@@ -67,6 +67,22 @@ export {
   type OpenApiExtractionResult,
 } from "./sources/openapi.js";
 export { crawlPublicSite, isSafePublicUrl } from "./sources/crawl.js";
+export {
+  extractBrandKit,
+  analyzeBrand,
+  applyBrandOverride,
+  finalizeKit,
+  describeBrandKit,
+  sanitizeSvg,
+  parseColor,
+  DEFAULT_BRAND_KIT,
+  type BrandKit,
+  type BrandKitOverride,
+  type BrandFont,
+  type BrandLink,
+  type BrandLogo,
+} from "./sources/brand.js";
+export { buildAgentSitePage, escapeHtml, jsonForScript, type AgentSitePageInput, type PageEntry, type ExampleAnswer } from "./page.js";
 export { loadCuratedOverrides } from "./sources/overrides.js";
 export {
   SITE_BUILDER_IDS,

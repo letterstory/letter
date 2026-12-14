@@ -549,3 +549,21 @@ test("ask ignores the brand name every page shares, matches cost to pricing, and
   const what = await answerQuestion({ question: "What is Acme?", passages });
   assert.equal(what.outcome, "answered");
 });
+
+test("crawl follows a homepage redirect between acme.com and www.acme.com and crawls that host", async () => {
+  const { crawlPublicSite } = await import("../dist/index.js");
+  const html = (body) => new Response(`<html><head><title>Acme</title></head><body>${body}</body></html>`, { headers: { "content-type": "text/html" } });
+  const docs = await crawlPublicSite({
+    siteUrl: "https://acme.com",
+    maxPages: 5,
+    fetchImpl: async (url) => {
+      if (url === "https://acme.com/") return new Response(null, { status: 301, headers: { location: "https://www.acme.com/" } });
+      if (url === "https://www.acme.com/") return html('<main><p>Acme makes anvils for every team.</p><a href="/pricing">Pricing</a></main>');
+      if (url === "https://www.acme.com/pricing") return html("<main><p>Anvils cost $10 a month.</p></main>");
+      if (url.startsWith("https://evil.com")) throw new Error("must not fetch");
+      return new Response("nope", { status: 404 });
+    },
+  });
+  assert.deepEqual(docs.map((d) => d.route).sort(), ["/", "/pricing"]);
+  assert.equal(docs.find((d) => d.route === "/pricing").canonicalUrl, "https://www.acme.com/pricing");
+});
