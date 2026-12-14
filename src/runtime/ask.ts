@@ -185,11 +185,22 @@ export async function answerQuestion(options: {
     };
   }
 
-  const citations: Citation[] = hits.slice(0, 3).map((p) => ({
+  // A sentence many pages share (a footer or a repeated blurb) is quoted once; the next passage takes its place.
+  const seenQuotes = new Set<string>();
+  const quoted: Array<{ p: PassageRecord; quote: string }> = [];
+  for (const p of hits) {
+    if (quoted.length >= 3) break;
+    const quote = bestQuote(p, qTerms);
+    const key = quote.toLowerCase().replace(/\s+/g, " ").trim();
+    if (seenQuotes.has(key)) continue;
+    seenQuotes.add(key);
+    quoted.push({ p, quote });
+  }
+  const citations: Citation[] = quoted.map(({ p, quote }) => ({
     route: p.route,
     title: p.title,
     canonicalUrl: p.canonicalUrl,
-    quote: bestQuote(p, qTerms),
+    quote,
     owner: p.owner,
     origin: p.origin ?? (p.owner === "curated" ? "curated" : p.owner === "evidence" ? "evidence" : "website"),
     ...(p.sourceHash ? { source_hash: p.sourceHash } : {}),

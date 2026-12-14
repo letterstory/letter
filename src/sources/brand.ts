@@ -1146,6 +1146,7 @@ function applyThemeScripts(html: string, htmlEl: El): void {
   const head = html.slice(0, bodyAt >= 0 ? bodyAt + 40_000 : 200_000);
   for (const m of head.matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)) {
     const js = m[1];
+    applyNextThemes(js, htmlEl);
     if (js.length > 4000 || /matchMedia|prefers-color-scheme|localStorage|sessionStorage|getItem|cookie/.test(js)) continue;
     for (const d of js.matchAll(/documentElement\.dataset\.([a-zA-Z]+)\s*=\s*["']([\w-]+)["']/g)) {
       htmlEl.attrs.set(`data-${d[1].replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`, d[2]);
@@ -1157,6 +1158,22 @@ function applyThemeScripts(html: string, htmlEl: El): void {
     for (const d of js.matchAll(/documentElement\.classList\.add\(([^)]*)\)/g)) {
       for (const c of d[1].matchAll(/["']([\w-]+)["']/g)) htmlEl.classes.add(c[1]);
     }
+  }
+}
+
+/**
+ * next-themes' pre-paint script reads a stored choice, so the general rule above skips it, but its arguments say what
+ * a first-time visitor gets: `(attribute, storageKey, defaultTheme, forcedTheme, themes, value, enableSystem, ...)`.
+ * A forced theme always applies; a default one applies unless it is "system" (which follows the visitor's OS).
+ */
+function applyNextThemes(js: string, htmlEl: El): void {
+  const m = js.match(/\}\)\(\s*("[\w-]+"|\[[^\]]*\])\s*,\s*"[^"]*"\s*,\s*"([\w-]+)"\s*,\s*(null|"([\w-]+)")/);
+  if (!m || !/localStorage/.test(js)) return;
+  const theme = m[4] ?? (m[2] !== "system" ? m[2] : null);
+  if (!theme) return;
+  for (const a of m[1].matchAll(/"([\w-]+)"/g)) {
+    if (a[1] === "class") htmlEl.classes.add(theme);
+    else htmlEl.attrs.set(a[1], theme);
   }
 }
 
