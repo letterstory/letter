@@ -208,8 +208,9 @@ export function createAgentSiteHandler(options: RuntimeHandlerOptions): (request
       });
     }
 
-    // 6. HTML directory on /
-    if (pathname === "/" && bundle.files["index.html"]) {
+    // 6. The page on /, and on any page's route for a browser (it opens that page's panel)
+    const browser = /text\/html|application\/xhtml\+xml/i.test(request.headers.get("accept") ?? "");
+    if ((pathname === "/" || (entry && browser)) && bundle.files["index.html"]) {
       emitRead(200, "html");
       return new Response(bundle.files["index.html"], {
         status: 200,

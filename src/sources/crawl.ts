@@ -275,6 +275,13 @@ async function discoverSitemapUrls(
   return found;
 }
 
+/** `acme.com` and `www.acme.com`: the one redirect between hosts a site's own homepage commonly makes. */
+function isWwwTwin(a: string, b: string): boolean {
+  const x = a.toLowerCase();
+  const y = b.toLowerCase();
+  return x === `www.${y}` || y === `www.${x}`;
+}
+
 async function fetchPublicWithSafeRedirects(
   startUrl: string,
   expectedHostname: string,
@@ -318,7 +325,7 @@ export async function crawlPublicSite(options: {
     throw new Error(`Refusing to crawl non-public URL: ${options.siteUrl}`);
   }
   const fetchFn = options.fetchImpl ?? fetch;
-  const originUrl = new URL(options.siteUrl);
+  let originUrl = new URL(options.siteUrl);
   const startUrl = originUrl.origin + "/";
   const queue: string[] = [startUrl];
   const visited = new Set<string>();
@@ -346,6 +353,9 @@ export async function crawlPublicSite(options: {
       res = fetched.res;
       finalUrl = fetched.finalUrl;
       visited.add(finalUrl);
+      // The homepage moved between acme.com and www.acme.com: crawl the host it settled on.
+      const finalHost = new URL(finalUrl).hostname;
+      if (nextUrl === startUrl && isWwwTwin(finalHost, originUrl.hostname)) originUrl = new URL(new URL(finalUrl).origin);
     } catch (err) {
       if (nextUrl === startUrl) {
         startError = err instanceof Error ? err.message : String(err);

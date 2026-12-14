@@ -152,6 +152,24 @@ export default {
 };
 ```
 
+### The page
+
+Opening an Agent Site in a browser shows a page in your own look: `letter build` reads your homepage's colours,
+fonts, button, logo and nav, and writes what it found to `.letter/dist/brand.json`. Set any field under `brand:`
+to change it; what you set always wins.
+
+```js
+brand: {
+  colors: { bg: "#08090a", ink: "#f7f8f8", accent: "#5e6ad2", button: { bg: "#e5e5e6", ink: "#08090a", radius: "999px" } },
+  fonts: { heading: { family: "Inter", weight: 600 }, body: { family: "Inter" } },
+  logo: { src: "https://acme.com/logo.svg" },
+  nav: [{ text: "Pricing", href: "https://acme.com/pricing" }],
+  cta: { text: "Sign up", href: "https://acme.com/signup" },
+},
+```
+
+`brand: false` uses the plain default look.
+
 ## Which Letter package do I need?
 
 This repository is **`@letterstory/letter`**, the open-source Agent Site package. Letterstory also maintains separate packages and MCP servers for the hosted platform:

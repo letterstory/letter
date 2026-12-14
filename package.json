@@ -1,6 +1,6 @@
 {
   "name": "@letterstory/letter",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Open-source Agent Site CLI, compiler, grounded /ask + /mcp runtime, and edge adapters.",
   "type": "module",
   "license": "MIT",
@@ -58,7 +58,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "prepack": "npm run build",
-    "test": "npm run build && node --test test/*.test.mjs",
+    "test": "npm run build && LETTER_BRAND_FETCH=0 node --test test/*.test.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "engines": {

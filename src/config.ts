@@ -1,3 +1,4 @@
+import type { BrandKitOverride } from "./sources/brand.js";
 import type { CmsBuilderId } from "./cms/adapters.js";
 
 const VALID_CMS_BUILDERS = new Set<string>([
@@ -95,6 +96,11 @@ export interface AgentSiteConfig {
   builder?: CmsBuilderId;
   /** Optional Letter visitor public key (`lv_pub_...`) to embed `lettervisit.com/v.js` in compiled HTML. */
   visitorKey?: string;
+  /**
+   * The page's look. The build reads the site's own colours, fonts, logo and nav from its homepage; any field set
+   * here wins over what it found (and is never overwritten). `false` uses the plain default look.
+   */
+  brand?: BrandKitOverride | false;
   /** Optional BYOK inference configuration. */
   inference?: {
     provider: InferenceProviderName;
@@ -115,6 +121,7 @@ export interface ResolvedAgentSiteConfig extends Required<
   evidence?: ResolvedEvidenceConfig;
   builder?: CmsBuilderId;
   visitorKey?: string;
+  brand?: BrandKitOverride | false;
   inference: NonNullable<AgentSiteConfig["inference"]>;
 }
 
@@ -224,6 +231,7 @@ export function resolveConfig(raw: AgentSiteConfig): ResolvedAgentSiteConfig {
     ...(evidence ? { evidence } : {}),
     ...(builder ? { builder } : {}),
     ...(visitorKey ? { visitorKey } : {}),
+    ...(raw.brand !== undefined ? { brand: raw.brand } : {}),
     inference: raw.inference ?? { provider: "extractive" },
   };
 }

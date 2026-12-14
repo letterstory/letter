@@ -1,0 +1,247 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { gunzipSync } from "node:zlib";
+import {
+  applyBrandOverride,
+  buildAgentSitePage,
+  compileAgentSite,
+  DEFAULT_BRAND_KIT,
+  extractBrandKit,
+  finalizeKit,
+  jsonForScript,
+  parseColor,
+  resolveConfig,
+  sanitizeSvg,
+} from "../dist/index.js";
+import { resolveVars } from "../dist/sources/brand.js";
+import { previewClaimLink } from "../lib/cli.mjs";
+
+/** Replays a saved homepage, its stylesheets and the Google Fonts checks (test/fixtures/brand/*.json.gz). */
+function fixtureFetch(name) {
+  const saved = JSON.parse(gunzipSync(readFileSync(new URL(`./fixtures/brand/${name}.json.gz`, import.meta.url))).toString("utf8"));
+  const fetchImpl = async (url) => {
+    const r = saved[url];
+    if (!r) return new Response("", { status: 404 });
+    const res = new Response(r.body, { status: r.status, headers: r.headers });
+    Object.defineProperty(res, "url", { value: r.url });
+    return res;
+  };
+  return { fetchImpl, siteUrl: Object.keys(saved)[0] };
+}
+
+test("brand kit: letter.dev resolves the dark theme its script sets, its Google fonts and the night logo", async () => {
+  const kit = await extractBrandKit(fixtureFetch("letter.dev"));
+  assert.equal(kit.scheme, "dark");
+  assert.equal(kit.colors.bg, "#201e1f"); // body { background: var(--paper) } under html[data-theme=dark]
+  assert.equal(kit.colors.ink, "#f3f1ec");
+  assert.equal(kit.fonts.heading.family, "Ibarra Real Nova");
+  assert.equal(kit.fonts.heading.weight, 400);
+  assert.match(kit.fonts.heading.src, /^https:\/\/fonts\.googleapis\.com\/css2\?family=Ibarra\+Real\+Nova/);
+  assert.equal(kit.fonts.body.family, "DM Sans");
+  assert.deepEqual(kit.logo, { src: "https://letter.dev/letter-logo-night-bar.png" });
+  assert.deepEqual(kit.cta, { text: "Get started", href: "https://app.letterstory.com/crossing/agentsite" });
+  assert.equal(kit.colors.button.radius, "999px");
+});
+
+test("brand kit: linear.app resolves var() font and colour chains", async () => {
+  const kit = await extractBrandKit(fixtureFetch("linear.app"));
+  assert.equal(kit.scheme, "dark");
+  assert.equal(kit.colors.bg, "#08090a");
+  assert.equal(kit.colors.ink, "#f7f8f8");
+  assert.equal(kit.fonts.body.family, "Inter"); // "Inter Variable" via --font-regular, found on Google Fonts as Inter
+  assert.equal(kit.fonts.heading.weight, 590);
+  assert.ok(kit.logo && "svg" in kit.logo && kit.logo.svg.startsWith("<svg"));
+  assert.deepEqual(kit.cta, { text: "Sign up", href: "https://linear.app/signup" });
+  assert.deepEqual(kit.nav.map((n) => n.text), ["Customers", "Pricing", "Now", "Contact", "Docs"]);
+  assert.equal(kit.colors.button.radius, "999px");
+});
+
+test("brand kit: osohq.com prefers Book a demo over Contact and reads the button from its classes", async () => {
+  const kit = await extractBrandKit(fixtureFetch("osohq.com"));
+  assert.equal(kit.cta.text, "Book a demo");
+  assert.equal(kit.colors.button.bg, "#ffd803");
+  assert.equal(kit.fonts.heading.family, "Space Grotesk");
+  assert.ok(!kit.nav.some((n) => /announcement/i.test(n.text)));
+  assert.ok(kit.logo && "src" in kit.logo && /logo/.test(kit.logo.src));
+});
+
+test("brand kit: flox.dev reads a gradient button as its first colour", async () => {
+  const kit = await extractBrandKit(fixtureFetch("flox.dev"));
+  assert.equal(kit.colors.bg, "#ffffff");
+  assert.equal(kit.colors.button.bg, "#aa76ff");
+  assert.equal(kit.fonts.heading.family, "Geist");
+  assert.equal(kit.cta.text, "Get started for free");
+});
+
+test("brand kit: an unreachable site gets the default kit", async () => {
+  const kit = await extractBrandKit({ siteUrl: "https://nothing.example", fetchImpl: async () => new Response("down", { status: 503 }) });
+  assert.deepEqual(kit, DEFAULT_BRAND_KIT);
+});
+
+test("colours: hex, rgb(), hsl(), lab(), lch() and oklch() all parse", () => {
+  const hex = (s) => {
+    const c = parseColor(s);
+    return c && `#${[c.r, c.g, c.b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+  };
+  assert.equal(hex("#201e1f"), "#201e1f");
+  assert.equal(hex("#fff"), "#ffffff");
+  assert.equal(hex("rgb(32 30 31 / .5)"), "#201e1f");
+  assert.equal(hex("rgba(32, 30, 31, 1)"), "#201e1f");
+  assert.equal(hex("hsl(0 0% 100%)"), "#ffffff");
+  assert.equal(hex("hsl(222.2 84% 4.9%)"), "#020817");
+  assert.equal(hex("oklch(100% 0 0)"), "#ffffff");
+  assert.equal(hex("oklch(0.6 0.2 25)"), hex("oklch(60% .2 25)"));
+  assert.equal(hex("lab(0 0 0)"), "#000000");
+  assert.equal(hex("lch(100 0 0)"), "#ffffff");
+  assert.equal(parseColor("var(--x)"), null);
+  assert.equal(parseColor("url(x.png)"), null);
+});
+
+test("var() chains resolve through fallbacks", () => {
+  const vars = new Map([
+    ["--a", "var(--b)"],
+    ["--b", "var(--missing, #123456)"],
+    ["--font", '"Inter Variable", sans-serif'],
+  ]);
+  assert.equal(resolveVars("var(--a)", vars), "#123456");
+  assert.equal(resolveVars("var(--nope, var(--font))", vars), '"Inter Variable", sans-serif');
+});
+
+test("kits never ship dark ink on a dark background, or an invisible button", () => {
+  const kit = finalizeKit({
+    ...structuredClone(DEFAULT_BRAND_KIT),
+    colors: { bg: "#111111", ink: "#222222", button: { bg: "#111111", ink: "#151515", radius: "6px" } },
+  });
+  assert.equal(kit.scheme, "dark");
+  assert.equal(kit.colors.ink, "#f5f5f5");
+  assert.equal(kit.colors.button.bg, "#f5f5f5");
+  assert.equal(kit.colors.button.ink, "#111111");
+});
+
+test("letter.config.mjs brand: overrides win and are validated", () => {
+  const kit = applyBrandOverride(structuredClone(DEFAULT_BRAND_KIT), {
+    colors: { bg: "#08090a", accent: "red; } body { display:none", button: { radius: "9999px" } },
+    fonts: { heading: { family: 'Inter"; } x {', weight: 600 } },
+    nav: [{ text: "Docs", href: "https://acme.com/docs" }, { text: "Bad", href: "javascript:alert(1)" }],
+    cta: { text: "Start", href: "https://acme.com/start" },
+  });
+  assert.equal(kit.colors.bg, "#08090a");
+  assert.equal(kit.scheme, "dark");
+  assert.equal(kit.colors.ink, "#f5f5f5"); // default #111 ink fails on the new dark bg
+  assert.equal(kit.colors.accent, DEFAULT_BRAND_KIT.colors.accent);
+  assert.equal(kit.colors.button.radius, "9999px");
+  assert.equal(kit.fonts.heading.family, "Inter x");
+  assert.equal(kit.fonts.heading.src, undefined);
+  assert.deepEqual(kit.nav, [{ text: "Docs", href: "https://acme.com/docs" }]);
+  assert.deepEqual(kit.cta, { text: "Start", href: "https://acme.com/start" });
+  assert.deepEqual(applyBrandOverride(kit, false), DEFAULT_BRAND_KIT);
+});
+
+test("logo SVGs are stripped of scripts, handlers, styles, links and foreign content", () => {
+  const dirty =
+    '<svg width="120" height="30" onload="alert(1)" class="x"><script>alert(2)</script><style>body{display:none}</style>' +
+    '<foreignObject><iframe src="https://evil"></iframe></foreignObject><a href="javascript:alert(3)"><path d="M0 0h120v30H0z" onclick="x()"/></a>' +
+    '<image href="https://evil/x.png"/><path d="M1 1h10v10H1z" fill="url(#g)"/><linearGradient id="g"><stop offset="0"/></linearGradient></svg>';
+  const clean = sanitizeSvg(dirty);
+  assert.ok(clean);
+  assert.doesNotMatch(clean.svg, /script|onload|onclick|style|foreignObject|iframe|javascript|<a\b|<image|evil|class=/i);
+  assert.match(clean.svg, /viewBox="0 0 120 30"/);
+  assert.match(clean.svg, /id="g"/); // still referenced by the gradient fill
+  assert.equal(clean.square, false);
+});
+
+const hostile = '</script><img src=x onerror=alert(1)>"\'&';
+
+function pageWith(overrides = {}) {
+  return buildAgentSitePage({
+    name: `Acme ${hostile}`,
+    siteUrl: "https://acme.com",
+    agentHost: "letter.acme.com",
+    kit: {
+      ...structuredClone(DEFAULT_BRAND_KIT),
+      nav: [{ text: `Docs ${hostile}`, href: "https://acme.com/docs" }],
+      cta: { text: `Go ${hostile}`, href: "https://acme.com/signup" },
+      logo: { src: 'https://acme.com/logo.png" onerror="alert(1)' },
+    },
+    pages: [{ route: "/about", title: `About ${hostile}`, markdownPath: "pages/about.md", canonicalUrl: "https://acme.com/about", words: 120 }],
+    examples: [
+      {
+        question: `What is ${hostile}?`,
+        answer: { outcome: "answered", citations: [{ route: "/about", title: `About ${hostile}`, canonicalUrl: "https://acme.com/about", quote: `Quote ${hostile}` }] },
+      },
+    ],
+    discovery: ["llms.txt", "agents.md"],
+    ...overrides,
+  });
+}
+
+test("page: every site-supplied string is escaped, and embedded JSON can't close its script", () => {
+  const html = pageWith();
+  assert.doesNotMatch(html, /<img src=x onerror/);
+  assert.doesNotMatch(html, /onerror="alert/);
+  const dataBlock = html.match(/<script type="application\/json" id="data">([\s\S]*?)<\/script>/)[1];
+  assert.doesNotMatch(dataBlock, /<|>/);
+  const data = JSON.parse(dataBlock);
+  assert.equal(data.examples[0].answer.citations[0].quote, `Quote ${hostile}`);
+  assert.equal(data.pages[0].md, "/about.md");
+  assert.match(html, /<h1>Ask Acme &lt;\/script&gt;&lt;img src=x onerror=alert\(1\)&gt;&quot;&#39;&amp; anything\.<\/h1>/);
+  assert.equal(jsonForScript("</script><!--\u2028"), '"\\u003c/script\\u003e\\u003c!--\\u2028"');
+});
+
+test("page: keeps the WebMCP ask tool and the visitor script, and never carries a claim token", () => {
+  const html = pageWith({ visitorScriptTag: '<script src="https://lettervisit.com/v.js?k=lv_pub_abcdefgh" async></script>' });
+  assert.match(html, /navigator\.modelContext\.registerTool\(\{\s*name: "ask"/);
+  assert.match(html, /body: JSON\.stringify\(\{ query: \{ text: query \} \}\)/);
+  assert.match(html, /lettervisit\.com\/v\.js\?k=lv_pub_abcdefgh/);
+  // The banner is hidden until the page reads #claim= from the URL; nothing token-like is in the source.
+  assert.match(html, /<div class="claim" id="claim"[^>]*hidden>/);
+  assert.doesNotMatch(html, /lsc_[A-Za-z0-9_-]{8,}/);
+  assert.match(html, /location\.hash/);
+});
+
+test("page: a page's route opens its panel, fed by the .md twin", () => {
+  const html = pageWith();
+  assert.match(html, /location\.pathname/);
+  assert.match(html, /fetch\(p\.md/);
+});
+
+test("compile writes brand.json and themes index.html, with brand: from the config winning", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-brand-"));
+  try {
+    await mkdir(path.join(dir, "docs"), { recursive: true });
+    await writeFile(path.join(dir, "docs", "pricing.md"), "# Pricing\n\nAcme costs $10 a month for every team, billed monthly.\n");
+    const config = resolveConfig({
+      name: "Acme",
+      siteUrl: "https://acme.com",
+      source: "repo",
+      contentDirs: ["docs"],
+      brand: { colors: { bg: "#08090a", accent: "#ff0066" }, cta: { text: "Sign up", href: "https://acme.com/signup" } },
+    });
+    const bundle = await compileAgentSite({ config, rootDir: dir, writeToDisk: true, offline: true });
+    const brand = JSON.parse(await readFile(path.join(dir, ".letter", "dist", "brand.json"), "utf8"));
+    assert.equal(brand.colors.bg, "#08090a");
+    assert.equal(brand.scheme, "dark");
+    assert.deepEqual(bundle.brand, brand);
+    const html = bundle.files["index.html"];
+    assert.match(html, /--bg:#08090a;--ink:#f5f5f5;--acc:#ff0066/);
+    assert.match(html, /<a class="btn" href="https:\/\/acme\.com\/signup">Sign up<\/a>/);
+    assert.match(html, /How much does Acme cost\?/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("letter deploy links the preview with its claim token and expiry in the hash", () => {
+  const link = previewClaimLink(
+    { url: "https://preview-ab12cd.letteraq.com", claim_token: "lsc_abcdefghijklmnopqrstuvwx", expires_at: "2026-12-17T19:00:00.000Z" },
+    "https://app.letterstory.com",
+  );
+  assert.equal(link, `https://preview-ab12cd.letteraq.com/#claim=lsc_abcdefghijklmnopqrstuvwx&exp=${Date.parse("2026-12-17T19:00:00.000Z") / 1000}`);
+  assert.match(previewClaimLink({ url: "https://p.letteraq.com", claim_token: "lsc_abcdefghijklmnopqrstuvwx" }, "http://localhost:3000"), /&app=http%3A%2F%2Flocalhost%3A3000$/);
+  assert.equal(previewClaimLink({ url: "https://p.letteraq.com", claim_token: "short" }), null);
+  assert.equal(previewClaimLink({ url: "javascript:alert(1)", claim_token: "lsc_abcdefghijklmnopqrstuvwx" }), null);
+});
