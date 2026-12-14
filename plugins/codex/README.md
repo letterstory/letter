@@ -30,7 +30,7 @@ mkdir -p ~/.agents/skills && cp -r /tmp/letter/plugins/codex/skills/letter-agent
 In your website repository, ask Codex:
 
 ```
-$letter-agent-site set up an Agent Site for this repo and deploy a preview
+$letter-agent-site set up an Agent Site for this repo and deploy it
 ```
 
 By default, the skill runs Level 1 (hosted Agent Site: `init -> build -> test -> check -> deploy`) without changing your app's routing or middleware. Ask explicitly for Level 2 (first-party Next.js middleware via `createNextAgentSiteProxy`) or Level 3 (CI/CD auto-deploy).

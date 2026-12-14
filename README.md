@@ -63,7 +63,7 @@ codex plugin marketplace add letterstory/letter
 codex plugin add letter-agent-site@letter
 ```
 
-Then ask Codex: `Set up an Agent Site for this repo and deploy a preview.` (Or install the standalone skill directly into `~/.agents/skills/letter-agent-site` from `plugins/codex/skills/letter-agent-site`.)
+Then ask Codex: `Set up an Agent Site for this repo and deploy it.` (Or install the standalone skill directly into `~/.agents/skills/letter-agent-site` from `plugins/codex/skills/letter-agent-site`.)
 
 The agent writes the config, builds, checks what it built and deploys. It doesn't change your app unless you ask for level 2 or 3.
 

@@ -41,7 +41,7 @@
         "privacyPolicyURL": "https://app.letterstory.com/privacy",
         "termsOfServiceURL": "https://app.letterstory.com/terms",
         "defaultPrompt": [
-          "Set up an Agent Site for this repo and deploy a preview.",
+          "Set up an Agent Site for this repo and deploy it.",
           "Build and drift-check our Agent Site, then test /ask locally.",
           "Wire first-party Next.js Agent Site middleware safely."
         ],
