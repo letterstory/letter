@@ -32,7 +32,14 @@ export interface AgentSitePageInput {
   visitorScriptTag?: string;
   /** False for a site that already has an owner: the page leaves out the claim banner. Default true. */
   claimable?: boolean;
+  /**
+   * Answer pages the site serves beside the Markdown (a site published by Letter's app), listed as plain links so
+   * crawlers reach every one. An href is http(s) or relative; anything else is dropped.
+   */
+  links?: Array<{ title: string; href: string }>;
 }
+
+const MAX_LINKS_SHOWN = 12;
 
 const MAX_PAGE_CARDS = 12;
 
@@ -158,6 +165,19 @@ export function buildAgentSitePage(input: AgentSitePageInput): string {
     .join("");
   const more = input.pages.length > cards.length ? `And ${input.pages.length - cards.length} more pages.` : "";
 
+  const links = (input.links ?? []).filter((l) => l.title.trim() && !/^[a-z][a-z0-9+.-]*:/i.test(l.href.replace(/^https?:/i, "")));
+  const linkItem = (l: { title: string; href: string }) => `<li><a href="${escapeHtml(l.href)}">${escapeHtml(l.title)}</a></li>`;
+  const answers = links.length
+    ? `<section><div class="wrap">
+    <h2>Answers</h2>
+    <ul class="links">${links.slice(0, MAX_LINKS_SHOWN).map(linkItem).join("")}</ul>${
+      links.length > MAX_LINKS_SHOWN
+        ? `\n    <details class="more"><summary>All ${links.length} answers</summary><ul class="links">${links.slice(MAX_LINKS_SHOWN).map(linkItem).join("")}</ul></details>`
+        : ""
+    }
+  </div></section>`
+    : "";
+
   const files = input.discovery
     .map((p) => `<li><a href="/${escapeHtml(p)}">${TICK}<code>/${escapeHtml(p)}</code></a></li>`)
     .join("");
@@ -275,6 +295,10 @@ h2{font:var(--hw) clamp(26px,3.2vw,36px)/1.08 var(--head),system-ui,sans-serif;m
 .pg b{font-weight:600;overflow-wrap:anywhere}.pg span{display:flex;justify-content:space-between;gap:10px;color:var(--mute);font-size:13px}
 .pg code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .more{margin-top:12px;color:var(--mute);font-size:14px}
+.links{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:4px 24px}
+.links a{display:block;padding:8px 0;border-bottom:1px solid var(--line);text-decoration:none;overflow-wrap:anywhere}
+.links a:hover{color:var(--acc)}
+details.more summary{cursor:pointer;padding-block:8px}details.more .links{margin-top:8px}
 footer{border-top:1px solid var(--line);padding-block:24px;color:var(--mute);font-size:14px}
 footer .wrap{display:flex;flex-wrap:wrap;gap:8px 22px;align-items:center}
 footer a{text-decoration:none;color:var(--ink);font-weight:500}
@@ -324,12 +348,13 @@ ${claimable ? `<div class="claim" id="claim" role="region" aria-label="Claim thi
     </div>
   </div></section>
 
-  <section><div class="wrap">
+  <section${cards.length ? "" : " hidden"}><div class="wrap">
     <h2>What agents read</h2>
     <p class="lede">Every page, as clean Markdown.</p>
     <div class="pages" id="pages">${pageCards}</div>
     ${more ? `<p class="more">${escapeHtml(more)}</p>` : ""}
   </div></section>
+  ${answers}
 </main>
 
 <footer><div class="wrap"><span>The Agent Site for ${escapeHtml(host)}.</span><a href="https://github.com/letterstory/letter">Built with Letter</a><a href="https://letter.dev/agentsite">Make one for your site</a></div></footer>
@@ -373,17 +398,20 @@ const origin = /^https?:$/.test(location.protocol) ? location.origin : "https://
 
 function render(q, r) {
   const text = r && typeof r.text === "string" && r.text.trim() ? r.text.trim() : "";
-  const cites = (r && r.citations || []).slice(0, text ? 8 : 3);
+  // A written answer keeps every source it cites; quotes alone show three.
+  const cites = (r && r.citations || []).slice(0, text ? 20 : 3);
+  const mark = (c, i) => (typeof c.n === "number" ? c.n : i + 1);
+  const marks = new Set(cites.map(mark));
   if (!r || r.outcome !== "answered" || (!cites.length && !text)) {
     $("out").innerHTML = '<div class="ans"><div><p class="q">' + esc(q) + '</p><p class="gap">' + esc(D.name) + "'s pages don't answer that yet.</p><p>The team sees this question and can add the answer.</p></div></div>";
     return;
   }
   const body = text
-    ? esc(text).replace(/\[(\d{1,2})\]/g, (m, n) => (+n >= 1 && +n <= cites.length ? "<sup>" + n + "</sup>" : m))
+    ? esc(text).replace(/\[(\d{1,2})\]/g, (m, n) => (marks.has(+n) ? "<sup>" + +n + "</sup>" : m))
     : cites.map((c, i) => esc(c.quote) + "<sup>" + (i + 1) + "</sup>").join("\n\n");
   $("out").innerHTML = '<div class="ans"><div><p class="q">' + esc(q) + '</p><p class="a">' + body +
     '</p><p class="meta">' + (text ? "From " : "Quoted from ") + esc(D.host) + '</p></div>' + (cites.length ? '<div class="srcs"><h3>Sources</h3>' +
-    cites.map((c, i) => '<a class="src" href="' + esc(http(c.canonicalUrl) || "#") + '"><b><i>' + (i + 1) + "</i>" + esc(short(c.title)) + "</b><span>" + esc(c.route) + "</span></a>").join("") +
+    cites.map((c, i) => '<a class="src" href="' + esc(http(c.canonicalUrl) || "#") + '"><b><i>' + mark(c, i) + "</i>" + esc(short(c.title)) + "</b><span>" + esc(c.route) + "</span></a>").join("") +
     "</div>" : "") + "</div>";
 }
 function fail(q) {
@@ -396,9 +424,10 @@ function normalize(j) {
   if (!j || typeof j !== "object") return null;
   if (Array.isArray(j.citations)) {
     const numbered = j.citations.length > 0 && j.citations.every((c) => c && typeof c.n === "number");
-    const citations = j.citations.map((c) => ({ title: c.title || "", canonicalUrl: c.canonicalUrl || c.url || "", quote: c.quote || "", route: c.route || (c.url ? routeOf(c.url) : "") }));
+    const citations = j.citations.map((c) => ({ n: numbered ? c.n : undefined, title: c.title || "", canonicalUrl: c.canonicalUrl || c.url || "", quote: c.quote || "", route: c.route || (c.url ? routeOf(c.url) : "") }));
+    if (numbered) citations.sort((a, b) => a.n - b.n);
     const text = numbered || (!j.citations.length && j.outcome === "answered") ? j.answer : undefined;
-    return { outcome: j.outcome, citations: numbered ? j.citations.slice().sort((a, b) => a.n - b.n).map((c) => citations[j.citations.indexOf(c)]) : citations, text: text };
+    return { outcome: j.outcome, citations: citations, text: text };
   }
   const outcome = j.outcome || (j._meta && j._meta.outcome);
   const citations = (Array.isArray(j.results) ? j.results : []).map((x) => {

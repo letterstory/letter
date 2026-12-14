@@ -524,3 +524,27 @@ test("page: an example with written text shows it, without sources when it has n
   assert.match(out, /Yes, worldwide\./);
   assert.doesNotMatch(out, /Sources/);
 });
+
+test("page: a written answer's marks follow its citations' numbers, gaps and all", async () => {
+  const { out } = await askOnPage(pageWith({ examples: [] }), "Price?", {
+    outcome: "answered",
+    answer: "Ten dollars [5], billed monthly [2], see [3].",
+    citations: [
+      { n: 5, title: "Pricing", url: "https://acme.com/pricing", quote: "$10" },
+      { n: 2, title: "Billing", url: "https://acme.com/billing", quote: "monthly" },
+    ],
+  });
+  assert.match(out, /Ten dollars <sup>5<\/sup>, billed monthly <sup>2<\/sup>, see \[3\]\./);
+  assert.match(out, /<b><i>2<\/i>Billing<\/b>[\s\S]*<b><i>5<\/i>Pricing<\/b>/);
+});
+
+test("page: answer links are plain links crawlers follow, the rest behind All answers; unsafe hrefs dropped", () => {
+  const links = Array.from({ length: 14 }, (_, i) => ({ title: `Q${i} ${hostile}`, href: `__ORIGIN__/q-${i}` }));
+  const html = pageWith({ links: [...links, { title: "bad", href: "javascript:alert(1)" }, { title: "ok", href: "https://acme.com/x" }] });
+  assert.match(html, /<h2>Answers<\/h2>/);
+  assert.match(html, /<a href="__ORIGIN__\/q-0">Q0 &lt;\/script&gt;/);
+  assert.match(html, /<summary>All 15 answers<\/summary>[\s\S]*href="__ORIGIN__\/q-13"[\s\S]*href="https:\/\/acme\.com\/x"/);
+  assert.doesNotMatch(html, /javascript:alert/);
+  assert.doesNotMatch(pageWith(), /<h2>Answers<\/h2>/);
+  assert.match(pageWith({ pages: [] }), /<section hidden><div class="wrap">\s*<h2>What agents read/);
+});
