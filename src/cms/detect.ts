@@ -347,7 +347,7 @@ export async function probeSitePlatform(
       }
 
       if (!res.ok) return null;
-      const html = (await res.text()).slice(0, PLATFORM_HTML_CHARS);
+      const html = await readBoundedText(res, PLATFORM_HTML_CHARS);
       const headers: Record<string, string> = {};
       res.headers.forEach((value, key) => {
         headers[key.toLowerCase()] = value;
@@ -359,4 +359,22 @@ export async function probeSitePlatform(
   }
 
   return null;
+}
+
+async function readBoundedText(res: Response, maxChars: number): Promise<string> {
+  if (!res.body) return (await res.text()).slice(0, maxChars);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let out = "";
+  try {
+    while (out.length < maxChars) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      out += decoder.decode(value, { stream: true });
+    }
+    out += decoder.decode();
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return out.slice(0, maxChars);
 }
