@@ -1,0 +1,4 @@
+interface:
+  display_name: "Letter Agent Site"
+  short_description: "Build and deploy an Agent Site with @letterstory/letter"
+  default_prompt: "Set up an Agent Site for this repo using @letterstory/letter and deploy a preview."

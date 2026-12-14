@@ -1,0 +1,50 @@
+{
+  "name": "letter-agent-site",
+  "version": "0.2.0",
+  "description": "Set up, verify, and deploy an Agent Site (Markdown twins, grounded /ask, Streamable HTTP /mcp, and llms.txt discovery) using @letterstory/letter.",
+  "author": {
+    "name": "Letterstory",
+    "email": "support@letterstory.com",
+    "url": "https://letter.dev"
+  },
+  "homepage": "https://docs.letter.dev",
+  "repository": "https://github.com/letterstory/letter",
+  "license": "MIT",
+  "keywords": [
+    "agent-site",
+    "llms-txt",
+    "mcp",
+    "markdown",
+    "ai-agents",
+    "geo",
+    "nextjs",
+    "astro",
+    "openapi",
+    "letter"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Letter Agent Site",
+    "shortDescription": "Build and deploy an Agent Site with @letterstory/letter",
+    "longDescription": "Set up, build, drift-check, and deploy an Agent Site from your web repository or live URL using @letterstory/letter. Generates clean Markdown twins, grounded /ask answers with citations, a Streamable HTTP /mcp server, and llms.txt discovery files, with optional Next.js middleware and CI setup.",
+    "developerName": "Letterstory",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Initialize Agent Site configuration",
+      "Build Markdown twins and llms.txt discovery files",
+      "Verify source lineage and deploy previews"
+    ],
+    "websiteURL": "https://letter.dev",
+    "supportURL": "https://github.com/letterstory/letter/issues",
+    "privacyPolicyURL": "https://app.letterstory.com/privacy",
+    "termsOfServiceURL": "https://app.letterstory.com/terms",
+    "defaultPrompt": [
+      "Set up an Agent Site for this repo and deploy a preview.",
+      "Build and drift-check our Agent Site, then test /ask locally.",
+      "Wire first-party Next.js Agent Site middleware safely."
+    ],
+    "brandColor": "#FF4A1C",
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png"
+  }
+}

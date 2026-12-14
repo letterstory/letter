@@ -54,16 +54,16 @@ People who open the Agent Site in a browser get a page where they can ask it que
 /plugin install letter-agent-site --marketplace letterstory/letter
 ```
 
-Then run `/agent-site` in your site's repo. On older versions, run `/plugin marketplace add letterstory/letter` first, then `/plugin install letter-agent-site@letter`.
+Then run `/letter-agent-site:agent-site` in your site's repo. On older versions, run `/plugin marketplace add letterstory/letter` first, then `/plugin install letter-agent-site@letter`.
 
 **Codex**
 
 ```bash
-git clone --depth 1 https://github.com/letterstory/letter /tmp/letter
-mkdir -p ~/.agents/skills && cp -r /tmp/letter/plugins/codex ~/.agents/skills/letter-agent-site
+codex plugin marketplace add letterstory/letter
+codex plugin add letter-agent-site@letter
 ```
 
-Restart Codex and ask it: `$letter-agent-site set up an Agent Site for this repo and deploy it`.
+Then ask Codex: `Set up an Agent Site for this repo and deploy a preview.` (Or install the standalone skill directly into `~/.agents/skills/letter-agent-site` from `plugins/codex/skills/letter-agent-site`.)
 
 The agent writes the config, builds, checks what it built and deploys. It doesn't change your app unless you ask for level 2 or 3.
 
