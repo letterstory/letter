@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { runCli } from "../lib/cli.mjs";
+import { DEFAULT_OAUTH_SCOPE, DEFAULT_OAUTH_SCOPES, runCli } from "../lib/cli.mjs";
 
 test("CLI init -> build -> check -> test -> connect end to end", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-"));
@@ -777,6 +777,135 @@ test("CLI connect reports Local HTTPS as pending until CNAME points to Letter", 
     console.log = origLog;
     await new Promise((resolve) => server.close(resolve));
     await rm(dir, { recursive: true, force: true });
+    await rm(configDir, { recursive: true, force: true });
+  }
+});
+
+test("CLI login pins default OAuth scopes for PKCE and device flows, with --scope opt-in", async () => {
+  assert.deepEqual(DEFAULT_OAUTH_SCOPES, ["visitors:read", "visitors:write", "offline_access"]);
+  assert.equal(DEFAULT_OAUTH_SCOPE, "visitors:read visitors:write offline_access");
+
+  const configDir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-scopes-"));
+  const origLog = console.log;
+  console.log = () => {};
+
+  const seenAuthorizeScopes = [];
+  const seenDeviceScopes = [];
+
+  const server = http.createServer((req, res) => {
+    const port = server.address().port;
+    const base = `http://127.0.0.1:${port}`;
+    if (req.method === "GET" && req.url === "/.well-known/oauth-authorization-server") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          issuer: base,
+          authorization_endpoint: `${base}/oauth/authorize`,
+          token_endpoint: `${base}/oauth/token`,
+          device_authorization_endpoint: `${base}/oauth/device`,
+        }),
+      );
+      return;
+    }
+    if (req.method === "POST" && req.url === "/oauth/device") {
+      const chunks = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        const params = Object.fromEntries(new URLSearchParams(Buffer.concat(chunks).toString("utf8")));
+        seenDeviceScopes.push(params.scope ?? null);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            device_code: "dev_code_scope_1",
+            user_code: "SCOP-0001",
+            verification_uri: `${base}/device`,
+            verification_uri_complete: `${base}/device?code=SCOP-0001`,
+            expires_in: 300,
+            interval: 1,
+          }),
+        );
+      });
+      return;
+    }
+    if (req.method === "POST" && req.url === "/oauth/token") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          access_token: "scoped_access_tok",
+          refresh_token: "scoped_refresh_tok",
+          token_type: "Bearer",
+          expires_in: 3600,
+          scope: DEFAULT_OAUTH_SCOPE,
+        }),
+      );
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  try {
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const apiBase = `http://127.0.0.1:${server.address().port}`;
+
+    // 1. Default PKCE login sends narrowed default scopes
+    assert.equal(
+      await runCli(["login", "--url", apiBase, "--no-open"], configDir, {
+        configDir,
+        openBrowser: false,
+        onAuthUrl: async (authUrlStr) => {
+          const parsed = new URL(authUrlStr);
+          seenAuthorizeScopes.push(parsed.searchParams.get("scope"));
+          const redirectUri = parsed.searchParams.get("redirect_uri");
+          const state = parsed.searchParams.get("state");
+          await fetch(`${redirectUri}?code=code_1&state=${encodeURIComponent(state)}`);
+        },
+      }),
+      0,
+    );
+
+    // 2. Opt-in broader scope via --scope on PKCE login
+    const broaderPkceScope = "visitors:read visitors:write site:read offline_access";
+    assert.equal(
+      await runCli(["login", "--url", apiBase, "--no-open", "--scope", broaderPkceScope], configDir, {
+        configDir,
+        openBrowser: false,
+        onAuthUrl: async (authUrlStr) => {
+          const parsed = new URL(authUrlStr);
+          seenAuthorizeScopes.push(parsed.searchParams.get("scope"));
+          const redirectUri = parsed.searchParams.get("redirect_uri");
+          const state = parsed.searchParams.get("state");
+          await fetch(`${redirectUri}?code=code_2&state=${encodeURIComponent(state)}`);
+        },
+      }),
+      0,
+    );
+
+    // 3. Default device login sends narrowed default scopes
+    assert.equal(
+      await runCli(["login", "--device", "--url", apiBase], configDir, {
+        configDir,
+        pollIntervalMs: 1,
+        sleep: async () => {},
+      }),
+      0,
+    );
+
+    // 4. Opt-in broader scope via --scope on device login
+    const broaderDeviceScope = "visitors:write account:read offline_access";
+    assert.equal(
+      await runCli(["login", "--device", "--url", apiBase, "--scope", broaderDeviceScope], configDir, {
+        configDir,
+        pollIntervalMs: 1,
+        sleep: async () => {},
+      }),
+      0,
+    );
+
+    assert.deepEqual(seenAuthorizeScopes, [DEFAULT_OAUTH_SCOPE, broaderPkceScope]);
+    assert.deepEqual(seenDeviceScopes, [DEFAULT_OAUTH_SCOPE, broaderDeviceScope]);
+  } finally {
+    console.log = origLog;
+    await new Promise((resolve) => server.close(resolve));
     await rm(configDir, { recursive: true, force: true });
   }
 });
