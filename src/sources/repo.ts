@@ -4,6 +4,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { detectRepoStructure } from "./detect.js";
 import {
+  ACTION_COMPONENT,
   cleanMdxBody,
   extractAstroPage,
   extractHeadMetadata,
@@ -11,6 +12,7 @@ import {
   extractNextJsxPage,
   extractNextMetadata,
   extractSveltePage,
+  extractStaticValues,
   parseLocalImports,
 } from "./jsx.js";
 import { extractOpenApiSources, type OpenApiSourceOptions } from "./openapi.js";
@@ -239,6 +241,65 @@ function resolveLocalModuleFile(
   return null;
 }
 
+/** The name a local binding is exported under: "default" for a default import, `A` for `{ A as B }`. */
+function importedName(source: string, local: string): string {
+  for (const m of source.matchAll(/\bimport\s+(?!type\b)([\s\S]*?)\s+from\s+["'][^"']+["']/g)) {
+    const clause = m[1].trim();
+    const brace = clause.indexOf("{");
+    const head = (brace === -1 ? clause : clause.slice(0, brace)).replace(/,\s*$/, "").trim();
+    if (head === local) return "default";
+    if (brace === -1) continue;
+    for (const part of clause.slice(brace + 1, clause.indexOf("}", brace)).split(",")) {
+      const [name, alias] = part.trim().split(/\s+as\s+/);
+      if ((alias ?? name)?.trim() === local) return name.trim() === "default" ? "default" : name.trim();
+    }
+  }
+  return local;
+}
+
+/**
+ * Reads an imported constant's text (`import { SITE } from "@/lib/site"` then `{SITE.name}`) from the module it
+ * comes from, so the sentence around it isn't left with a gap.
+ */
+function makeValueResolver(options: {
+  currentFile: string;
+  source: string;
+  rootDir: string;
+  appRoot: string;
+  fileCache: Map<string, string | null>;
+  tsconfigCache: Map<string, TsconfigPaths | null>;
+  collectedHashes: Record<string, string>;
+}): (valuePath: string) => string | undefined {
+  const imports = parseLocalImports(options.source);
+  const valuesByFile = new Map<string, Record<string, string>>();
+  return (valuePath: string): string | undefined => {
+    const root = valuePath.match(/^[A-Za-z_$][\w$]*/)?.[0];
+    const spec = root ? imports[root] : undefined;
+    if (!root || !spec) return undefined;
+    const file = resolveLocalModuleFile(spec, options.currentFile, options.rootDir, options.appRoot, options.tsconfigCache);
+    if (!file) return undefined;
+    let text = options.fileCache.get(file);
+    if (text === undefined) {
+      try {
+        text = readFileSync(file, "utf8");
+      } catch {
+        text = null;
+      }
+      options.fileCache.set(file, text);
+    }
+    if (!text) return undefined;
+    let values = valuesByFile.get(file);
+    if (!values) {
+      values = extractStaticValues(text);
+      valuesByFile.set(file, values);
+    }
+    const value = values[valuePath] ?? values[`default${valuePath.slice(root.length)}`];
+    // The page now reads this module, so a change to it is a change to the page.
+    if (value !== undefined) options.collectedHashes[path.relative(options.rootDir, file).replace(/\\/g, "/")] = sha256(text);
+    return value;
+  };
+}
+
 function makeComponentResolver(options: {
   currentFile: string;
   source: string;
@@ -301,21 +362,28 @@ function makeComponentResolver(options: {
       tsconfigCache: options.tsconfigCache,
       collectedHashes: options.collectedHashes,
     });
+    const nestedValues = makeValueResolver({ ...options, currentFile: targetFile, source: raw });
 
     const ext = path.extname(targetFile).toLowerCase();
     let markdown = "";
     if (ext === ".astro") {
-      markdown = extractAstroPage(raw, { resolveComponent: nestedResolver }).markdown;
+      markdown = extractAstroPage(raw, { resolveComponent: nestedResolver, resolveValue: nestedValues }).markdown;
     } else if (ext === ".svelte") {
-      markdown = extractSveltePage(raw, { resolveComponent: nestedResolver }).markdown;
+      markdown = extractSveltePage(raw, { resolveComponent: nestedResolver, resolveValue: nestedValues }).markdown;
     } else if (ext === ".mdx") {
       markdown = cleanMdxBody(stripFrontmatter(raw).body);
     } else {
-      markdown = extractNextJsxPage(raw, { resolveComponent: nestedResolver }).markdown;
+      // Only the imported component: `{ Nav }` from a file that also holds a whole page renders the nav alone.
+      const extracted = extractNextJsxPage(raw, {
+        resolveComponent: nestedResolver,
+        resolveValue: nestedValues,
+        component: importedName(options.source, tagName),
+      });
+      markdown = extracted.action ? ACTION_COMPONENT : extracted.markdown;
     }
 
     const trimmed = markdown.trim() || undefined;
-    if (trimmed) {
+    if (trimmed && trimmed !== ACTION_COMPONENT) {
       const relRef = path.relative(options.rootDir, targetFile).replace(/\\/g, "/");
       options.collectedHashes[relRef] = sha256(raw);
     }
@@ -645,6 +713,8 @@ export async function extractRepoSources(options: {
       const ext = path.extname(file).toLowerCase();
       const relRef = path.relative(options.rootDir, file).replace(/\\/g, "/");
       const collectedHashes: Record<string, string> = { [relRef]: sha256(raw) };
+      const valuesFor = (currentFile: string, source: string) =>
+        makeValueResolver({ currentFile, source, rootDir: options.rootDir, appRoot, fileCache, tsconfigCache, collectedHashes });
 
       let title: string | undefined;
       let noindex = false;
@@ -666,7 +736,7 @@ export async function extractRepoSources(options: {
           tsconfigCache,
           collectedHashes,
         });
-        const extracted = extractNextJsxPage(raw, { resolveComponent });
+        const extracted = extractNextJsxPage(raw, { resolveComponent, resolveValue: valuesFor(file, raw) });
         title = extracted.title || (kind === "vite-spa" ? viteIndexMeta.title : undefined);
         noindex = Boolean(extracted.noindex || (kind === "vite-spa" && viteIndexMeta.noindex));
         markdown = extracted.markdown;
@@ -685,7 +755,7 @@ export async function extractRepoSources(options: {
           tsconfigCache,
           collectedHashes,
         });
-        const extracted = extractAstroPage(raw, { resolveComponent });
+        const extracted = extractAstroPage(raw, { resolveComponent, resolveValue: valuesFor(file, raw) });
         title = extracted.title;
         noindex = Boolean(extracted.noindex);
         markdown = extracted.markdown;
@@ -701,7 +771,7 @@ export async function extractRepoSources(options: {
           tsconfigCache,
           collectedHashes,
         });
-        const extracted = extractSveltePage(raw, { resolveComponent });
+        const extracted = extractSveltePage(raw, { resolveComponent, resolveValue: valuesFor(file, raw) });
         title = extracted.title;
         noindex = Boolean(extracted.noindex);
         markdown = extracted.markdown;

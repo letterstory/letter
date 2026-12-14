@@ -1,3 +1,4 @@
+import { isChromeElement, isLinkOnlyLine } from "./chrome.js";
 import { sha256, type SourceDocument } from "./repo.js";
 
 const BLOCKED_HOST_PATTERNS = [
@@ -69,15 +70,23 @@ function isHiddenTag(attrs: string): boolean {
   return false;
 }
 
-/** Drops elements a reader never sees or hears (`hidden`, `aria-hidden="true"`), with everything inside them. */
-function stripHiddenElements(html: string): string {
+/**
+ * Drops elements a reader never sees or hears (`hidden`, `aria-hidden="true"`) and interface that isn't
+ * content (navigation, footers, buttons, forms, dialogs, tab strips, cookie banners: see chrome.ts), with
+ * everything inside them.
+ */
+function stripNonContentElements(html: string): string {
   const openTag = /<([a-z][\w-]*)(\s(?:"[^"]*"|'[^']*'|[^"'>])*)?>/gi;
   let out = html;
   let m: RegExpExecArray | null;
   while ((m = openTag.exec(out)) !== null) {
-    if (!m[2] || !isHiddenTag(m[2])) continue;
     const tag = m[1].toLowerCase();
+    const attrs = m[2] ?? "";
+    const hidden = attrs !== "" && isHiddenTag(attrs);
+    // A <header> is chrome unless it holds the page's h1, which needs its inner markup: decided below.
+    if (!hidden && tag !== "header" && !isChromeElement(tag, attrs)) continue;
     let end = m.index + m[0].length;
+    let innerEnd = end;
     if (!VOID_TAGS.has(tag) && !m[0].endsWith("/>")) {
       const nested = new RegExp(`<(/?)${tag}(?=[\\s/>])[^>]*>`, "gi");
       nested.lastIndex = end;
@@ -87,37 +96,74 @@ function stripHiddenElements(html: string): string {
         if (!t[1] && t[0].endsWith("/>")) continue;
         depth += t[1] ? -1 : 1;
         if (depth === 0) {
+          innerEnd = t.index;
           end = t.index + t[0].length;
           break;
         }
       }
     }
+    if (!hidden && !isChromeElement(tag, attrs, out.slice(m.index + m[0].length, innerEnd))) continue;
     out = out.slice(0, m.index) + out.slice(end);
     openTag.lastIndex = m.index;
   }
   return out;
 }
 
+/** Elements that start a new line of text, so a card's label and the next card's never run together. */
+const BLOCK_BREAK =
+  /<\/?(?:div|section|article|aside|header|main|figure|figcaption|blockquote|table|thead|tbody|tfoot|tr|dl|dt|dd|ul|ol|details|summary|address|hgroup)\b[^>]*>/gi;
+const LINK_OPEN = "\u0001";
+const LINK_CLOSE = "\u0002";
+
+/** Drops lines that are only short link labels (a link bar, a row of calls to action), then unmarks links. */
+function dropLinkOnlyLines(text: string): string {
+  return text
+    .split("\n")
+    .filter((line) => {
+      if (!line.includes(LINK_OPEN)) return true;
+      const segments: Array<{ text: string; link: boolean }> = [];
+      for (const part of line.split(LINK_OPEN)) {
+        const close = part.indexOf(LINK_CLOSE);
+        if (close === -1) segments.push({ text: part, link: false });
+        else {
+          segments.push({ text: part.slice(0, close), link: true });
+          segments.push({ text: part.slice(close + 1), link: false });
+        }
+      }
+      return !isLinkOnlyLine(segments);
+    })
+    .join("\n")
+    .replace(/[\u0001\u0002]/g, "");
+}
+
 function htmlPageToMarkdown(html: string, title: string): string {
-  html = stripHiddenElements(html.replace(/<!--[\s\S]*?-->|<(script|style|template)\b[^>]*>[\s\S]*?<\/\1>/gi, ""));
+  html = stripNonContentElements(html.replace(/<!--[\s\S]*?-->|<(script|style|template|noscript|svg)\b[^>]*>[\s\S]*?<\/\1>/gi, ""));
   const mainMatch = html.match(/<main[^>]*>([\s\S]*?)<\/main>/i) ?? html.match(/<article[^>]*>([\s\S]*?)<\/article>/i);
-  const body = mainMatch ? mainMatch[1] : html.replace(/^[\s\S]*?<body[^>]*>/i, "").replace(/<\/body>[\s\S]*$/i, "");
-  const stripTags = mainMatch
-    ? /<(script|style|noscript|svg|nav|footer)[^>]*>[\s\S]*?<\/\1>/gi
-    : /<(script|style|noscript|svg|nav|header|footer)[^>]*>[\s\S]*?<\/\1>/gi;
-  const stripped = body.replace(stripTags, "");
+  const stripped = mainMatch ? mainMatch[1] : html.replace(/^[\s\S]*?<body[^>]*>/i, "").replace(/<\/body>[\s\S]*$/i, "");
   const hasExplicitH1 = /<h1[^>]*>[\s\S]*?<\/h1>/i.test(stripped);
   const withMarkers = stripped
+    // A code sample stays a fenced block, its lines unbroken and never read as page text.
+    .replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_, code: string) => `\n\`\`\`\n${code.replace(/<[^>]+>/g, "").replace(/\n/g, "\u0003")}\n\`\`\`\n`)
     .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, "\n\u0000H1\u0000 $1\n")
     .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, "\n\u0000H2\u0000 $1\n")
     .replace(/<h3[^>]*>([\s\S]*?)<\/h3>/gi, "\n\u0000H3\u0000 $1\n")
     .replace(/<h4[^>]*>([\s\S]*?)<\/h4>/gi, "\n\u0000H4\u0000 $1\n")
-    .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, "- $1\n")
+    .replace(/<a\b[^>]*>([\s\S]*?)<\/a>/gi, `${LINK_OPEN}$1${LINK_CLOSE}`)
+    .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, "\n- $1\n")
     .replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, "\n$1\n")
     .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/t[dh]>\s*(?=<t[dh]\b)/gi, " | ")
+    .replace(BLOCK_BREAK, "\n")
     .replace(/<[^>]+>/g, " ");
   let fenceLen = 0;
-  const cleaned = decodeHtmlEntities(withMarkers)
+  const cleaned = dropLinkOnlyLines(
+    decodeHtmlEntities(withMarkers)
+      .split("\n")
+      .map((line) => line.replace(/[ \t]+/g, " ").trim())
+      // A list item whose content was all interface leaves a bare bullet.
+      .filter((line) => !/^[-*]$/.test(line))
+      .join("\n"),
+  )
     .replace(/[ \t]+/g, " ")
     .split("\n")
     .map((line) => {
@@ -143,6 +189,7 @@ function htmlPageToMarkdown(html: string, title: string): string {
     })
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
+    .replace(/\u0003/g, "\n")
     .trim();
 
   return hasExplicitH1 && cleaned.startsWith("# ") ? cleaned : `# ${title}\n\n${cleaned}`;

@@ -7,6 +7,7 @@ import {
   type ResolvedAgentSiteConfig,
 } from "./config.js";
 import { detectSourceDrift, type AgentSiteManifest, type DriftReport, type ManifestPageEntry } from "./drift.js";
+import { dropRepeatedChrome } from "./sources/chrome.js";
 import { crawlPublicSite } from "./sources/crawl.js";
 import { fetchEvidenceSources } from "./sources/evidence.js";
 import { extractOpenApiSources } from "./sources/openapi.js";
@@ -414,6 +415,8 @@ export async function compileAgentSite(options: {
       fetchImpl: options.fetchImpl,
     });
   }
+  // Lines most pages share (footer, sign-up form, repeated calls to action) are kept once, not on every page.
+  primaryDocs = dropRepeatedChrome(primaryDocs);
 
   const overrides = await loadCuratedOverrides({
     rootDir,
