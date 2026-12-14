@@ -17,8 +17,8 @@ import {
   resolveConfig,
   sanitizeSvg,
 } from "../dist/index.js";
-import { analyzeBrand, resolveVars } from "../dist/sources/brand.js";
-import { previewClaimLink } from "../lib/cli.mjs";
+import { analyzeBrand, closestGoogleFont, resolveVars, siteNameFromHtml } from "../dist/sources/brand.js";
+import { previewClaimLink, runCli } from "../lib/cli.mjs";
 
 /** Replays a saved homepage, its stylesheets and the Google Fonts checks (test/fixtures/brand/*.json.gz). */
 function fixtureFetch(name) {
@@ -42,7 +42,8 @@ test("brand kit: letter.dev resolves the dark theme its script sets, its Google 
   assert.equal(kit.fonts.heading.weight, 400);
   assert.match(kit.fonts.heading.src, /^https:\/\/fonts\.googleapis\.com\/css2\?family=Ibarra\+Real\+Nova/);
   assert.equal(kit.fonts.body.family, "DM Sans");
-  assert.deepEqual(kit.logo, { src: "https://letter.dev/letter-logo-night-bar.png" });
+  // The top bar's own logo, not the one in the hidden sticky bar that appears on scroll.
+  assert.deepEqual(kit.logo, { src: "https://letter.dev/letter-logo-night.svg" });
   assert.deepEqual(kit.cta, { text: "Get started", href: "https://app.letterstory.com/crossing/agentsite" });
   assert.equal(kit.colors.button.radius, "999px");
 });
@@ -75,6 +76,112 @@ test("brand kit: flox.dev reads a gradient button as its first colour", async ()
   assert.equal(kit.colors.button.bg, "#aa76ff");
   assert.equal(kit.fonts.heading.family, "Geist");
   assert.equal(kit.cta.text, "Get started for free");
+});
+
+test("brand kit: the top bar is the first header or nav, not a <header> further down the page", async () => {
+  // supabase.com and cal.com put their logo in a <nav>, and have <header>s inside sections far below it.
+  const supabase = await extractBrandKit(fixtureFetch("supabase.com"));
+  assert.ok(supabase.logo && "svg" in supabase.logo && supabase.logo.svg.length > 1000);
+  assert.deepEqual(supabase.nav.map((n) => n.text), ["Pricing", "Docs", "Blog"]);
+  const cal = await extractBrandKit(fixtureFetch("cal.com"));
+  assert.ok(cal.logo, "cal.com logo");
+  // extend.ai's first <nav> is its closed mobile menu (aria-hidden, inside lg:hidden): the bar is the next one.
+  const extend = await extractBrandKit(fixtureFetch("extend.ai"));
+  assert.ok(extend.logo && "svg" in extend.logo, "extend.ai logo");
+  assert.ok(extend.nav.some((n) => n.text === "Customers"));
+});
+
+test("brand kit: a rule scoped to another component doesn't hide the logo", async () => {
+  // posthog.com's logo sits in a role=menubar bar, and its CSS has `.vac-trip-search .vac-date-trigger svg
+  // { display: none }`, which only applies inside a date picker.
+  const kit = await extractBrandKit(fixtureFetch("posthog.com"));
+  assert.ok(kit.logo && "svg" in kit.logo, "posthog logo");
+  assert.match(kit.logo.svg, /viewBox="0 0 52 28"/); // the desktop mark, not the hidden mobile wordmark
+  // Their self-hosted font: the upright regular file for text and the bold one for headings, never the italic.
+  assert.equal(kit.fonts.body.family, "RoundHog");
+  assert.doesNotMatch(kit.fonts.body.src, /Italic/);
+  assert.match(kit.fonts.heading.src, /RoundHog-Bold-/);
+  const page = pageWith({ kit: finalizeKit(kit) });
+  assert.match(page, /RoundHog-Bold-[^)]*\);font-weight:501 1000/);
+});
+
+test("brand kit: :host rules (shadow DOM only) don't override the body's font", async () => {
+  // paradedb.com: body.__className_… { font-family: Inter } and later `:host,html { font-family: var(--default-font-family…) }`.
+  const kit = await extractBrandKit(fixtureFetch("paradedb.com"));
+  assert.equal(kit.fonts.body.family, "Inter");
+  assert.equal(kit.fonts.heading.family, "Inter");
+});
+
+test("brand kit: a strong hero colour over a plain page becomes the hero band", async () => {
+  const parade = await extractBrandKit(fixtureFetch("paradedb.com"));
+  assert.equal(parade.colors.bg, "#ffffff");
+  assert.deepEqual(parade.colors.hero, { bg: "#4f39f6", ink: "#ffffff" });
+  // osohq.com paints its hero with a dark background image under white text: the band takes their brand indigo,
+  // and their yellow CTA still wins for the button.
+  const oso = await extractBrandKit(fixtureFetch("osohq.com"));
+  assert.deepEqual(oso.colors.hero, { bg: "#392396", ink: "#ffffff" });
+  assert.equal(oso.colors.button.bg, "#ffd803");
+  // Plain heroes get no band.
+  for (const name of ["linear.app", "flox.dev", "supabase.com", "letter.dev"]) {
+    assert.equal((await extractBrandKit(fixtureFetch(name))).colors.hero, undefined, name);
+  }
+  const page = pageWith({ kit: finalizeKit(parade) });
+  assert.match(page, /\.band\{--bg:#4f39f6;--ink:#ffffff/);
+  assert.match(page, /<div class="band"><div class="wrap hero">/);
+  assert.deepEqual(applyBrandOverride(parade, { colors: { hero: null } }).colors.hero, undefined);
+});
+
+test("brand kit: a font the page can't load falls back to the closest Google Font, not the system font", async () => {
+  // runlayer.com self-hosts khTeka without CORS; clueso.io's Nohemi isn't on Google Fonts.
+  const run = await extractBrandKit(fixtureFetch("runlayer.com"));
+  assert.equal(run.fonts.heading.like, "khTeka");
+  assert.equal(run.fonts.heading.family, "Inter");
+  assert.match(run.fonts.heading.src, /^https:\/\/fonts\.googleapis\.com\/css2\?family=Inter/);
+  const clueso = await extractBrandKit(fixtureFetch("clueso.io"));
+  assert.equal(clueso.fonts.heading.like, "Nohemi");
+  assert.equal(clueso.fonts.heading.family, "Plus Jakarta Sans");
+  const page = pageWith({ kit: finalizeKit(run) });
+  assert.match(page, /--head:"khTeka","Inter"/);
+  assert.equal(closestGoogleFont("Tiempos Headline"), "Source Serif 4");
+  assert.equal(closestGoogleFont("Berkeley Mono"), "JetBrains Mono");
+  assert.equal(closestGoogleFont("Acme Display", "serif"), "Source Serif 4");
+  assert.equal(closestGoogleFont("Circular Std"), "Plus Jakarta Sans");
+  assert.equal(closestGoogleFont("Neue Haas Grotesk"), "Inter");
+});
+
+test("site name: og:site_name, else the title's brand, else the logo alt, never the bare domain", async () => {
+  const names = {};
+  for (const name of ["osohq.com", "paradedb.com", "cal.com", "linear.app", "letter.dev", "runlayer.com", "posthog.com"]) {
+    const saved = JSON.parse(gunzipSync(readFileSync(new URL(`./fixtures/brand/${name}.json.gz`, import.meta.url))).toString("utf8"));
+    const home = Object.values(saved).find((r) => r.status === 200);
+    names[name] = siteNameFromHtml(home.body, home.url);
+  }
+  assert.deepEqual(names, {
+    "osohq.com": "Oso",
+    "paradedb.com": "ParadeDB",
+    "cal.com": "Cal.com",
+    "linear.app": "Linear",
+    "letter.dev": "Letter",
+    "runlayer.com": "Runlayer",
+    "posthog.com": "PostHog",
+  });
+  assert.equal(siteNameFromHtml("<title>Home</title>", "https://acme.com"), "Acme");
+  assert.equal(siteNameFromHtml('<meta property="og:site_name" content="Acme Cloud">', "https://acme.com"), "Acme Cloud");
+});
+
+test("init https://… writes the company's name, not the domain", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-name-"));
+  try {
+    const html = "<!doctype html><html><head><title>AI Agent Security &amp; Control | Oso for Agents</title></head><body></body></html>";
+    const code = await runCli(["init", "https://osohq.com"], dir, {
+      nonInteractive: true,
+      fetchImpl: async () => new Response(html, { status: 200, headers: { "content-type": "text/html" } }),
+    });
+    assert.equal(code, 0);
+    assert.match(await readFile(path.join(dir, "letter.config.mjs"), "utf8"), /name: "Oso",/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("brand kit: an unreachable site gets the default kit", async () => {
@@ -286,4 +393,58 @@ test("brand kit: a next-themes site that defaults to dark is read dark, and one 
   assert.equal(dark.kit.colors.bg, "#000000");
   const system = analyzeBrand({ url: "https://acme.com", html: page('"class","theme","system",null,["light","dark"],null,true,true'), css });
   assert.equal(system.kit.colors.bg, "#fdfdfd");
+});
+
+test("hero band and font fallback names can't break out of the page's CSS", () => {
+  const kit = structuredClone(DEFAULT_BRAND_KIT);
+  kit.colors.hero = { bg: "red;}</style><script>alert(1)</script>", ink: "#fff" };
+  kit.fonts.heading = { family: "Inter", like: 'x";}</style><script>alert(1)</script>' };
+  const page = pageWith({ kit: finalizeKit(kit) });
+  assert.ok(!page.includes("<script>alert(1)"));
+});
+
+test("brand analysis stays fast on a 4MB page with thousands of scripts and hidden bars", () => {
+  const parts = ["<!doctype html><html><head></head><body>"];
+  for (let i = 0; i < 20000; i++) parts.push(`<script>var a=${i};</script><nav class="hide" aria-hidden="true">${"x".repeat(200)}</nav>`);
+  parts.push(`<header>${"z".repeat(300)}`);
+  for (let i = 0; i < 200; i++) parts.push(`<a href="/"><img src="/l${i}.png" class="hidden-logo"></a>`);
+  parts.push("</header>");
+  while (parts.join("").length < 4_000_000) parts.push("<p>filler filler filler filler filler</p>".repeat(1000));
+  parts.push("<h1>Hello</h1></body></html>");
+  const t = performance.now();
+  analyzeBrand({ url: "https://acme.example/", html: parts.join(""), css: ".hide{display:none}.hidden-logo{display:none}" });
+  assert.ok(performance.now() - t < 3000, `took ${Math.round(performance.now() - t)}ms`);
+});
+
+test("hero band: a button or accent the same colour as the hero takes the hero's ink", () => {
+  const kit = structuredClone(DEFAULT_BRAND_KIT);
+  kit.colors = { bg: "#ffffff", ink: "#111111", accent: "#4f46e5", hero: { bg: "#4f46e5", ink: "#ffffff" }, button: { bg: "#4f46e5", ink: "#ffffff", radius: "8px" } };
+  const page = pageWith({ kit: finalizeKit(kit) });
+  assert.match(page, /\.band\{[^}]*--btn:#ffffff;--btn-ink:#4f46e5;--acc:#ffffff;/);
+  // A yellow button on a purple hero keeps its own colour.
+  kit.colors.button.bg = "#ffd803";
+  kit.colors.button.ink = "#111111";
+  assert.doesNotMatch(pageWith({ kit: finalizeKit(kit) }), /\.band\{[^}]*--btn:/);
+});
+
+test("site name: no taglines, junk titles or control characters", () => {
+  const n = (html, url = "https://acme.com") => siteNameFromHtml(html, url);
+  assert.equal(n(`<meta property="og:site_name" content="Joe's Shop">`), "Joe's Shop");
+  assert.equal(n("<title>Build faster - The platform for teams</title>"), "Acme");
+  assert.equal(n("<title>Reverse ETL | Census</title>", "https://getcensus.com"), "Census");
+  for (const t of ["Welcome to nginx!", "Loading…", "Untitled Document", "403 Forbidden"]) assert.equal(n(`<title>${t}</title>`), "Acme", t);
+  assert.equal(n('<meta property="og:site_name" content="\u001b]0;pwn\u0007Acme‮">'), "]0;pwnAcme");
+});
+
+test("init refuses an existing config before fetching anything", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-name-"));
+  try {
+    await writeFile(path.join(dir, "letter.config.mjs"), "export default {};\n");
+    let fetched = 0;
+    const code = await runCli(["init", "https://acme.com"], dir, { nonInteractive: true, fetchImpl: async () => (fetched++, new Response("")) });
+    assert.equal(code, 1);
+    assert.equal(fetched, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

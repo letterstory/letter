@@ -1,3 +1,4 @@
+import { isChromeElement, isLinkOnlyLine } from "./chrome.js";
 import { sha256, type SourceDocument } from "./repo.js";
 
 const BLOCKED_HOST_PATTERNS = [
@@ -69,55 +70,121 @@ function isHiddenTag(attrs: string): boolean {
   return false;
 }
 
-/** Drops elements a reader never sees or hears (`hidden`, `aria-hidden="true"`), with everything inside them. */
-function stripHiddenElements(html: string): string {
-  const openTag = /<([a-z][\w-]*)(\s(?:"[^"]*"|'[^']*'|[^"'>])*)?>/gi;
-  let out = html;
+/**
+ * Drops elements a reader never sees or hears (`hidden`, `aria-hidden="true"`) and interface that isn't
+ * content (navigation, footers, buttons, forms, dialogs, tab strips, cookie banners: see chrome.ts), with
+ * everything inside them.
+ */
+function stripNonContentElements(html: string): string {
+  // One pass over the tags with an open-element stack; the ranges to drop are spliced out once at the end, so the
+  // cost stays linear on pages with thousands of buttons or options.
+  const tagRe = /<(\/?)([a-z][\w-]*)(\s(?:"[^"]*"|'[^']*'|[^"'>])*)?>/gi;
+  interface Open {
+    tag: string;
+    attrs: string;
+    start: number;
+    openEnd: number;
+    /** Dropped whole when it closes: hidden, or chrome (a <header> is decided from its inner markup). */
+    candidate: boolean;
+  }
+  const stack: Open[] = [];
+  const ranges: Array<[number, number]> = [];
+  // An element that never closes drops only its opening tag: nothing after it is known to be inside it.
+  const dropOpenTagOnly = (o: Open) => {
+    if (o.candidate) ranges.push([o.start, o.openEnd]);
+  };
   let m: RegExpExecArray | null;
-  while ((m = openTag.exec(out)) !== null) {
-    if (!m[2] || !isHiddenTag(m[2])) continue;
-    const tag = m[1].toLowerCase();
-    let end = m.index + m[0].length;
-    if (!VOID_TAGS.has(tag) && !m[0].endsWith("/>")) {
-      const nested = new RegExp(`<(/?)${tag}(?=[\\s/>])[^>]*>`, "gi");
-      nested.lastIndex = end;
-      let depth = 1;
-      let t: RegExpExecArray | null;
-      while ((t = nested.exec(out)) !== null) {
-        if (!t[1] && t[0].endsWith("/>")) continue;
-        depth += t[1] ? -1 : 1;
-        if (depth === 0) {
-          end = t.index + t[0].length;
-          break;
+  while ((m = tagRe.exec(html)) !== null) {
+    const tag = m[2].toLowerCase();
+    const attrs = m[3] ?? "";
+    if (m[1]) {
+      let i = stack.length - 1;
+      while (i >= 0 && stack[i].tag !== tag) i--;
+      if (i < 0) continue;
+      for (let j = stack.length - 1; j > i; j--) dropOpenTagOnly(stack[j]);
+      const o = stack[i];
+      stack.length = i;
+      if (!o.candidate) continue;
+      const hidden = o.attrs !== "" && isHiddenTag(o.attrs);
+      if (hidden || isChromeElement(o.tag, o.attrs, html.slice(o.openEnd, m.index))) ranges.push([o.start, m.index + m[0].length]);
+      continue;
+    }
+    const hidden = attrs !== "" && isHiddenTag(attrs);
+    const candidate = hidden || tag === "header" || isChromeElement(tag, attrs);
+    if (VOID_TAGS.has(tag) || m[0].endsWith("/>")) {
+      if (hidden || (candidate && isChromeElement(tag, attrs))) ranges.push([m.index, m.index + m[0].length]);
+      continue;
+    }
+    stack.push({ tag, attrs, start: m.index, openEnd: m.index + m[0].length, candidate });
+  }
+  for (const o of stack) dropOpenTagOnly(o);
+  if (ranges.length === 0) return html;
+  ranges.sort((a, b) => a[0] - b[0]);
+  let out = "";
+  let at = 0;
+  for (const [a, b] of ranges) {
+    if (b <= at) continue;
+    if (a > at) out += html.slice(at, a);
+    at = Math.max(at, b);
+  }
+  return out + html.slice(at);
+}
+
+/** Elements that start a new line of text, so a card's label and the next card's never run together. */
+const BLOCK_BREAK =
+  /<\/?(?:div|section|article|aside|header|main|figure|figcaption|blockquote|table|thead|tbody|tfoot|tr|dl|dt|dd|ul|ol|details|summary|address|hgroup)\b[^>]*>/gi;
+const LINK_OPEN = "\u0001";
+const LINK_CLOSE = "\u0002";
+
+/** Drops lines that are only short link labels (a link bar, a row of calls to action), then unmarks links. */
+function dropLinkOnlyLines(text: string): string {
+  return text
+    .split("\n")
+    .filter((line) => {
+      if (!line.includes(LINK_OPEN)) return true;
+      const segments: Array<{ text: string; link: boolean }> = [];
+      for (const part of line.split(LINK_OPEN)) {
+        const close = part.indexOf(LINK_CLOSE);
+        if (close === -1) segments.push({ text: part, link: false });
+        else {
+          segments.push({ text: part.slice(0, close), link: true });
+          segments.push({ text: part.slice(close + 1), link: false });
         }
       }
-    }
-    out = out.slice(0, m.index) + out.slice(end);
-    openTag.lastIndex = m.index;
-  }
-  return out;
+      return !isLinkOnlyLine(segments);
+    })
+    .join("\n")
+    .replace(/[\u0001\u0002]/g, "");
 }
 
 function htmlPageToMarkdown(html: string, title: string): string {
-  html = stripHiddenElements(html.replace(/<!--[\s\S]*?-->|<(script|style|template)\b[^>]*>[\s\S]*?<\/\1>/gi, ""));
+  html = stripNonContentElements(html.replace(/<!--[\s\S]*?-->|<(script|style|template|noscript|svg)\b[^>]*>[\s\S]*?<\/\1>/gi, ""));
   const mainMatch = html.match(/<main[^>]*>([\s\S]*?)<\/main>/i) ?? html.match(/<article[^>]*>([\s\S]*?)<\/article>/i);
-  const body = mainMatch ? mainMatch[1] : html.replace(/^[\s\S]*?<body[^>]*>/i, "").replace(/<\/body>[\s\S]*$/i, "");
-  const stripTags = mainMatch
-    ? /<(script|style|noscript|svg|nav|footer)[^>]*>[\s\S]*?<\/\1>/gi
-    : /<(script|style|noscript|svg|nav|header|footer)[^>]*>[\s\S]*?<\/\1>/gi;
-  const stripped = body.replace(stripTags, "");
+  const stripped = mainMatch ? mainMatch[1] : html.replace(/^[\s\S]*?<body[^>]*>/i, "").replace(/<\/body>[\s\S]*$/i, "");
   const hasExplicitH1 = /<h1[^>]*>[\s\S]*?<\/h1>/i.test(stripped);
   const withMarkers = stripped
+    // A code sample stays a fenced block, its lines unbroken and never read as page text.
+    .replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_, code: string) => `\n\`\`\`\n${code.replace(/<[^>]+>/g, "").replace(/\n/g, "\u0003")}\n\`\`\`\n`)
     .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, "\n\u0000H1\u0000 $1\n")
     .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, "\n\u0000H2\u0000 $1\n")
     .replace(/<h3[^>]*>([\s\S]*?)<\/h3>/gi, "\n\u0000H3\u0000 $1\n")
     .replace(/<h4[^>]*>([\s\S]*?)<\/h4>/gi, "\n\u0000H4\u0000 $1\n")
-    .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, "- $1\n")
+    .replace(/<a\b[^>]*>([\s\S]*?)<\/a>/gi, `${LINK_OPEN}$1${LINK_CLOSE}`)
+    .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, "\n- $1\n")
     .replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, "\n$1\n")
     .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/t[dh]>\s*(?=<t[dh]\b)/gi, " | ")
+    .replace(BLOCK_BREAK, "\n")
     .replace(/<[^>]+>/g, " ");
   let fenceLen = 0;
-  const cleaned = decodeHtmlEntities(withMarkers)
+  const cleaned = dropLinkOnlyLines(
+    decodeHtmlEntities(withMarkers)
+      .split("\n")
+      .map((line) => line.replace(/[ \t]+/g, " ").trim())
+      // A list item whose content was all interface leaves a bare bullet.
+      .filter((line) => !/^[-*]$/.test(line))
+      .join("\n"),
+  )
     .replace(/[ \t]+/g, " ")
     .split("\n")
     .map((line) => {
@@ -143,6 +210,7 @@ function htmlPageToMarkdown(html: string, title: string): string {
     })
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
+    .replace(/\u0003/g, "\n")
     .trim();
 
   return hasExplicitH1 && cleaned.startsWith("# ") ? cleaned : `# ${title}\n\n${cleaned}`;
@@ -206,10 +274,12 @@ function extractSitemapLocs(xml: string): string[] {
   return locs;
 }
 
+/** Sitemap URLs on the site's host, up to `maxUrls` of those `keep` accepts (all of them when it is omitted). */
 async function discoverSitemapUrls(
   originUrl: URL,
   maxUrls: number,
   fetchFn: typeof fetch,
+  keep?: (url: string) => boolean,
 ): Promise<string[]> {
   const found: string[] = [];
   const seen = new Set<string>();
@@ -267,6 +337,7 @@ async function discoverSitemapUrls(
       const normalized = normalizeCrawlUrl(loc, base);
       if (normalized && !seen.has(normalized)) {
         seen.add(normalized);
+        if (keep && !keep(normalized)) continue;
         found.push(normalized);
       }
     }
@@ -316,6 +387,28 @@ async function fetchPublicWithSafeRedirects(
   throw new Error(`Too many redirects while crawling ${startUrl}`);
 }
 
+/** Pages people ask about most: crawled first when the page budget can't cover the whole site. */
+const KEY_PAGE = /^\/(?:pricing|plans?|about|about-us|company|security|trust|faq|faqs|docs|documentation|product|products|features|platform|customers|contact|contact-us|enterprise|integrations|careers|jobs|support|how-it-works|solutions|compare|why-[\w-]+)$/i;
+
+/**
+ * Crawl order within the page budget: the homepage, then key pages, then shallow paths before deep ones, and dated
+ * or paginated posts last. Ties keep discovery order.
+ */
+export function crawlRank(url: string): number {
+  let path: string;
+  try {
+    path = new URL(url).pathname.replace(/\/+$/, "") || "/";
+  } catch {
+    return 1e9;
+  }
+  if (path === "/") return -100;
+  const depth = path.split("/").filter(Boolean).length;
+  let score = depth * 10;
+  if (KEY_PAGE.test(path)) score -= 25;
+  if (/\/(?:19|20)\d\d\b|\/page\/\d+|\/tags?\/|\/authors?\//i.test(path)) score += 20;
+  return score;
+}
+
 export async function crawlPublicSite(options: {
   siteUrl: string;
   maxPages: number;
@@ -342,7 +435,9 @@ export async function crawlPublicSite(options: {
   }
 
   while (queue.length > 0 && docs.length < options.maxPages) {
-    const nextUrl = queue.shift()!;
+    let best = 0;
+    for (let i = 1; i < queue.length; i++) if (crawlRank(queue[i]) < crawlRank(queue[best])) best = i;
+    const nextUrl = queue.splice(best, 1)[0];
     if (visited.has(nextUrl) || !isSafePublicUrl(nextUrl)) continue;
     visited.add(nextUrl);
 
@@ -397,7 +492,8 @@ export async function crawlPublicSite(options: {
 
     if (contentType.includes("text/html")) {
       for (const link of extractInternalLinks(raw, resolvedUrl)) {
-        if (!visited.has(link) && queue.length + visited.size < options.maxPages * 3) {
+        // Links are always queued: the rank, not the order found, decides what the page budget covers.
+        if (!visited.has(link) && !queue.includes(link) && queue.length < options.maxPages * 20) {
           queue.push(link);
         }
       }
@@ -410,5 +506,82 @@ export async function crawlPublicSite(options: {
     );
   }
 
+  return docs;
+}
+
+/** `/blog/[slug]` -> a regex over URL paths. `[x]` is one segment, `[...x]` one or more, `[[...x]]` zero or more. */
+export function routePatternRegex(pattern: string): RegExp {
+  const esc = (s: string) => s.replace(/[.*+?^${}()|\\]/g, "\\$&");
+  let re = "";
+  for (const seg of pattern.split("/").filter(Boolean)) {
+    if (/^\[\[\.\.\.[^\]]+\]\]$/.test(seg)) re += "(?:/[^?#]+)?";
+    else if (/^\[\.\.\.[^\]]+\]$/.test(seg)) re += "/[^?#]+";
+    else if (/^\[[^\]]+\]$/.test(seg)) re += "/[^/?#]+";
+    else re += `/${esc(seg)}`;
+  }
+  return new RegExp(`^${re || "/"}/?$`, "i");
+}
+
+/**
+ * The pages behind a repo's dynamic routes, read from the live site: the paths the repo lists itself
+ * (`generateStaticParams`), then the site's sitemap URLs that match a pattern. A page marked noindex is skipped.
+ */
+export async function crawlDynamicRoutes(options: {
+  siteUrl: string;
+  routes: Array<{ pattern: string; paths: string[] }>;
+  skipRoutes: Set<string>;
+  maxPages: number;
+  fetchImpl?: typeof fetch;
+}): Promise<SourceDocument[]> {
+  if (options.routes.length === 0 || options.maxPages <= 0 || !isSafePublicUrl(options.siteUrl)) return [];
+  const fetchFn = options.fetchImpl ?? fetch;
+  const originUrl = new URL(options.siteUrl);
+  const regexes = options.routes.map((r) => routePatternRegex(r.pattern));
+  const routeOf = (u: string) => {
+    const p = new URL(u).pathname;
+    return p === "/" ? "/" : p.replace(/\/+$/, "");
+  };
+  const candidates: string[] = [];
+  const add = (u: string | null) => {
+    if (!u || candidates.includes(u) || options.skipRoutes.has(routeOf(u))) return;
+    candidates.push(u);
+  };
+  for (const r of options.routes) for (const p of r.paths) add(normalizeCrawlUrl(p, originUrl));
+  let sitemap: string[] = [];
+  try {
+    // Only URLs a dynamic route matches count toward the cap, so a large sitemap of other pages can't use it up.
+    const matches = (u: string) => regexes.some((re) => re.test(new URL(u).pathname));
+    sitemap = await discoverSitemapUrls(originUrl, Math.max(options.maxPages * 4, 200), fetchFn, matches);
+  } catch {
+    sitemap = [];
+  }
+  for (const u of sitemap) if (regexes.some((re) => re.test(new URL(u).pathname))) add(u);
+
+  const docs: SourceDocument[] = [];
+  for (const url of candidates) {
+    if (docs.length >= options.maxPages) break;
+    try {
+      const { res, finalUrl } = await fetchPublicWithSafeRedirects(url, originUrl.hostname, fetchFn);
+      if (!res.ok || !(res.headers.get("content-type") ?? "").includes("text/html")) continue;
+      if (/noindex/i.test(res.headers.get("x-robots-tag") ?? "")) continue;
+      const raw = await res.text();
+      const robots = raw.match(/<meta\b[^>]*\bname=["']robots["'][^>]*>/i)?.[0];
+      if (robots && /noindex/i.test(robots)) continue;
+      const route = routeOf(url);
+      if (docs.some((d) => d.route === route)) continue;
+      const title = extractHtmlTitle(raw, route);
+      docs.push({
+        route,
+        title,
+        markdown: htmlPageToMarkdown(raw, title),
+        canonicalUrl: finalUrl,
+        sourceRef: finalUrl,
+        sourceHash: sha256(raw),
+        owner: "generated",
+      });
+    } catch {
+      // One page failing to load doesn't stop the build.
+    }
+  }
   return docs;
 }

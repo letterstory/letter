@@ -4,7 +4,7 @@
  * read. The claim banner shows only when the URL hash carries a claim token (`#claim=<token>&exp=<unix seconds>`),
  * so the token is never in the page source.
  */
-import type { BrandKit } from "./sources/brand.js";
+import { contrast, parseColor, type BrandKit } from "./sources/brand.js";
 
 export interface PageEntry {
   route: string;
@@ -46,7 +46,7 @@ export function jsonForScript(value: unknown): string {
     .replace(/\u2029/g, "\\u2029");
 }
 
-const cssString = (s: string) => (s === "system-ui" ? "system-ui" : `"${s.replace(/["\\<>;{}\n\r]/g, "")}"`);
+const cssString = (s: string) => (s === "system-ui" ? "system-ui" : `"${s.replace(/["\\<>;{}\n\r\f]/g, "")}"`);
 const HEX = /^#[0-9a-f]{6}$/i;
 const cssColor = (s: string | undefined, fallback: string) => (s && HEX.test(s) ? s : fallback);
 const cssRadius = (s: string) => (/^\d{1,4}(?:\.\d+)?(px|rem|em|%)$/.test(s) ? s : "10px");
@@ -70,14 +70,20 @@ function fontCss(kit: BrandKit): { links: string; faces: string } {
   const links: string[] = [];
   const faces: string[] = [];
   const seen = new Set<string>();
-  for (const f of [kit.fonts.heading, kit.fonts.body]) {
+  const { heading, body } = kit.fonts;
+  // One family with a bold file for headings and a regular one for text: each file covers its half of the weights.
+  const split = heading.family === body.family && heading.src !== body.src && (heading.weight ?? 700) > 500;
+  for (const [f, weights] of [
+    [heading, split ? "501 1000" : "100 900"],
+    [body, split ? "1 500" : "100 900"],
+  ] as const) {
     const src = httpUrl(f.src);
     if (!src || seen.has(src)) continue;
     seen.add(src);
     if (/^https:\/\/fonts\.googleapis\.com\/css2?\?/.test(src)) links.push(`<link rel="stylesheet" href="${escapeHtml(src)}">`);
     else
       faces.push(
-        `@font-face{font-family:${cssString(f.family)};src:url(${JSON.stringify(src).replace(/[<>]/g, "")});font-weight:100 900;font-display:swap}`,
+        `@font-face{font-family:${cssString(f.family)};src:url(${JSON.stringify(src).replace(/[<>]/g, "")});font-weight:${weights};font-display:swap}`,
       );
   }
   return { links: links.join("\n"), faces: faces.join("") };
@@ -100,10 +106,27 @@ export function buildAgentSitePage(input: AgentSitePageInput): string {
   const c = kit.colors;
   const dark = kit.scheme === "dark";
   const fonts = fontCss(kit);
-  const headFamily = cssString(kit.fonts.heading.family);
-  const bodyFamily = cssString(kit.fonts.body.family);
+  // Their own family first, for visitors who have it, then the Google Font that stands in for it.
+  const stack = (f: BrandKit["fonts"]["heading"]) => (f.like ? `${cssString(f.like)},${cssString(f.family)}` : cssString(f.family));
+  const headFamily = stack(kit.fonts.heading);
+  const bodyFamily = stack(kit.fonts.body);
   const hw = Math.min(1000, Math.max(100, Math.round(kit.fonts.heading.weight ?? 700)));
   const accent = cssColor(c.accent, cssColor(c.ink, "#111111"));
+  // The site's hero colour, as a band behind the ask box. The header stays on the page colour so the logo keeps its
+  // own contrast.
+  // In the band, a button or accent that blends into the hero colour (a brand that uses one colour for both)
+  // takes the hero's ink instead, so the Ask button, focus ring and citation marks stay visible.
+  const reads = (fg: string | undefined, bg: string) => {
+    const f = fg ? parseColor(fg) : null;
+    const b = parseColor(bg);
+    return Boolean(f && b && contrast(f, b) >= 3);
+  };
+  const band = c.hero
+    ? `.band{--bg:${cssColor(c.hero.bg, "#ffffff")};--ink:${cssColor(c.hero.ink, "#111111")};--mute:color-mix(in srgb,var(--ink) 72%,var(--bg));--line:color-mix(in srgb,var(--ink) 22%,var(--bg));--soft:color-mix(in srgb,var(--ink) 8%,var(--bg));--soft2:color-mix(in srgb,var(--ink) 13%,var(--bg));` +
+      (reads(c.button.bg, c.hero.bg) ? "" : `--btn:${cssColor(c.hero.ink, "#111111")};--btn-ink:${cssColor(c.hero.bg, "#ffffff")};`) +
+      (reads(c.accent, c.hero.bg) ? "" : `--acc:${cssColor(c.hero.ink, "#111111")};`) +
+      "background:var(--bg);color:var(--ink)}"
+    : "";
 
   const logo = kit.logo
     ? "svg" in kit.logo
@@ -167,6 +190,7 @@ ${fonts.faces}
 --rc:min(var(--r),12px);--mute:color-mix(in srgb,var(--ink) 62%,var(--bg));--line:color-mix(in srgb,var(--ink) 14%,var(--bg));
 --soft:color-mix(in srgb,var(--ink) 5%,var(--bg));--soft2:color-mix(in srgb,var(--ink) 9%,var(--bg));
 --mono:"JetBrains Mono",ui-monospace,Menlo,monospace}
+${band}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:16px/1.55 var(--body),system-ui,sans-serif;overflow-x:clip}
@@ -272,14 +296,14 @@ dialog::backdrop{background:#0007}
 </div></header>
 
 <main>
-  <div class="wrap hero">
+  ${c.hero ? '<div class="band">' : ""}<div class="wrap hero">
     <h1>Ask ${escapeHtml(name)} anything.</h1>
     <div class="ask">
       <form id="askForm" autocomplete="off"><input id="q" name="q" aria-label="Your question" placeholder="Ask about ${escapeHtml(name)}" maxlength="500"><button class="btn" type="submit">Ask</button></form>
       <div class="chips" id="chips">${chips}</div>
       <div id="out" aria-live="polite"></div>
     </div>
-  </div>
+  </div>${c.hero ? "</div>" : ""}
 
   <section><div class="wrap cols">
     <div>

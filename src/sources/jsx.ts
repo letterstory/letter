@@ -3,11 +3,57 @@ export interface ExtractedPage {
   description?: string;
   noindex?: boolean;
   markdown: string;
+  /** With `component`: the component's markup is a link or a button, so what it wraps is a label. */
+  action?: boolean;
 }
 
 export interface ExtractJsxOptions {
   /** Optional resolver returning extracted Markdown for an imported component tag name. */
   resolveComponent?: (tagName: string) => string | undefined;
+  /** Optional resolver returning an imported constant's text, by the path the markup reads (`SITE.name`). */
+  resolveValue?: (path: string) => string | undefined;
+  /**
+   * Render only this export of the module (and the local components it uses), as when a page imports
+   * `{ Nav }` from a file that also holds a whole page. "default" is the default export.
+   */
+  component?: string;
+}
+
+/** Top-level declarations start at column 0 in practically every formatted module. */
+const TOP_LEVEL_DECL =
+  /^(?:export\s+default\s+(?:async\s+)?function\s*([A-Za-z_$][\w$]*)?|(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)|(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)|(?:export\s+)?(?:class|interface|type|enum)\s+([A-Za-z_$][\w$]*)|export\s+default\s+([A-Za-z_$][\w$]*)\s*;?\s*$|export\s+default\b)/gm;
+
+/**
+ * The source of one exported component and of the module's own components it renders, in module order.
+ * Null when the export isn't found, so the caller falls back to the whole module.
+ */
+export function componentSource(source: string, exportName: string): string | null {
+  const decls: Array<{ name: string | null; start: number; end: number; isDefault: boolean; alias?: string }> = [];
+  for (const m of source.matchAll(TOP_LEVEL_DECL)) {
+    const isDefault = m[0].startsWith("export default");
+    decls.push({ name: m[1] ?? m[2] ?? m[3] ?? m[4] ?? null, start: m.index!, end: source.length, isDefault, alias: m[5] });
+  }
+  for (let i = 0; i < decls.length - 1; i++) decls[i].end = decls[i + 1].start;
+  const byName = new Map(decls.filter((d) => d.name).map((d) => [d.name!, d]));
+  let root = exportName === "default" ? decls.find((d) => d.isDefault) : byName.get(exportName);
+  if (root?.alias) root = byName.get(root.alias);
+  if (!root) return null;
+  const picked = new Set([root]);
+  const queue = [root];
+  while (queue.length) {
+    const d = queue.shift()!;
+    for (const m of source.slice(d.start, d.end).matchAll(/<([A-Z][\w$]*)/g)) {
+      const local = byName.get(m[1]);
+      if (local && !picked.has(local)) {
+        picked.add(local);
+        queue.push(local);
+      }
+    }
+  }
+  return decls
+    .filter((d) => picked.has(d))
+    .map((d) => source.slice(d.start, d.end))
+    .join("\n");
 }
 
 /**
@@ -55,6 +101,8 @@ export function parseLocalImports(source: string): Record<string, string> {
   }
   return imports;
 }
+
+import { isChromeElement, isLinkOnlyLine } from "./chrome.js";
 
 const SKIP_TAGS = new Set(["script", "style", "svg", "noscript", "head", "template"]);
 const VOID_TAGS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
@@ -365,9 +413,191 @@ function normalizeInlineText(text: string): string {
   return decodeEntities(text).replace(/[ \t\r\n]+/g, " ");
 }
 
+/** What a component resolver returns for a component that is a link or a button (see `ExtractedPage.action`). */
+export const ACTION_COMPONENT = "\u0004";
+
+/** A value only the running page knows. The sentence around it is dropped rather than shown with a gap. */
+const HOLE = "\u0007";
+const LINK_OPEN = "\u0001";
+const LINK_CLOSE = "\u0002";
+
 interface RenderContext {
   vars: Record<string, string>;
   resolveComponent?: (tagName: string) => string | undefined;
+  /** An imported constant's value, by the path used in the page (`SITE.name`). */
+  resolveValue?: (path: string) => string | undefined;
+  /** False for plain HTML: an unread `{...}` is literal text there, not a runtime value. */
+  holes?: boolean;
+}
+
+/** Splits `expr` at a top-level operator (outside strings, brackets and template literals). */
+function splitTopLevelOp(expr: string, op: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let last = 0;
+  for (let i = 0; i < expr.length; i++) {
+    const ch = expr[i];
+    if (ch === '"' || ch === "'" || ch === "`") {
+      i = skipQuotedString(expr, i);
+      continue;
+    }
+    if (ch === "(" || ch === "[" || ch === "{") depth++;
+    else if (ch === ")" || ch === "]" || ch === "}") depth--;
+    else if (depth === 0 && expr.startsWith(op, i)) {
+      parts.push(expr.slice(last, i));
+      i += op.length - 1;
+      last = i + 1;
+    }
+  }
+  parts.push(expr.slice(last));
+  return parts.map((p) => p.trim());
+}
+
+/**
+ * The text a JSX expression renders when it can be read from the source alone: a string, a template literal,
+ * a constant (`PRODUCT`, `SITE.name`, `NAMES["claude"]`), or the first branch of `a ?? b`, `a || b` and
+ * `cond ? a : b` that is one. A lookup by a runtime key (`NAMES[agent]`) reads as the first value, the one the
+ * page shows by default. Undefined for anything else.
+ */
+function staticValue(expr: string, ctx: RenderContext, depth = 0): string | undefined {
+  const e = expr.trim().replace(/\s+as\s+const$/, "");
+  if (!e || depth > 4) return undefined;
+  if (e.startsWith("(") && findMatchingDelimiter(e, 0, "(", ")") === e.length - 1) return staticValue(e.slice(1, -1), ctx, depth + 1);
+  const str = unquoteJsString(e);
+  if (str !== undefined) return str;
+  if (/^-?\d+(?:\.\d+)?$/.test(e)) return e;
+  if (e.startsWith("`") && skipQuotedString(e, 0) === e.length - 1) {
+    let out = "";
+    let i = 1;
+    while (i < e.length - 1) {
+      if (e[i] === "$" && e[i + 1] === "{") {
+        const close = findMatchingDelimiter(e, i + 1, "{", "}");
+        if (close === -1) return undefined;
+        const v = staticValue(e.slice(i + 2, close), ctx, depth + 1);
+        if (v === undefined) return undefined;
+        out += v;
+        i = close + 1;
+        continue;
+      }
+      if (e[i] === "\\") {
+        out += e[i + 1] ?? "";
+        i += 2;
+        continue;
+      }
+      out += e[i++];
+    }
+    return out;
+  }
+  for (const op of ["??", "||"]) {
+    const parts = splitTopLevelOp(e, op);
+    if (parts.length > 1) {
+      for (const p of parts) {
+        const v = staticValue(p, ctx, depth + 1);
+        if (v !== undefined) return v;
+      }
+      return undefined;
+    }
+  }
+  const q = splitTopLevelOp(e, "?");
+  if (q.length === 2 && !q[1].startsWith(".")) {
+    const branches = splitTopLevelOp(q[1], ":");
+    if (branches.length === 2) return staticValue(branches[0], ctx, depth + 1) ?? staticValue(branches[1], ctx, depth + 1);
+  }
+  const path = memberPath(e);
+  if (!path) return undefined;
+  return ctx.vars[path] ?? ctx.resolveValue?.(path);
+}
+
+/** `SITE.name` → "SITE.name", `NAMES["a"]` → "NAMES.a", `NAMES[agent]` → "NAMES[]". Null for anything else. */
+function memberPath(expr: string): string | null {
+  const m = /^[A-Za-z_$][\w$]*/.exec(expr);
+  if (!m) return null;
+  let path = m[0];
+  let i = m[0].length;
+  while (i < expr.length) {
+    const dot = /^\??\.([A-Za-z_$][\w$]*)/.exec(expr.slice(i));
+    if (dot) {
+      path += `.${dot[1]}`;
+      i += dot[0].length;
+      continue;
+    }
+    if (expr[i] === "[") {
+      const close = findMatchingDelimiter(expr, i, "[", "]");
+      if (close === -1) return null;
+      const key = unquoteJsString(expr.slice(i + 1, close));
+      path += key !== undefined && /^[\w$-]+$/.test(key) ? `.${key}` : "[]";
+      i = close + 1;
+      continue;
+    }
+    return null;
+  }
+  return path;
+}
+
+/**
+ * Top-level constants a module's markup can read: strings (`const PRODUCT = "Letter"`) and objects of strings
+ * (`const SITE = { name: "Letter" }` as "SITE.name"; each object's first value also as "SITE[]").
+ * `export default { ... }` is read as "default".
+ */
+export function extractStaticValues(source: string): Record<string, string> {
+  const values: Record<string, string> = {};
+  const re = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::\s*[^=;]+?)?\s*=\s*|\bexport\s+default\s+(?=\{)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(source)) !== null) {
+    const name = m[1] ?? "default";
+    const start = re.lastIndex;
+    if (source[start] === "{") {
+      const close = findMatchingDelimiter(source, start, "{", "}");
+      if (close === -1) continue;
+      readObject(source.slice(start + 1, close), name, values, 0);
+      re.lastIndex = close + 1;
+      continue;
+    }
+    const lit = /^("[^"\n]*"|'[^'\n]*'|`[^`$\n]*`)/.exec(source.slice(start));
+    if (lit) {
+      const v = unquoteJsString(lit[1]);
+      if (v !== undefined && !(name in values)) values[name] = v;
+    }
+  }
+  return values;
+}
+
+function readObject(body: string, prefix: string, out: Record<string, string>, depth: number): void {
+  if (depth > 3) return;
+  let first: string | undefined;
+  for (const entry of splitTopLevelOp(body, ",")) {
+    const kv = /^(?:["']([^"']+)["']|([A-Za-z_$][\w$-]*))\s*:\s*([\s\S]+)$/.exec(entry);
+    if (!kv) continue;
+    const key = kv[1] ?? kv[2];
+    const raw = kv[3].trim();
+    if (raw.startsWith("{")) {
+      const close = findMatchingDelimiter(raw, 0, "{", "}");
+      if (close !== -1) readObject(raw.slice(1, close), `${prefix}.${key}`, out, depth + 1);
+      continue;
+    }
+    const v = unquoteJsString(raw.replace(/\s+as\s+const$/, ""));
+    if (v === undefined) continue;
+    out[`${prefix}.${key}`] ??= v;
+    first ??= v;
+  }
+  if (first !== undefined) out[`${prefix}[]`] ??= first;
+}
+
+/**
+ * Drops the sentences that hold a runtime value (`Paste it into {agentName}.` with no way to know the name),
+ * and the marker itself where it stood alone.
+ */
+function dropHoles(line: string): string {
+  if (!line.includes(HOLE)) return line;
+  const prefix = /^(\s*(?:#{1,6}\s+|[-*]\s+|>\s*|\d+\.\s+)?)/.exec(line)![1];
+  const body = line.slice(prefix.length);
+  if (body.replace(new RegExp(HOLE, "g"), "").trim() === "") return "";
+  const kept = body
+    .split(/(?<=[.!?])\s+/)
+    .filter((s) => !s.includes(HOLE))
+    .join(" ")
+    .trim();
+  return kept ? `${prefix}${kept}` : "";
 }
 
 /**
@@ -378,8 +608,11 @@ export function jsxFragmentToMarkdown(
   fragment: string,
   vars: Record<string, string> = {},
   resolveComponent?: (tagName: string) => string | undefined,
+  resolveValue?: (path: string) => string | undefined,
+  /** False for plain HTML, where an unread `{...}` is dropped as before rather than taking its sentence. */
+  holes = true,
 ): string {
-  const ctx: RenderContext = { vars, resolveComponent };
+  const ctx: RenderContext = { vars, resolveComponent, resolveValue, holes };
   const raw = renderNodes(fragment, 0, fragment.length, ctx);
   return cleanupMarkdown(raw);
 }
@@ -457,16 +690,11 @@ function renderNodes(src: string, start: number, end: number, ctx: RenderContext
       const expr = src.slice(i + 1, close).trim();
       if (!expr || (expr.startsWith("/*") && expr.endsWith("*/"))) {
         // JSX comment or empty expression
+      } else if (/<[A-Za-z>]/.test(expr) && !/^["'`]/.test(expr)) {
+        // Conditional or mapped JSX inside expression: extract any embedded JSX elements.
+        out += extractEmbeddedJsx(expr, ctx);
       } else {
-        const strVal = unquoteJsString(expr);
-        if (strVal !== undefined) {
-          out += strVal;
-        } else if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(expr) && expr in ctx.vars) {
-          out += ctx.vars[expr];
-        } else if (expr.includes("<")) {
-          // Conditional or mapped JSX inside expression: extract any embedded JSX elements.
-          out += extractEmbeddedJsx(expr, ctx);
-        }
+        out += staticValue(expr, ctx) ?? (ctx.holes === false ? "" : HOLE);
       }
       i = close + 1;
       continue;
@@ -499,9 +727,8 @@ function renderNodes(src: string, start: number, end: number, ctx: RenderContext
             else if (lower === "img") {
               const alt = extractStaticAttr(parsed.attrs, "alt");
               if (alt) out += alt;
-            } else if (/^[A-Z]/.test(tagName) && ctx.resolveComponent) {
-              const resolved = ctx.resolveComponent(tagName);
-              if (resolved) out += `\n\n${resolved}\n\n`;
+            } else {
+              out += renderComponent(tagName, "", ctx) ?? "";
             }
             i = parsed.end + 1;
             continue;
@@ -512,20 +739,17 @@ function renderNodes(src: string, start: number, end: number, ctx: RenderContext
           const innerEnd = closing ? closing.closeStart : end;
           const nextIdx = closing ? closing.closeEnd : end;
 
-          if (SKIP_TAGS.has(lower)) {
+          if (SKIP_TAGS.has(lower) || isChromeMarkup(tagName, parsed.attrs, src.slice(innerStart, innerEnd))) {
             i = nextIdx;
             continue;
           }
 
           const inner = renderNodes(src, innerStart, innerEnd, ctx);
-          if (/^[A-Z]/.test(tagName) && ctx.resolveComponent) {
-            const resolved = ctx.resolveComponent(tagName);
-            if (resolved) {
-              const combined = [resolved, inner.trim()].filter(Boolean).join("\n\n");
-              out += combined ? `\n\n${combined}\n\n` : "";
-              i = nextIdx;
-              continue;
-            }
+          const component = renderComponent(tagName, inner, ctx);
+          if (component !== null) {
+            out += component;
+            i = nextIdx;
+            continue;
           }
           out += formatTag(lower, parsed.attrs, inner);
           i = nextIdx;
@@ -555,6 +779,32 @@ function renderNodes(src: string, start: number, end: number, ctx: RenderContext
   return out;
 }
 
+/**
+ * What a resolved local component renders, with its children (`inner`) after it. A component whose markup
+ * is a link or a button renders its children as a link label, so a row of them reads as a link bar and is
+ * dropped. Null when the component isn't resolved (an HTML tag, a package component).
+ */
+function renderComponent(tagName: string, inner: string, ctx: RenderContext): string | null {
+  if (!/^[A-Z]/.test(tagName) || !ctx.resolveComponent) return null;
+  const resolved = ctx.resolveComponent(tagName);
+  if (!resolved) return null;
+  if (resolved === ACTION_COMPONENT) {
+    const label = inner.replace(/\s+/g, " ").trim();
+    return label ? `${LINK_OPEN}${label}${LINK_CLOSE}` : "";
+  }
+  const combined = [resolved, inner.trim()].filter(Boolean).join("\n\n");
+  return combined ? `\n\n${combined}\n\n` : "";
+}
+
+/**
+ * Interface rather than content (see chrome.ts). Only HTML elements are judged by name: a component is judged
+ * by the markup it renders when it is resolved, so `<Header title="Pricing" />` with an h1 inside stays.
+ */
+function isChromeMarkup(tagName: string, attrs: string, inner: string): boolean {
+  if (/^[A-Z]/.test(tagName) || tagName.includes(".")) return /\brole\s*=\s*["'{]/.test(attrs) && isChromeElement("div", attrs);
+  return isChromeElement(tagName, attrs, inner);
+}
+
 function extractEmbeddedJsx(expr: string, ctx: RenderContext): string {
   const parts: string[] = [];
   let i = 0;
@@ -578,24 +828,22 @@ function extractEmbeddedJsx(expr: string, ctx: RenderContext): string {
         const parsed = parseTagEnd(expr, i + openMatch[0].length);
         if (parsed) {
           if (parsed.selfClosing || VOID_TAGS.has(tagName.toLowerCase())) {
-            if (/^[A-Z]/.test(tagName) && ctx.resolveComponent) {
-              const resolved = ctx.resolveComponent(tagName);
-              if (resolved) parts.push(`\n\n${resolved}\n\n`);
-            }
+            parts.push(renderComponent(tagName, "", ctx) ?? "");
             i = parsed.end + 1;
             continue;
           }
           const closing = findMatchingCloseTag(expr, parsed.end + 1, expr.length, tagName);
+          if (closing && isChromeMarkup(tagName, parsed.attrs, expr.slice(parsed.end + 1, closing.closeStart))) {
+            i = closing.closeEnd;
+            continue;
+          }
           if (closing) {
             const inner = renderNodes(expr, parsed.end + 1, closing.closeStart, ctx);
-            if (/^[A-Z]/.test(tagName) && ctx.resolveComponent) {
-              const resolved = ctx.resolveComponent(tagName);
-              if (resolved) {
-                const combined = [resolved, inner.trim()].filter(Boolean).join("\n\n");
-                if (combined) parts.push(`\n\n${combined}\n\n`);
-                i = closing.closeEnd;
-                continue;
-              }
+            const component = renderComponent(tagName, inner, ctx);
+            if (component !== null) {
+              parts.push(component);
+              i = closing.closeEnd;
+              continue;
             }
             parts.push(formatTag(tagName.toLowerCase(), parsed.attrs, inner));
             i = closing.closeEnd;
@@ -632,7 +880,8 @@ function formatTag(lower: string, attrs: string, inner: string): string {
     return singleLine ? `\n\n> ${singleLine}\n\n` : "";
   }
   if (lower === "pre") {
-    const code = inner.trim();
+    // A code block the page fills at runtime (`<pre>{prompt}</pre>`) has nothing to show.
+    const code = inner.trim() === HOLE ? "" : inner.trim();
     return code ? `\n\n\`\`\`\n${code}\n\`\`\`\n\n` : "";
   }
   if (lower === "code") {
@@ -644,12 +893,13 @@ function formatTag(lower: string, attrs: string, inner: string): string {
   if (lower === "em" || lower === "i") {
     return singleLine ? `*${singleLine}*` : "";
   }
-  if (lower === "a") {
+  // <a>, and link components (`<Link href="/pricing">`), marked so a line of nothing but links can be dropped.
+  if (lower === "a" || (/link$/.test(lower) && /\bhref\s*=/.test(attrs))) {
     const href = extractStaticAttr(attrs, "href");
-    if (singleLine && href && !href.startsWith("javascript:")) {
-      return `[${singleLine}](${href})`;
-    }
-    return inner;
+    if (!singleLine) return inner;
+    if (inner.includes("\n")) return inner;
+    if (href && !href.startsWith("javascript:")) return `${LINK_OPEN}[${singleLine}](${href})${LINK_CLOSE}`;
+    return `${LINK_OPEN}${singleLine}${LINK_CLOSE}`;
   }
   if (lower === "ul" || lower === "ol") {
     return `\n\n${inner.trim()}\n\n`;
@@ -663,9 +913,27 @@ function formatTag(lower: string, attrs: string, inner: string): string {
   return inner;
 }
 
+function linkOnly(line: string): boolean {
+  if (!line.includes(LINK_OPEN)) return false;
+  const segments: Array<{ text: string; link: boolean }> = [];
+  for (const part of line.split(LINK_OPEN)) {
+    const close = part.indexOf(LINK_CLOSE);
+    if (close === -1) segments.push({ text: part, link: false });
+    else {
+      segments.push({ text: part.slice(0, close).replace(/^\[([^\]]*)\]\([^)]*\)$/, "$1"), link: true });
+      segments.push({ text: part.slice(close + 1), link: false });
+    }
+  }
+  return isLinkOnlyLine(segments);
+}
+
 function cleanupMarkdown(raw: string): string {
   return raw
     .split("\n")
+    .map(dropHoles)
+    .filter((line) => !linkOnly(line))
+    .map((line) => line.replace(/[\u0001\u0002]/g, ""))
+    .filter((line) => !/^\s*[-*]\s*$/.test(line))
     .map((line) => line.replace(/[ \t]+/g, " ").trimEnd())
     .map((line) => (line.trim() === "" ? "" : line.startsWith("- ") || line.startsWith("#") || line.startsWith(">") ? line.trimStart() : line.trim()))
     .join("\n")
@@ -792,11 +1060,21 @@ export function extractNextJsxPage(source: string, options: ExtractJsxOptions = 
   const title = meta.title || remixMeta.title || headMeta.title;
   const description = meta.description || remixMeta.description || headMeta.description;
   const noindex = Boolean(meta.noindex || remixMeta.noindex || headMeta.noindex);
-  const vars = extractTopLevelStringConsts(source);
+  const vars = { ...extractStaticValues(source), ...extractTopLevelStringConsts(source) };
 
-  const bodies = extractJsxBodiesFromModule(source);
-  const renderedParts = bodies.map((b) => jsxFragmentToMarkdown(b, vars, options.resolveComponent)).filter(Boolean);
+  const only = options.component ? componentSource(source, options.component) : null;
+  const bodies = extractJsxBodiesFromModule(only ?? source);
+  const renderedParts = bodies.map((b) => jsxFragmentToMarkdown(b, vars, options.resolveComponent, options.resolveValue)).filter(Boolean);
   let markdown = renderedParts.join("\n\n").trim();
+  // A component that renders a link or a button (a fragment around one counts) is an action, not content, when
+  // what it wraps is a short label. A clickable card (a heading and a description inside a link) is content.
+  const action = Boolean(
+    only &&
+      bodies.length > 0 &&
+      /^(?:<>\s*)?<(?:a|button|[A-Z][\w$]*Link|Link)[\s/>]/.test(bodies[0]) &&
+      !/<(?:h[1-6]|p|ul|ol|li|table|img)[\s/>]/i.test(bodies[0]) &&
+      markdown.replace(/[#*_`>\[\]()-]/g, " ").split(/\s+/).filter(Boolean).length < 8,
+  );
 
   if (description && !markdown.includes(description)) {
     if (markdown.startsWith("# ")) {
@@ -812,7 +1090,7 @@ export function extractNextJsxPage(source: string, options: ExtractJsxOptions = 
     }
   }
 
-  return { title, description, ...(noindex ? { noindex: true } : {}), markdown: markdown.trim() };
+  return { title, description, ...(noindex ? { noindex: true } : {}), markdown: markdown.trim(), ...(action ? { action } : {}) };
 }
 
 /**
@@ -827,13 +1105,13 @@ export function extractAstroPage(source: string, options: ExtractJsxOptions = {}
     template = source.slice(fmMatch[0].length);
   }
 
-  const vars = extractTopLevelStringConsts(frontmatterScript);
+  const vars = { ...extractStaticValues(frontmatterScript), ...extractTopLevelStringConsts(frontmatterScript) };
   const headMeta = extractHeadMetadata(template);
   const title = vars.title || headMeta.title;
   const description = vars.description || headMeta.description;
   const noindex = Boolean(headMeta.noindex);
 
-  let markdown = jsxFragmentToMarkdown(template, vars, options.resolveComponent);
+  let markdown = jsxFragmentToMarkdown(template, vars, options.resolveComponent, options.resolveValue);
   if (description && !markdown.includes(description)) {
     if (markdown.startsWith("# ")) {
       const firstNl = markdown.indexOf("\n");
@@ -867,12 +1145,12 @@ export function extractSveltePage(source: string, options: ExtractJsxOptions = {
   // Strip Svelte control-flow blocks ({#if ...}, {:else}, {/if}, {#each ...}, {@html ...})
   template = template.replace(/\{[#:/@][a-zA-Z0-9_$-]+[^}]*\}/g, " ");
 
-  const vars = extractTopLevelStringConsts(scriptBlocks.join("\n"));
+  const vars = { ...extractStaticValues(scriptBlocks.join("\n")), ...extractTopLevelStringConsts(scriptBlocks.join("\n")) };
   const title = headMeta.title || vars.title;
   const description = headMeta.description || vars.description;
   const noindex = Boolean(headMeta.noindex);
 
-  let markdown = jsxFragmentToMarkdown(template, vars, options.resolveComponent);
+  let markdown = jsxFragmentToMarkdown(template, vars, options.resolveComponent, options.resolveValue);
   if (description && !markdown.includes(description)) {
     if (markdown.startsWith("# ")) {
       const firstNl = markdown.indexOf("\n");
@@ -903,7 +1181,7 @@ export function extractHtmlPage(source: string): ExtractedPage {
     .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, "")
     .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, "");
 
-  let markdown = jsxFragmentToMarkdown(rawBody, {});
+  let markdown = jsxFragmentToMarkdown(rawBody, {}, undefined, undefined, false);
   const description = headMeta.description;
   if (description && markdown && !markdown.includes(description)) {
     if (markdown.startsWith("# ")) {
