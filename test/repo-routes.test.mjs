@@ -34,12 +34,19 @@ test("repo mode keys imported components the same when the repo is reached throu
       "src/app/page.tsx": `import { Hero } from "@/components/Hero";\nexport default function Home() { return <main><Hero /></main>; }`,
       "src/app/about/AboutContent.tsx": `export default function AboutContent() { return <article><h1>About Us</h1><p>We build tools for agents.</p></article>; }`,
       "src/app/about/page.tsx": `import AboutContent from "./AboutContent";\nexport default function Page() { return <AboutContent />; }`,
+      "src/lib/site.ts": `export const SITE = { name: "Acme Cloud" };`,
+      "src/app/team/page.tsx": `import { SITE } from "@/lib/site";\nexport default function Page() { return <main><h1>Team</h1><p>The people behind {SITE.name}.</p></main>; }`,
     });
     const docs = await extractRepoSources({ rootDir: linked, siteUrl: "https://acme.com", contentDirs: ["src/app"] });
     const home = docs.find((d) => d.route === "/");
     assert.deepEqual(Object.keys(home.sourceHashes).sort(), ["src/app/page.tsx", "src/components/Hero.tsx"]);
     const about = docs.find((d) => d.route === "/about");
     assert.deepEqual(Object.keys(about.sourceHashes).sort(), ["src/app/about/AboutContent.tsx", "src/app/about/page.tsx"]);
+    // Imported values are keyed inside the repo too, never as a path that climbs out of the symlinked root.
+    const team = docs.find((d) => d.route === "/team");
+    assert.match(team.markdown, /The people behind Acme Cloud\./);
+    for (const doc of docs) for (const key of Object.keys(doc.sourceHashes)) assert.ok(!key.startsWith("../"), key);
+    assert.ok(Object.keys(team.sourceHashes).includes("src/lib/site.ts"), Object.keys(team.sourceHashes).join(","));
   } finally {
     await rm(linkParent, { recursive: true, force: true });
     await rm(real, { recursive: true, force: true });

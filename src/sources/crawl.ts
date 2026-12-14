@@ -76,37 +76,58 @@ function isHiddenTag(attrs: string): boolean {
  * everything inside them.
  */
 function stripNonContentElements(html: string): string {
-  const openTag = /<([a-z][\w-]*)(\s(?:"[^"]*"|'[^']*'|[^"'>])*)?>/gi;
-  let out = html;
-  let m: RegExpExecArray | null;
-  while ((m = openTag.exec(out)) !== null) {
-    const tag = m[1].toLowerCase();
-    const attrs = m[2] ?? "";
-    const hidden = attrs !== "" && isHiddenTag(attrs);
-    // A <header> is chrome unless it holds the page's h1, which needs its inner markup: decided below.
-    if (!hidden && tag !== "header" && !isChromeElement(tag, attrs)) continue;
-    let end = m.index + m[0].length;
-    let innerEnd = end;
-    if (!VOID_TAGS.has(tag) && !m[0].endsWith("/>")) {
-      const nested = new RegExp(`<(/?)${tag}(?=[\\s/>])[^>]*>`, "gi");
-      nested.lastIndex = end;
-      let depth = 1;
-      let t: RegExpExecArray | null;
-      while ((t = nested.exec(out)) !== null) {
-        if (!t[1] && t[0].endsWith("/>")) continue;
-        depth += t[1] ? -1 : 1;
-        if (depth === 0) {
-          innerEnd = t.index;
-          end = t.index + t[0].length;
-          break;
-        }
-      }
-    }
-    if (!hidden && !isChromeElement(tag, attrs, out.slice(m.index + m[0].length, innerEnd))) continue;
-    out = out.slice(0, m.index) + out.slice(end);
-    openTag.lastIndex = m.index;
+  // One pass over the tags with an open-element stack; the ranges to drop are spliced out once at the end, so the
+  // cost stays linear on pages with thousands of buttons or options.
+  const tagRe = /<(\/?)([a-z][\w-]*)(\s(?:"[^"]*"|'[^']*'|[^"'>])*)?>/gi;
+  interface Open {
+    tag: string;
+    attrs: string;
+    start: number;
+    openEnd: number;
+    /** Dropped whole when it closes: hidden, or chrome (a <header> is decided from its inner markup). */
+    candidate: boolean;
   }
-  return out;
+  const stack: Open[] = [];
+  const ranges: Array<[number, number]> = [];
+  // An element that never closes drops only its opening tag: nothing after it is known to be inside it.
+  const dropOpenTagOnly = (o: Open) => {
+    if (o.candidate) ranges.push([o.start, o.openEnd]);
+  };
+  let m: RegExpExecArray | null;
+  while ((m = tagRe.exec(html)) !== null) {
+    const tag = m[2].toLowerCase();
+    const attrs = m[3] ?? "";
+    if (m[1]) {
+      let i = stack.length - 1;
+      while (i >= 0 && stack[i].tag !== tag) i--;
+      if (i < 0) continue;
+      for (let j = stack.length - 1; j > i; j--) dropOpenTagOnly(stack[j]);
+      const o = stack[i];
+      stack.length = i;
+      if (!o.candidate) continue;
+      const hidden = o.attrs !== "" && isHiddenTag(o.attrs);
+      if (hidden || isChromeElement(o.tag, o.attrs, html.slice(o.openEnd, m.index))) ranges.push([o.start, m.index + m[0].length]);
+      continue;
+    }
+    const hidden = attrs !== "" && isHiddenTag(attrs);
+    const candidate = hidden || tag === "header" || isChromeElement(tag, attrs);
+    if (VOID_TAGS.has(tag) || m[0].endsWith("/>")) {
+      if (hidden || (candidate && isChromeElement(tag, attrs))) ranges.push([m.index, m.index + m[0].length]);
+      continue;
+    }
+    stack.push({ tag, attrs, start: m.index, openEnd: m.index + m[0].length, candidate });
+  }
+  for (const o of stack) dropOpenTagOnly(o);
+  if (ranges.length === 0) return html;
+  ranges.sort((a, b) => a[0] - b[0]);
+  let out = "";
+  let at = 0;
+  for (const [a, b] of ranges) {
+    if (b <= at) continue;
+    if (a > at) out += html.slice(at, a);
+    at = Math.max(at, b);
+  }
+  return out + html.slice(at);
 }
 
 /** Elements that start a new line of text, so a card's label and the next card's never run together. */
@@ -253,10 +274,12 @@ function extractSitemapLocs(xml: string): string[] {
   return locs;
 }
 
+/** Sitemap URLs on the site's host, up to `maxUrls` of those `keep` accepts (all of them when it is omitted). */
 async function discoverSitemapUrls(
   originUrl: URL,
   maxUrls: number,
   fetchFn: typeof fetch,
+  keep?: (url: string) => boolean,
 ): Promise<string[]> {
   const found: string[] = [];
   const seen = new Set<string>();
@@ -314,6 +337,7 @@ async function discoverSitemapUrls(
       const normalized = normalizeCrawlUrl(loc, base);
       if (normalized && !seen.has(normalized)) {
         seen.add(normalized);
+        if (keep && !keep(normalized)) continue;
         found.push(normalized);
       }
     }
@@ -525,7 +549,9 @@ export async function crawlDynamicRoutes(options: {
   for (const r of options.routes) for (const p of r.paths) add(normalizeCrawlUrl(p, originUrl));
   let sitemap: string[] = [];
   try {
-    sitemap = await discoverSitemapUrls(originUrl, Math.max(options.maxPages * 4, 200), fetchFn);
+    // Only URLs a dynamic route matches count toward the cap, so a large sitemap of other pages can't use it up.
+    const matches = (u: string) => regexes.some((re) => re.test(new URL(u).pathname));
+    sitemap = await discoverSitemapUrls(originUrl, Math.max(options.maxPages * 4, 200), fetchFn, matches);
   } catch {
     sitemap = [];
   }

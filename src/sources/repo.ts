@@ -825,7 +825,7 @@ export async function extractRepoSources(options: {
       const ext = path.extname(file).toLowerCase();
       const collectedHashes: Record<string, string> = { [relRef]: sha256(raw) };
       const valuesFor = (currentFile: string, source: string) =>
-        makeValueResolver({ currentFile, source, rootDir: options.rootDir, appRoot, fileCache, tsconfigCache, collectedHashes });
+        makeValueResolver({ currentFile, source, rootDir, appRoot, fileCache, tsconfigCache, collectedHashes });
 
       let title: string | undefined;
       let noindex = false;
