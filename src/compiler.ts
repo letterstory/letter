@@ -381,7 +381,7 @@ async function pickExamples(
  * The Agent Site page with its Markdown twins and passages, for a host that publishes Agent Sites from pages it already
  * holds (Letter's app) rather than from a repo or a crawl: the same page, twins and passages `compileAgentSite` writes.
  * A doc's twin is at its route (`pages/<route>.md`) unless it names its own `markdownPath`, and is left out when that
- * path is in `taken` (a file the host already serves there). With no `examples`, they are picked from the passages as
+ * path is in `taken` (a file the host already serves there) or is a discovery file's. With no `examples`, they are picked from the passages as
  * the CLI picks them. No network.
  */
 export async function buildPageBundle(input: {
@@ -403,7 +403,8 @@ export async function buildPageBundle(input: {
   for (const doc of [...input.docs].sort((a, b) => a.route.localeCompare(b.route))) {
     const mdPath = doc.markdownPath ?? routeToMarkdownPath(doc.route);
     const served = mdPath.replace(/^pages\//, "");
-    if (seen.has(doc.route) || input.taken?.has(served) || input.taken?.has(mdPath)) continue;
+    // A discovery file's address (/agents.md) is served before any twin, so a page there would open the wrong file.
+    if (seen.has(doc.route) || input.taken?.has(served) || input.taken?.has(mdPath) || input.discovery.includes(served)) continue;
     seen.add(doc.route);
     files[mdPath] = doc.markdown;
     pages.push({
