@@ -14,7 +14,7 @@ import { extractOpenApiSources } from "./sources/openapi.js";
 import { loadCuratedOverrides } from "./sources/overrides.js";
 import { extractRepoSources, sha256, type DynamicRoute, type SourceDocument } from "./sources/repo.js";
 import { applyBrandOverride, DEFAULT_BRAND_KIT, extractBrandKit, type BrandKit } from "./sources/brand.js";
-import { buildAgentSitePage, type ExampleAnswer, type PageEntry } from "./page.js";
+import { buildAgentSitePage, type AgentSitePageInput, type ExampleAnswer, type PageEntry } from "./page.js";
 import { answerQuestion } from "./runtime/ask.js";
 
 export interface PassageRecord {
@@ -294,7 +294,7 @@ export function buildVisitorScriptTag(visitorKey: string, scriptUrl = DEFAULT_VI
 }
 
 /** Questions a visitor might ask any site; the ones this site answers best become the page's example chips. */
-function candidateQuestions(name: string, pages: ManifestPageEntry[]): string[] {
+function candidateQuestions(name: string, pages: Array<Pick<ManifestPageEntry, "route" | "title">>): string[] {
   const qs = [
     `What is ${name}?`,
     `How much does ${name} cost?`,
@@ -334,7 +334,7 @@ function readsAsProse(quote: string): boolean {
 /** Up to three example questions: the best-answered ones, plus one the site can't answer when fewer than three are. */
 async function pickExamples(
   name: string,
-  pages: ManifestPageEntry[],
+  pages: Array<Pick<ManifestPageEntry, "route" | "title">>,
   passages: PassageRecord[],
 ): Promise<Array<{ question: string; answer: ExampleAnswer }>> {
   const scored: Array<{ question: string; answer: ExampleAnswer; score: number; top: string }> = [];
@@ -375,6 +375,60 @@ async function pickExamples(
   // The first example is shown answered on load, so an unanswered one only ever follows an answered one.
   if (picked.length > 0 && picked.length < 3 && unanswered.length) picked.push({ question: unanswered[0], answer: { outcome: "not_in_sources", citations: [] } });
   return picked;
+}
+
+/**
+ * The Agent Site page with its Markdown twins and passages, for a host that publishes Agent Sites from pages it already
+ * holds (Letter's app) rather than from a repo or a crawl: the same page, twins and passages `compileAgentSite` writes.
+ * A doc's twin is at its route (`pages/<route>.md`) unless it names its own `markdownPath`, and is left out when that
+ * path is in `taken` (a file the host already serves there). With no `examples`, they are picked from the passages as
+ * the CLI picks them. No network.
+ */
+export async function buildPageBundle(input: {
+  name: string;
+  siteUrl: string;
+  agentHost: string;
+  kit: BrandKit;
+  docs: Array<SourceDocument & { markdownPath?: string }>;
+  examples?: Array<{ question: string; answer: ExampleAnswer }>;
+  discovery: string[];
+  links?: AgentSitePageInput["links"];
+  claimable?: boolean;
+  taken?: ReadonlySet<string>;
+}): Promise<{ files: Record<string, string>; passages: PassageRecord[] }> {
+  const files: Record<string, string> = {};
+  const passages: PassageRecord[] = [];
+  const pages: PageEntry[] = [];
+  const seen = new Set<string>();
+  for (const doc of [...input.docs].sort((a, b) => a.route.localeCompare(b.route))) {
+    const mdPath = doc.markdownPath ?? routeToMarkdownPath(doc.route);
+    const served = mdPath.replace(/^pages\//, "");
+    if (seen.has(doc.route) || input.taken?.has(served) || input.taken?.has(mdPath)) continue;
+    seen.add(doc.route);
+    files[mdPath] = doc.markdown;
+    pages.push({
+      route: doc.route,
+      title: doc.title,
+      markdownPath: mdPath,
+      canonicalUrl: doc.canonicalUrl,
+      words: doc.markdown.split(/\s+/).filter(Boolean).length,
+    });
+    passages.push(...splitIntoPassages(doc));
+  }
+  const examples = input.examples?.length ? input.examples : await pickExamples(input.name, pages, passages);
+  files["index.html"] = buildAgentSitePage({
+    name: input.name,
+    siteUrl: input.siteUrl,
+    agentHost: input.agentHost,
+    kit: input.kit,
+    pages,
+    examples,
+    discovery: input.discovery,
+    ...(input.links ? { links: input.links } : {}),
+    ...(input.claimable === false ? { claimable: false } : {}),
+  });
+  files["index/passages.json"] = JSON.stringify(passages);
+  return { files, passages };
 }
 
 export async function compileAgentSite(options: {

@@ -8,6 +8,7 @@ import { gunzipSync } from "node:zlib";
 import {
   applyBrandOverride,
   buildAgentSitePage,
+  buildPageBundle,
   compileAgentSite,
   DEFAULT_BRAND_KIT,
   extractBrandKit,
@@ -547,4 +548,41 @@ test("page: answer links are plain links crawlers follow, the rest behind All an
   assert.doesNotMatch(html, /javascript:alert/);
   assert.doesNotMatch(pageWith(), /<h2>Answers<\/h2>/);
   assert.match(pageWith({ pages: [] }), /<section hidden><div class="wrap">\s*<h2>What agents read/);
+});
+
+test("buildPageBundle: twins, passages and the page from pages a host holds, leaving its own files alone", async () => {
+  const doc = (route, markdown, extra = {}) => ({
+    route,
+    title: `${route} | Acme`,
+    markdown,
+    canonicalUrl: `https://acme.com${route}`,
+    sourceRef: `https://acme.com${route}`,
+    sourceHash: "h",
+    owner: "generated",
+    ...extra,
+  });
+  const { files, passages } = await buildPageBundle({
+    name: "Acme",
+    siteUrl: "https://acme.com",
+    agentHost: "acme.agents.example",
+    kit: structuredClone(DEFAULT_BRAND_KIT),
+    docs: [
+      doc("/", "# Acme\n\nAcme makes widgets for teams.", { markdownPath: "pages/home.md" }),
+      doc("/about", "# About\n\nAcme was founded in 2020 by two engineers."),
+      doc("/how-much", "# Clash\n\nThis twin would shadow the host's own."),
+    ],
+    examples: [{ question: "Do you ship?", answer: { outcome: "answered", text: "Yes.", citations: [] } }],
+    discovery: ["llms.txt"],
+    links: [{ title: "How much?", href: "/how-much" }],
+    claimable: false,
+    taken: new Set(["how-much.md", "index.md"]),
+  });
+  assert.deepEqual(Object.keys(files).sort(), ["index.html", "index/passages.json", "pages/about.md", "pages/home.md"]);
+  assert.deepEqual([...new Set(passages.map((p) => p.route))], ["/", "/about"]);
+  const html = files["index.html"];
+  assert.doesNotMatch(html, /id="claim"/);
+  assert.match(html, /<a href="\/how-much">How much\?<\/a>/);
+  const data = JSON.parse(html.match(/<script type="application\/json" id="data">([\s\S]*?)<\/script>/)[1]);
+  assert.deepEqual(data.pages.map((p) => [p.r, p.md]), [["/", "/home.md"], ["/about", "/about.md"]]);
+  assert.equal(data.examples[0].answer.text, "Yes.");
 });

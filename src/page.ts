@@ -18,7 +18,8 @@ export interface ExampleAnswer {
   outcome: "answered" | "not_in_sources";
   /** A written answer whose `[n]` marks point at `citations[n - 1]`. Without it the page shows the citations' quotes. */
   text?: string;
-  citations: Array<{ route: string; title: string; canonicalUrl: string; quote: string }>;
+  /** `n`: the citation's mark in `text`, when its marks aren't simply 1, 2, 3 in order. */
+  citations: Array<{ route: string; title: string; canonicalUrl: string; quote: string; n?: number }>;
 }
 
 export interface AgentSitePageInput {
