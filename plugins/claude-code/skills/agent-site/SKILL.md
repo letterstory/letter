@@ -42,7 +42,7 @@ Always run the CLI as `npx @letterstory/letter`. Bare `npx letter` is an unrelat
    ```
    Compare the built routes with the site's public pages (its sitemap or nav):
    - Repo mode resolves local imported components and skips `noindex` and standard private/auth routes (`/api`, `/auth`, `/dashboard`, `/admin`, `/login`, `/oauth`, `/invite`).
-   - If key pages are still missing (for example, CMS-driven routes) or any internal/draft/unlisted route appears, switch directly to crawl mode (`npx @letterstory/letter init https://<your-domain> --force`) or narrow `contentDirs` before deploying — do not edit application source files to filter routes. Everything deployed is public.
+   - If key pages are still missing (for example, CMS-driven routes) or any internal/draft/unlisted route appears, switch directly to crawl mode — set `source: "crawl"` in `letter.config.mjs` so existing settings (`agentHost`, `overridesDir`, `visitorKey`) are preserved (only use `npx @letterstory/letter init https://<your-domain> --force` if starting from a fresh default config) — or narrow `contentDirs` before deploying. Do not edit application source files to filter routes. Everything deployed is public.
 
 4. **Test locally**
    ```bash
