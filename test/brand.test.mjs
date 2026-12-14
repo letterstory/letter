@@ -17,7 +17,7 @@ import {
   resolveConfig,
   sanitizeSvg,
 } from "../dist/index.js";
-import { resolveVars } from "../dist/sources/brand.js";
+import { analyzeBrand, resolveVars } from "../dist/sources/brand.js";
 import { previewClaimLink } from "../lib/cli.mjs";
 
 /** Replays a saved homepage, its stylesheets and the Google Fonts checks (test/fixtures/brand/*.json.gz). */
@@ -275,4 +275,15 @@ test("letter deploy links the preview with its claim token and expiry in the has
   assert.match(previewClaimLink({ url: "https://p.letteraq.com", claim_token: "lsc_abcdefghijklmnopqrstuvwx" }, "http://localhost:3000"), /&app=http%3A%2F%2Flocalhost%3A3000$/);
   assert.equal(previewClaimLink({ url: "https://p.letteraq.com", claim_token: "short" }), null);
   assert.equal(previewClaimLink({ url: "javascript:alert(1)", claim_token: "lsc_abcdefghijklmnopqrstuvwx" }), null);
+});
+
+test("brand kit: a next-themes site that defaults to dark is read dark, and one that follows the OS is not", () => {
+  const css = ":root{--bg:#fdfdfd;--fg:#191919}.dark{--bg:#000000;--fg:#f0f0f0}.bg-background{background-color:var(--bg)}body{color:var(--fg)}";
+  const page = (args) =>
+    `<html lang="en"><head><script>((a,b,c,d)=>{try{let x=localStorage.getItem(b)||c}catch(e){}})(${args})</script></head>` +
+    `<body class="bg-background"><main>Hi</main></body></html>`;
+  const dark = analyzeBrand({ url: "https://acme.com", html: page('"class","theme","dark","dark",["light","dark"],null,false,true'), css });
+  assert.equal(dark.kit.colors.bg, "#000000");
+  const system = analyzeBrand({ url: "https://acme.com", html: page('"class","theme","system",null,["light","dark"],null,true,true'), css });
+  assert.equal(system.kit.colors.bg, "#fdfdfd");
 });

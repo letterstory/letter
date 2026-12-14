@@ -371,7 +371,8 @@ async function pickExamples(
     seenTop.add(s.top);
     picked.push({ question: s.question, answer: s.answer });
   }
-  if (picked.length < 3 && unanswered.length) picked.push({ question: unanswered[0], answer: { outcome: "not_in_sources", citations: [] } });
+  // The first example is shown answered on load, so an unanswered one only ever follows an answered one.
+  if (picked.length > 0 && picked.length < 3 && unanswered.length) picked.push({ question: unanswered[0], answer: { outcome: "not_in_sources", citations: [] } });
   return picked;
 }
 
