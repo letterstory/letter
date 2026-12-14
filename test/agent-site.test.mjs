@@ -391,7 +391,9 @@ test("crawl treats a page's .md alternate and /index as the same page", async ()
     siteUrl: "https://example.com",
     maxPages: 10,
     fetchImpl: async (url) => {
-      fetched.push(new URL(url).pathname);
+      const pathname = new URL(url).pathname;
+      if (pathname === "/sitemap.xml") return new Response("Not Found", { status: 404 });
+      fetched.push(pathname);
       return html(`<p>Page</p><a href="/cli">CLI</a><a href="/cli.md">CLI md</a><a href="/index.md">Home md</a><a href="/index">Home</a>`);
     },
   });

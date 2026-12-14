@@ -100,14 +100,18 @@ function stripHiddenElements(html: string): string {
 
 function htmlPageToMarkdown(html: string, title: string): string {
   html = stripHiddenElements(html.replace(/<!--[\s\S]*?-->|<(script|style|template)\b[^>]*>[\s\S]*?<\/\1>/gi, ""));
-  const mainMatch = html.match(/<main[^>]*>([\s\S]*?)<\/main>/i);
+  const mainMatch = html.match(/<main[^>]*>([\s\S]*?)<\/main>/i) ?? html.match(/<article[^>]*>([\s\S]*?)<\/article>/i);
   const body = mainMatch ? mainMatch[1] : html.replace(/^[\s\S]*?<body[^>]*>/i, "").replace(/<\/body>[\s\S]*$/i, "");
-  const stripped = body.replace(/<(script|style|noscript|svg|nav|footer)[^>]*>[\s\S]*?<\/\1>/gi, "");
+  const stripTags = mainMatch
+    ? /<(script|style|noscript|svg|nav|footer)[^>]*>[\s\S]*?<\/\1>/gi
+    : /<(script|style|noscript|svg|nav|header|footer)[^>]*>[\s\S]*?<\/\1>/gi;
+  const stripped = body.replace(stripTags, "");
   const hasExplicitH1 = /<h1[^>]*>[\s\S]*?<\/h1>/i.test(stripped);
   const withMarkers = stripped
     .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, "\n\u0000H1\u0000 $1\n")
     .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, "\n\u0000H2\u0000 $1\n")
     .replace(/<h3[^>]*>([\s\S]*?)<\/h3>/gi, "\n\u0000H3\u0000 $1\n")
+    .replace(/<h4[^>]*>([\s\S]*?)<\/h4>/gi, "\n\u0000H4\u0000 $1\n")
     .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, "- $1\n")
     .replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, "\n$1\n")
     .replace(/<br\s*\/?>/gi, "\n")
@@ -134,7 +138,8 @@ function htmlPageToMarkdown(html: string, title: string): string {
       return escaped
         .replace(/^[ \t]*\u0000H1\u0000[ \t]*/, "# ")
         .replace(/^[ \t]*\u0000H2\u0000[ \t]*/, "## ")
-        .replace(/^[ \t]*\u0000H3\u0000[ \t]*/, "### ");
+        .replace(/^[ \t]*\u0000H3\u0000[ \t]*/, "### ")
+        .replace(/^[ \t]*\u0000H4\u0000[ \t]*/, "#### ");
     })
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
@@ -165,6 +170,110 @@ function extractInternalLinks(html: string, baseUrl: URL): string[] {
 }
 
 const MAX_REDIRECTS = 5;
+const MAX_CHILD_SITEMAPS = 5;
+const ASSET_EXT_RE = /\.(png|jpe?g|gif|svg|webp|ico|css|js|pdf|zip|woff2?|xml|mp4|webm|mp3)$/i;
+
+function isCanonicalSameHost(a: string, b: string): boolean {
+  return a.toLowerCase().replace(/^www\./, "") === b.toLowerCase().replace(/^www\./, "");
+}
+
+function normalizeCrawlUrl(raw: string, baseUrl: URL): string | null {
+  try {
+    const u = new URL(raw, baseUrl);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+    if (baseUrl.protocol === "https:" && u.protocol !== "https:") return null;
+    if (!isCanonicalSameHost(u.hostname, baseUrl.hostname)) return null;
+    if (ASSET_EXT_RE.test(u.pathname)) return null;
+    u.search = "";
+    u.hash = "";
+    // A page's Markdown alternate (/cli.md) and /index are the same page as /cli and /.
+    u.pathname = u.pathname.replace(/\.md$/i, "").replace(/(^|\/)index$/i, "$1") || "/";
+    if (u.pathname.length > 1) u.pathname = u.pathname.replace(/\/+$/, "");
+    return u.toString();
+  } catch {
+    return null;
+  }
+}
+
+function extractSitemapLocs(xml: string): string[] {
+  const locs: string[] = [];
+  const regex = /<loc\b[^>]*>([\s\S]*?)<\/loc>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(xml)) !== null) {
+    const raw = decodeHtmlEntities(match[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")).trim();
+    if (raw) locs.push(raw);
+  }
+  return locs;
+}
+
+async function discoverSitemapUrls(
+  originUrl: URL,
+  maxUrls: number,
+  fetchFn: typeof fetch,
+): Promise<string[]> {
+  const found: string[] = [];
+  const seen = new Set<string>();
+  const sitemapQueue: string[] = [`${originUrl.origin}/sitemap.xml`];
+  const visitedSitemaps = new Set<string>();
+  let childSitemapsRead = 0;
+
+  while (sitemapQueue.length > 0 && found.length < maxUrls) {
+    const smUrl = sitemapQueue.shift()!;
+    if (visitedSitemaps.has(smUrl) || !isSafePublicUrl(smUrl)) continue;
+    visitedSitemaps.add(smUrl);
+
+    let res: Response;
+    let finalUrl: string;
+    try {
+      const fetched = await fetchPublicWithSafeRedirects(smUrl, originUrl.hostname, fetchFn);
+      res = fetched.res;
+      finalUrl = fetched.finalUrl;
+    } catch {
+      continue;
+    }
+    if (!res.ok) continue;
+    const ct = (res.headers.get("content-type") ?? "").toLowerCase();
+    let xml: string;
+    try {
+      xml = await res.text();
+    } catch {
+      continue;
+    }
+    if (!ct.includes("xml") && !xml.trimStart().startsWith("<")) continue;
+
+    const base = new URL(finalUrl);
+    const locs = extractSitemapLocs(xml);
+    const isIndex = /<sitemapindex\b/i.test(xml);
+
+    if (isIndex) {
+      for (const loc of locs) {
+        if (childSitemapsRead >= MAX_CHILD_SITEMAPS) break;
+        try {
+          const child = new URL(loc, base);
+          if (!isCanonicalSameHost(child.hostname, originUrl.hostname)) continue;
+          if (!visitedSitemaps.has(child.toString())) {
+            sitemapQueue.push(child.toString());
+            childSitemapsRead++;
+          }
+        } catch {
+          // ignore malformed child sitemap URL
+        }
+      }
+      continue;
+    }
+
+    for (const loc of locs) {
+      if (found.length >= maxUrls) break;
+      const normalized = normalizeCrawlUrl(loc, base);
+      if (normalized && !seen.has(normalized)) {
+        seen.add(normalized);
+        found.push(normalized);
+      }
+    }
+  }
+
+  return found;
+}
 
 async function fetchPublicWithSafeRedirects(
   startUrl: string,
@@ -178,7 +287,7 @@ async function fetchPublicWithSafeRedirects(
       throw new Error(`Refusing to follow redirect to non-public URL: ${currentUrl}`);
     }
     const parsed = new URL(currentUrl);
-    if (parsed.hostname.toLowerCase() !== expectedHostname.toLowerCase()) {
+    if (!isCanonicalSameHost(parsed.hostname, expectedHostname)) {
       throw new Error(`Refusing to follow cross-host redirect to ${currentUrl}`);
     }
     if (requireHttps && parsed.protocol !== "https:") {
@@ -213,8 +322,17 @@ export async function crawlPublicSite(options: {
   const startUrl = originUrl.origin + "/";
   const queue: string[] = [startUrl];
   const visited = new Set<string>();
+  const seenRoutes = new Set<string>();
   const docs: SourceDocument[] = [];
   let startError: string | null = null;
+
+  // Seed with /sitemap.xml URLs so CMS/builder pages not linked from "/" are still discovered.
+  const sitemapUrls = await discoverSitemapUrls(originUrl, options.maxPages * 2, fetchFn);
+  for (const smUrl of sitemapUrls) {
+    if (smUrl !== startUrl && queue.length < options.maxPages * 3) {
+      queue.push(smUrl);
+    }
+  }
 
   while (queue.length > 0 && docs.length < options.maxPages) {
     const nextUrl = queue.shift()!;
@@ -252,6 +370,8 @@ export async function crawlPublicSite(options: {
     const requestUrl = new URL(nextUrl);
     const resolvedUrl = new URL(finalUrl);
     const route = requestUrl.pathname === "/" ? "/" : requestUrl.pathname.replace(/\/+$/, "");
+    if (seenRoutes.has(route)) continue;
+    seenRoutes.add(route);
     const title = extractHtmlTitle(raw, route === "/" ? originUrl.hostname : route);
     const markdown = contentType.includes("text/markdown") ? raw.trim() : htmlPageToMarkdown(raw, title);
 

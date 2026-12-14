@@ -28,6 +28,10 @@
       "types": "./dist/adapters/node.d.ts",
       "import": "./dist/adapters/node.js"
     },
+    "./cms": {
+      "types": "./dist/cms/index.d.ts",
+      "import": "./dist/cms/index.js"
+    },
     "./stores/jsonl": {
       "types": "./dist/stores/jsonl.d.ts",
       "import": "./dist/stores/jsonl.js"
