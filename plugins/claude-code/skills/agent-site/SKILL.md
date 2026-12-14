@@ -1,26 +1,27 @@
 ---
-name: letter-agent-site
-description: Initialize, build, drift-check, and deploy an Agent Site with @letterstory/letter, plus optional Next.js middleware wiring via createNextAgentSiteProxy.
+name: agent-site
+description: Set up, build, drift-check, and deploy an Agent Site (Markdown twins, grounded /ask, Streamable HTTP /mcp, and llms.txt discovery) for a web repository or live URL using @letterstory/letter, with optional Next.js first-party middleware and CI setup.
 ---
 
 # Letter Agent Site Setup
 
-Use this skill when adding an Agent Site (Markdown twins, grounded `/ask`, Streamable HTTP `/mcp`, and `llms.txt` / discovery bundle) to a web repository, or to a live site when there is no repo.
+Use this skill when adding an Agent Site (Markdown twins, grounded `/ask`, Streamable HTTP `/mcp`, and `llms.txt` / discovery bundle) to a web repository, or to a live site URL (passed in `$ARGUMENTS` or provided by the user) when there is no repo.
 
 Always run the CLI as `npx @letterstory/letter`. Bare `npx letter` is an unrelated package.
 
 ## Integration Levels (1–3)
 
-- **Level 1 — Hosted Agent Site (default):** Run steps 1–6 below (`init -> build -> test -> check -> deploy`) to host on Letter (`preview-<id>.letteraq.com`, then `letter.<domain>` after claiming + CNAME). Never touches app middleware or routing.
+- **Level 1 — Hosted Agent Site (default):** Run steps 1–7 below (`init -> build -> test -> check -> deploy`) to host on Letter (`preview-<id>.letteraq.com` for anonymous previews, then `<slug>.agents.letter.dev` or a custom `letter.<domain>` CNAME after claiming). Never modifies application source files, middleware, or routing.
 - **Level 2 — First-Party Proxy (opt-in):** Wire `createNextAgentSiteProxy` into `middleware.ts` so `/llms.txt`, `/agents.md`, `/ask`, `/mcp`, and `.md` twins serve directly on the primary domain.
 - **Level 3 — CI / Build Hook (opt-in):** Add `npx @letterstory/letter build && npx @letterstory/letter check && npx @letterstory/letter deploy` to the repo's CI/CD workflow (using `LETTER_API_KEY`) so the Agent Site updates automatically on every release.
 
 ## Workflow (Level 1 — Default)
 
 1. **Find the site's production URL and name**
-   Read them from the repo: Next.js `metadataBase` or a `SITE` constant in `app/layout.*`, Astro `site` in `astro.config.*`, `homepage` in `package.json`, or the README. If the repo only has a starter placeholder (`example.com`), ask the user for their domain instead of guessing.
+   If the user passed a URL in `$ARGUMENTS` and there is no site repo in the current directory, use crawl mode in step 2. Otherwise read the production URL and name from the repo: Next.js `metadataBase` or a `SITE` constant in `app/layout.*` / `src/app/layout.*`, Astro `site` in `astro.config.*`, `homepage` in `package.json`, or the README. If the repo only has a starter placeholder (`example.com`), ask the user for their domain instead of guessing.
 
 2. **Initialize configuration**
+   Skip if `letter.config.mjs` already exists (unless switching between repo and crawl mode with `--force`).
    In a repo:
    ```bash
    npx @letterstory/letter init --url https://<your-domain> --name "<Site Name>"
@@ -36,9 +37,13 @@ Always run the CLI as `npx @letterstory/letter`. Bare `npx letter` is an unrelat
    ```bash
    npx @letterstory/letter build
    ```
-   List what was built: `node -e "for (const p of require('./.letter/dist/manifest.json').pages) console.log(p.route)"`. Compare it with the site's public pages (its sitemap or nav):
+   List what was built:
+   ```bash
+   node -e "for (const p of require('./.letter/dist/manifest.json').pages) console.log(p.route)"
+   ```
+   Compare the built routes with the site's public pages (its sitemap or nav):
    - Repo mode resolves local imported components and skips `noindex` and standard private/auth routes (`/api`, `/auth`, `/dashboard`, `/admin`, `/login`, `/oauth`, `/invite`).
-   - If key pages are still missing (for example, CMS-driven routes) or any internal/draft route appears, switch to crawl mode (`npx @letterstory/letter init https://<your-domain> --force`) or narrow `contentDirs` before deploying. Everything deployed is public.
+   - If key pages are still missing (for example, CMS-driven routes) or any internal/draft/unlisted route appears, switch directly to crawl mode — set `source: "crawl"` in `letter.config.mjs` so existing settings (`agentHost`, `overridesDir`, `visitorKey`) are preserved (only use `npx @letterstory/letter init https://<your-domain> --force` if starting from a fresh default config) — or narrow `contentDirs` before deploying. Do not edit application source files to filter routes. Everything deployed is public.
 
 4. **Test locally**
    ```bash
@@ -56,16 +61,16 @@ Always run the CLI as `npx @letterstory/letter`. Bare `npx letter` is an unrelat
    npx @letterstory/letter deploy
    ```
    Report the preview URL and claim link to the user. Tell them:
-   - The preview lasts 72 hours unless claimed. Don't claim it for them.
+   - The preview lasts 72 hours unless claimed. Do not claim it for them.
    - Markdown twins, discovery files (`llms.txt`, `agents.md`, `/.well-known/mcp.json`), grounded `/ask`, and Streamable HTTP `/mcp` all work immediately on the preview URL.
-   - After claiming, run `npx @letterstory/letter connect letter.<domain>` to attach a custom domain via CNAME.
+   - After claiming, the site gets a hosted live URL (`*.agents.letter.dev`), and they can run `npx @letterstory/letter connect letter.<domain>` to attach a custom domain via CNAME to `cname.letteraq.com`.
 
    For self-hosting, pass `--target docker`, `--target node`, `--target worker`, or `--target vercel`.
 
-7. **Install the Letter visitor script (`lettervisit.com/v.js`)**
+7. **Letter visitor script (`lettervisit.com/v.js`)**
    When authenticated (via `letter login` or `LETTER_API_KEY`), `deploy` and `connect` print the site's Letter visitor script loader and publishable key (`lv_pub_...`).
-   - Check the repo's root HTML/layout (`app/layout.*`, `pages/_document.*`, `index.html`, or Astro layout) for `lettervisit.com/v.js`. If it is not already installed, add the printed `<script>` loader inside `<head>` so human and AI-agent visits are measured.
-   - Set `visitorKey: "<lv_pub_...>"` in `letter.config.mjs` (or pass `--visitor-key <lv_pub_...>` to `init`) so compiled Agent Site HTML also includes it.
+   - Set `visitorKey: "<lv_pub_...>"` in `letter.config.mjs` (or pass `--visitor-key <lv_pub_...>` to `init`) so compiled Agent Site HTML includes it.
+   - Check the repo's root HTML/layout (`app/layout.*`, `src/app/layout.*`, `pages/_document.*`, `index.html`, or Astro layout) for `lettervisit.com/v.js`. If it is not already installed, report the printed `<script>` snippet and ask before editing the app's root layout (Level 1 default setup does not modify application source files unless the user explicitly asks).
    - On an unclaimed anonymous preview, there is no `lv_pub_...` key yet — tell the user that claiming the preview provides their Letter visitor script.
 
 ## Optional Level 2: Next.js First-Party Middleware

@@ -400,34 +400,91 @@ components:
   }
 });
 
-test("Claude Code and Codex plugin manifests and skills are valid and complete", async () => {
-  // 1. Claude Code plugin manifest
-  const claudeManifestPath = path.join(REPO_ROOT, "plugins", "claude-code", ".claude-plugin", "plugin.json");
-  const claudeManifest = JSON.parse(await readFile(claudeManifestPath, "utf8"));
-  assert.equal(typeof claudeManifest.name, "string");
-  assert.ok(claudeManifest.name.length > 0);
+test("Claude Code and Codex plugin manifests, marketplaces, and skills are valid and complete", async () => {
+  // 1. Claude Code marketplace & plugin manifest
+  const claudeMarketplace = JSON.parse(
+    await readFile(path.join(REPO_ROOT, ".claude-plugin", "marketplace.json"), "utf8"),
+  );
+  assert.equal(claudeMarketplace.name, "letter");
+  assert.equal(typeof claudeMarketplace.owner?.name, "string");
+  assert.equal(typeof claudeMarketplace.owner?.email, "string");
+  const claudeMarketEntry = claudeMarketplace.plugins?.find((p) => p.name === "letter-agent-site");
+  assert.ok(claudeMarketEntry, "Claude marketplace must list letter-agent-site");
+  assert.equal(claudeMarketEntry.source, "./plugins/claude-code");
+  assert.ok(Array.isArray(claudeMarketEntry.tags) && claudeMarketEntry.tags.length >= 5);
+
+  const claudePluginDir = path.join(REPO_ROOT, "plugins", "claude-code");
+  const claudeManifest = JSON.parse(
+    await readFile(path.join(claudePluginDir, ".claude-plugin", "plugin.json"), "utf8"),
+  );
+  assert.equal(claudeManifest.name, "letter-agent-site");
+  assert.equal(typeof claudeManifest.displayName, "string");
   assert.match(claudeManifest.version, /^\d+\.\d+\.\d+/);
   assert.equal(typeof claudeManifest.description, "string");
-  assert.equal(claudeManifest.commands, "./commands");
+  assert.equal(typeof claudeManifest.homepage, "string");
+  assert.equal(typeof claudeManifest.repository, "string");
+  assert.equal(claudeManifest.license, "MIT");
+  assert.equal(typeof claudeManifest.icon, "string");
+  assert.ok(Array.isArray(claudeManifest.keywords) && claudeManifest.keywords.length >= 5);
+  assert.equal(claudeManifest.commands, undefined, "Claude plugin should use skills/ instead of legacy commands/");
+  assert.ok((await stat(path.resolve(claudePluginDir, claudeManifest.icon))).isFile());
+  assert.ok((await stat(path.join(claudePluginDir, "README.md"))).isFile());
+  assert.ok((await stat(path.join(claudePluginDir, "LICENSE"))).isFile());
 
-  const claudeCmdPath = path.join(REPO_ROOT, "plugins", "claude-code", "commands", "agent-site.md");
-  const claudeCmdInfo = await stat(claudeCmdPath);
-  assert.ok(claudeCmdInfo.isFile());
+  // 2. Codex marketplace, portable plugin.json, and .codex-plugin/plugin.json
+  const codexMarketplace = JSON.parse(
+    await readFile(path.join(REPO_ROOT, ".agents", "plugins", "marketplace.json"), "utf8"),
+  );
+  assert.equal(codexMarketplace.name, "letter");
+  const codexMarketEntry = codexMarketplace.plugins?.find((p) => p.name === "letter-agent-site");
+  assert.ok(codexMarketEntry, "Codex marketplace must list letter-agent-site");
+  assert.equal(codexMarketEntry.source?.source, "local");
+  assert.equal(codexMarketEntry.source?.path, "./plugins/codex");
 
-  // 2. Both SKILL.md files have frontmatter and cover required CLI commands + safe Next.js middleware wiring
-  for (const relSkill of ["plugins/claude-code/SKILL.md", "plugins/codex/SKILL.md"]) {
+  const codexPluginDir = path.join(REPO_ROOT, "plugins", "codex");
+  const portableCodexManifest = JSON.parse(await readFile(path.join(codexPluginDir, "plugin.json"), "utf8"));
+  assert.equal(portableCodexManifest.name, "letter-agent-site");
+  assert.match(portableCodexManifest.version, /^\d+\.\d+\.\d+/);
+  assert.equal(portableCodexManifest.license, "MIT");
+  const openaiExtInterface = portableCodexManifest.extensions?.["com.openai"]?.interface;
+  assert.equal(typeof openaiExtInterface?.displayName, "string");
+  assert.equal(typeof openaiExtInterface?.shortDescription, "string");
+  assert.equal(typeof openaiExtInterface?.longDescription, "string");
+  assert.equal(typeof openaiExtInterface?.privacyPolicyURL, "string");
+  assert.equal(typeof openaiExtInterface?.termsOfServiceURL, "string");
+  assert.ok(Array.isArray(openaiExtInterface?.defaultPrompt) && openaiExtInterface.defaultPrompt.length > 0);
+  assert.ok((await stat(path.resolve(codexPluginDir, openaiExtInterface.logo))).isFile());
+
+  const compatCodexManifest = JSON.parse(
+    await readFile(path.join(codexPluginDir, ".codex-plugin", "plugin.json"), "utf8"),
+  );
+  assert.equal(compatCodexManifest.name, "letter-agent-site");
+  assert.equal(compatCodexManifest.skills, "./skills/");
+  assert.equal(typeof compatCodexManifest.interface?.displayName, "string");
+  assert.ok((await stat(path.resolve(codexPluginDir, compatCodexManifest.interface.logo))).isFile());
+  assert.ok((await stat(path.join(codexPluginDir, "README.md"))).isFile());
+  assert.ok((await stat(path.join(codexPluginDir, "LICENSE"))).isFile());
+
+  // 3. Both SKILL.md files have frontmatter and cover required CLI commands + safe Next.js middleware wiring
+  const skillSpecs = [
+    { relSkill: "plugins/claude-code/skills/agent-site/SKILL.md", expectedName: "agent-site" },
+    { relSkill: "plugins/codex/skills/letter-agent-site/SKILL.md", expectedName: "letter-agent-site" },
+  ];
+  for (const { relSkill, expectedName } of skillSpecs) {
     const raw = await readFile(path.join(REPO_ROOT, relSkill), "utf8");
     const fmMatch = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
     assert.ok(fmMatch, `${relSkill} must have YAML frontmatter`);
     const fm = parseSimpleYaml(fmMatch[1]);
-    assert.equal(typeof fm.name, "string", `${relSkill} frontmatter must define name`);
+    assert.equal(fm.name, expectedName, `${relSkill} frontmatter name mismatch`);
     assert.equal(typeof fm.description, "string", `${relSkill} frontmatter must define description`);
 
     for (const requiredToken of [
       "npx @letterstory/letter init",
       "npx @letterstory/letter build",
+      "npx @letterstory/letter test",
       "npx @letterstory/letter check",
       "npx @letterstory/letter deploy",
+      "agents.letter.dev",
       "createNextAgentSiteProxy",
       "@letterstory/letter/next",
       "/api",
@@ -439,8 +496,11 @@ test("Claude Code and Codex plugin manifests and skills are valid and complete",
     assert.ok(!raw.includes("@letterstory/agent-site"), `${relSkill} must not reference deprecated @letterstory/agent-site`);
   }
 
-  // 3. Codex agents/openai.yaml metadata manifest
-  const codexMetaRaw = await readFile(path.join(REPO_ROOT, "plugins", "codex", "agents", "openai.yaml"), "utf8");
+  // 4. Codex skill agents/openai.yaml metadata manifest
+  const codexMetaRaw = await readFile(
+    path.join(codexPluginDir, "skills", "letter-agent-site", "agents", "openai.yaml"),
+    "utf8",
+  );
   const codexMeta = parseSimpleYaml(codexMetaRaw);
   assert.equal(typeof codexMeta.interface?.display_name, "string");
   assert.equal(typeof codexMeta.interface?.short_description, "string");

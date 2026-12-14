@@ -1,12 +1,33 @@
 {
   "name": "letter",
-  "description": "Letter plugins for Claude Code",
-  "owner": { "name": "Letterstory", "url": "https://github.com/letterstory/letter" },
+  "description": "Official Letter plugins for Claude Code — set up, verify, and deploy Agent Sites.",
+  "owner": {
+    "name": "Letterstory",
+    "email": "support@letterstory.com",
+    "url": "https://letter.dev"
+  },
   "plugins": [
     {
       "name": "letter-agent-site",
+      "version": "0.2.0",
       "source": "./plugins/claude-code",
-      "description": "Set up, verify, and deploy an Agent Site using @letterstory/letter."
+      "description": "Set up, verify, and deploy an Agent Site (Markdown twins, grounded /ask, Streamable HTTP /mcp, and llms.txt discovery) using @letterstory/letter.",
+      "homepage": "https://docs.letter.dev",
+      "repository": "https://github.com/letterstory/letter",
+      "license": "MIT",
+      "category": "development",
+      "tags": [
+        "agent-site",
+        "llms-txt",
+        "mcp",
+        "markdown",
+        "ai-agents",
+        "geo",
+        "nextjs",
+        "astro",
+        "openapi",
+        "letter"
+      ]
     }
   ]
 }
