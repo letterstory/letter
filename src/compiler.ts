@@ -7,11 +7,11 @@ import {
   type ResolvedAgentSiteConfig,
 } from "./config.js";
 import { detectSourceDrift, type AgentSiteManifest, type DriftReport, type ManifestPageEntry } from "./drift.js";
-import { crawlPublicSite } from "./sources/crawl.js";
+import { crawlDynamicRoutes, crawlPublicSite } from "./sources/crawl.js";
 import { fetchEvidenceSources } from "./sources/evidence.js";
 import { extractOpenApiSources } from "./sources/openapi.js";
 import { loadCuratedOverrides } from "./sources/overrides.js";
-import { extractRepoSources, sha256, type SourceDocument } from "./sources/repo.js";
+import { extractRepoSources, sha256, type DynamicRoute, type SourceDocument } from "./sources/repo.js";
 import { applyBrandOverride, DEFAULT_BRAND_KIT, extractBrandKit, type BrandKit } from "./sources/brand.js";
 import { buildAgentSitePage, type ExampleAnswer, type PageEntry } from "./page.js";
 import { answerQuestion } from "./runtime/ask.js";
@@ -390,11 +390,13 @@ export async function compileAgentSite(options: {
   let primaryDocs: SourceDocument[];
   let openApiTools: CustomActionConfig[] = [];
   if (config.source === "repo") {
+    const dynamicRoutes: DynamicRoute[] = [];
     const repoDocs = await extractRepoSources({
       rootDir,
       siteUrl: config.siteUrl,
       contentDirs: config.contentDirs,
       openApi: { enabled: false },
+      dynamicRoutes,
     });
     const openApiResult = await extractOpenApiSources({
       rootDir,
@@ -403,6 +405,18 @@ export async function compileAgentSite(options: {
     });
     const seenRoutes = new Set(repoDocs.map((d) => d.route));
     primaryDocs = [...repoDocs, ...openApiResult.docs.filter((d) => !seenRoutes.has(d.route))];
+    // `[slug]` pages have no text in the repo: read them from the live site. LETTER_PAGE_FETCH=0 skips it (tests).
+    const skipLive = options.offline || (!options.fetchImpl && process.env.LETTER_PAGE_FETCH === "0");
+    if (dynamicRoutes.length > 0 && !skipLive) {
+      const live = await crawlDynamicRoutes({
+        siteUrl: config.siteUrl,
+        routes: dynamicRoutes,
+        skipRoutes: new Set(primaryDocs.map((d) => d.route)),
+        maxPages: Math.max(0, config.maxPages - primaryDocs.length),
+        fetchImpl: options.fetchImpl,
+      }).catch(() => []);
+      primaryDocs.push(...live);
+    }
     openApiTools = openApiResult.tools;
   } else {
     if (options.offline) {

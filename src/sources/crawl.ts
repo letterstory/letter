@@ -412,3 +412,78 @@ export async function crawlPublicSite(options: {
 
   return docs;
 }
+
+/** `/blog/[slug]` -> a regex over URL paths. `[x]` is one segment, `[...x]` one or more, `[[...x]]` zero or more. */
+export function routePatternRegex(pattern: string): RegExp {
+  const esc = (s: string) => s.replace(/[.*+?^${}()|\\]/g, "\\$&");
+  let re = "";
+  for (const seg of pattern.split("/").filter(Boolean)) {
+    if (/^\[\[\.\.\.[^\]]+\]\]$/.test(seg)) re += "(?:/[^?#]+)?";
+    else if (/^\[\.\.\.[^\]]+\]$/.test(seg)) re += "/[^?#]+";
+    else if (/^\[[^\]]+\]$/.test(seg)) re += "/[^/?#]+";
+    else re += `/${esc(seg)}`;
+  }
+  return new RegExp(`^${re || "/"}/?$`, "i");
+}
+
+/**
+ * The pages behind a repo's dynamic routes, read from the live site: the paths the repo lists itself
+ * (`generateStaticParams`), then the site's sitemap URLs that match a pattern. A page marked noindex is skipped.
+ */
+export async function crawlDynamicRoutes(options: {
+  siteUrl: string;
+  routes: Array<{ pattern: string; paths: string[] }>;
+  skipRoutes: Set<string>;
+  maxPages: number;
+  fetchImpl?: typeof fetch;
+}): Promise<SourceDocument[]> {
+  if (options.routes.length === 0 || options.maxPages <= 0 || !isSafePublicUrl(options.siteUrl)) return [];
+  const fetchFn = options.fetchImpl ?? fetch;
+  const originUrl = new URL(options.siteUrl);
+  const regexes = options.routes.map((r) => routePatternRegex(r.pattern));
+  const routeOf = (u: string) => {
+    const p = new URL(u).pathname;
+    return p === "/" ? "/" : p.replace(/\/+$/, "");
+  };
+  const candidates: string[] = [];
+  const add = (u: string | null) => {
+    if (!u || candidates.includes(u) || options.skipRoutes.has(routeOf(u))) return;
+    candidates.push(u);
+  };
+  for (const r of options.routes) for (const p of r.paths) add(normalizeCrawlUrl(p, originUrl));
+  let sitemap: string[] = [];
+  try {
+    sitemap = await discoverSitemapUrls(originUrl, Math.max(options.maxPages * 4, 200), fetchFn);
+  } catch {
+    sitemap = [];
+  }
+  for (const u of sitemap) if (regexes.some((re) => re.test(new URL(u).pathname))) add(u);
+
+  const docs: SourceDocument[] = [];
+  for (const url of candidates) {
+    if (docs.length >= options.maxPages) break;
+    try {
+      const { res, finalUrl } = await fetchPublicWithSafeRedirects(url, originUrl.hostname, fetchFn);
+      if (!res.ok || !(res.headers.get("content-type") ?? "").includes("text/html")) continue;
+      if (/noindex/i.test(res.headers.get("x-robots-tag") ?? "")) continue;
+      const raw = await res.text();
+      const robots = raw.match(/<meta\b[^>]*\bname=["']robots["'][^>]*>/i)?.[0];
+      if (robots && /noindex/i.test(robots)) continue;
+      const route = routeOf(url);
+      if (docs.some((d) => d.route === route)) continue;
+      const title = extractHtmlTitle(raw, route);
+      docs.push({
+        route,
+        title,
+        markdown: htmlPageToMarkdown(raw, title),
+        canonicalUrl: finalUrl,
+        sourceRef: finalUrl,
+        sourceHash: sha256(raw),
+        owner: "generated",
+      });
+    } catch {
+      // One page failing to load doesn't stop the build.
+    }
+  }
+  return docs;
+}

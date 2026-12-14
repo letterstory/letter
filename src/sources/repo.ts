@@ -430,6 +430,93 @@ function hasDynamicSegment(segments: string[]): boolean {
   return segments.some((seg) => /^\[.*\]$/.test(seg));
 }
 
+/** A route with `[param]` segments: the pattern, the file that renders it, and any paths the repo lists for it. */
+export interface DynamicRoute {
+  pattern: string;
+  sourceRef: string;
+  /** Concrete paths from a literal `generateStaticParams` / `getStaticPaths`; empty when the repo can't list them. */
+  paths: string[];
+}
+
+/**
+ * Paths a page lists itself in a literal `generateStaticParams()` (Next app router) or `getStaticPaths()` (pages
+ * router, Astro) return value: `[{ slug: "a" }, { slug: ["x", "y"] }]`. Anything computed returns [].
+ */
+export function staticParamPaths(source: string, pattern: string): string[] {
+  const fn = /\b(?:generateStaticParams|getStaticPaths)\b[^{]*\{/.exec(source);
+  if (!fn) return [];
+  const body = source.slice(fn.index + fn[0].length, fn.index + fn[0].length + 20_000);
+  const ret = /\breturn\s*(?:\{\s*paths\s*:\s*)?\[/.exec(body);
+  if (!ret) return [];
+  const listStart = ret.index + ret[0].length;
+  let depth = 1;
+  let end = listStart;
+  for (; end < body.length && depth > 0; end++) {
+    if (body[end] === "[") depth++;
+    else if (body[end] === "]") depth--;
+  }
+  const list = body.slice(listStart, end - 1);
+  const paths: string[] = [];
+  // Each element: `{ slug: "a" }` or `{ params: { slug: "a" } }`, with string or string-array values only.
+  for (const obj of list.matchAll(/\{((?:[^{}]|\{[^{}]*\})*)\}/g)) {
+    const inner = obj[1].replace(/^\s*params\s*:\s*\{([\s\S]*)\}\s*,?\s*$/, "$1");
+    const values = new Map<string, string>();
+    let ok = true;
+    for (const prop of inner.split(/,(?![^[]*\])/)) {
+      if (!prop.trim()) continue;
+      const m = prop.match(/^\s*["']?([\w$]+)["']?\s*:\s*(?:["'`]([^"'`$]*)["'`]|\[([^\]]*)\])\s*$/);
+      if (!m) {
+        ok = false;
+        break;
+      }
+      if (m[2] !== undefined) values.set(m[1], encodeURIComponent(m[2]));
+      else {
+        const parts = [...m[3].matchAll(/["'`]([^"'`$]*)["'`]/g)].map((p) => encodeURIComponent(p[1]));
+        values.set(m[1], parts.join("/"));
+      }
+    }
+    if (!ok) return [];
+    let missing = false;
+    const filled = pattern.replace(/\[\[?(?:\.\.\.)?([\w$]+)\]?\]/g, (_, name: string) => {
+      const v = values.get(name);
+      if (v === undefined) missing = true;
+      return v ?? "";
+    });
+    if (missing) continue;
+    const clean = filled.replace(/\/+/g, "/").replace(/(.)\/$/, "$1") || "/";
+    if (!paths.includes(clean)) paths.push(clean);
+  }
+  return paths;
+}
+
+const NEXT_LAYOUT_FILES = ["layout.tsx", "layout.jsx", "layout.ts", "layout.js"];
+
+/** True when a Next.js layout between the page and the app dir says `robots: { index: false }`: it covers every page under it. */
+function layoutNoindex(pageFile: string, appDir: string, cache: Map<string, boolean>): boolean {
+  let dir = path.dirname(pageFile);
+  while (dir.startsWith(appDir)) {
+    let hit = cache.get(dir);
+    if (hit === undefined) {
+      hit = false;
+      for (const name of NEXT_LAYOUT_FILES) {
+        const file = path.join(dir, name);
+        if (!existsSync(file)) continue;
+        try {
+          hit = Boolean(extractNextMetadata(readFileSync(file, "utf8")).noindex);
+        } catch {
+          hit = false;
+        }
+        break;
+      }
+      cache.set(dir, hit);
+    }
+    if (hit) return true;
+    if (dir === appDir) break;
+    dir = path.dirname(dir);
+  }
+  return false;
+}
+
 function remixFileToRoute(relFromDir: string): string | null {
   const normalizedPath = relFromDir.replace(/\\/g, "/");
   const withoutExt = normalizedPath.replace(/\.(tsx|jsx|mdx|md)$/i, "");
@@ -461,7 +548,14 @@ function remixFileToRoute(relFromDir: string): string | null {
   return flatTokens.length ? `/${flatTokens.join("/")}` : "/";
 }
 
-function filePathToRoute(relFromDir: string, dirPrefix: string, kind: DirKind): string | null {
+/** Next.js intercepting routes (`(.)photo`, `(..)feed`, `(...)login`) render another route in a modal. */
+const INTERCEPTING_SEGMENT = /^\(\.{1,3}\)/;
+
+/**
+ * The URL a file serves, or null when it serves none. With `allowDynamic`, a page under `[slug]` segments returns its
+ * pattern (`/blog/[slug]`) instead of null, so the build can read those pages from the live site.
+ */
+function filePathToRoute(relFromDir: string, dirPrefix: string, kind: DirKind, allowDynamic = false): string | null {
   const normalizedPath = relFromDir.replace(/\\/g, "/");
   const rawSegments = normalizedPath.split("/").filter(Boolean);
   if (rawSegments.length === 0) return null;
@@ -470,11 +564,11 @@ function filePathToRoute(relFromDir: string, dirPrefix: string, kind: DirKind): 
     const fileName = rawSegments[rawSegments.length - 1].toLowerCase();
     if (!NEXT_APP_PAGE_FILES.has(fileName)) return null;
     const dirSegments = rawSegments.slice(0, -1);
-    if (dirSegments.some((seg) => seg.startsWith("_") || seg.startsWith("@"))) return null;
+    if (dirSegments.some((seg) => seg.startsWith("_") || INTERCEPTING_SEGMENT.test(seg))) return null;
     if (dirSegments.some((seg) => PRIVATE_ROUTE_GROUPS.has(seg.toLowerCase()))) return null;
-    if (hasDynamicSegment(dirSegments)) return null;
-    // Strip Next.js route groups like `(marketing)`
-    const routeSegments = dirSegments.filter((seg) => !/^\([^)]+\)$/.test(seg));
+    if (!allowDynamic && hasDynamicSegment(dirSegments)) return null;
+    // Route groups `(marketing)` and parallel-route slots `@modal` don't appear in the URL.
+    const routeSegments = dirSegments.filter((seg) => !/^\([^)]+\)$/.test(seg) && !seg.startsWith("@"));
     return routeSegments.length ? `/${routeSegments.join("/")}` : "/";
   }
 
@@ -484,7 +578,7 @@ function filePathToRoute(relFromDir: string, dirPrefix: string, kind: DirKind): 
     const dirSegments = rawSegments.slice(0, -1);
     if (dirSegments.some((seg) => seg.startsWith("_"))) return null;
     if (dirSegments.some((seg) => PRIVATE_ROUTE_GROUPS.has(seg.toLowerCase()))) return null;
-    if (hasDynamicSegment(dirSegments)) return null;
+    if (!allowDynamic && hasDynamicSegment(dirSegments)) return null;
     const routeSegments = dirSegments.filter((seg) => !/^\([^)]+\)$/.test(seg));
     return routeSegments.length ? `/${routeSegments.join("/")}` : "/";
   }
@@ -500,7 +594,7 @@ function filePathToRoute(relFromDir: string, dirPrefix: string, kind: DirKind): 
     if (rawSegments.some((seg) => seg.startsWith("_"))) return null;
     const withoutExt = normalizedPath.replace(/\.(tsx|jsx|js|mdx|md|astro|txt|html)$/i, "");
     const segs = withoutExt.split("/").filter(Boolean);
-    if (hasDynamicSegment(segs)) return null;
+    if (!allowDynamic && hasDynamicSegment(segs)) return null;
     const normalized = withoutExt.replace(/\/index$|^index$/i, "");
     return normalized ? `/${normalized}` : "/";
   }
@@ -551,7 +645,7 @@ async function walkFiles(dir: string, kind: DirKind, out: string[], depth = 0): 
     if (IGNORED_DIRS.has(entry.name) || entry.name.startsWith(".")) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (kind === "next-app" && (entry.name.startsWith("_") || entry.name.startsWith("@"))) continue;
+      if (kind === "next-app" && (entry.name.startsWith("_") || INTERCEPTING_SEGMENT.test(entry.name))) continue;
       if (kind === "pages-or-astro" && depth === 0 && entry.name.toLowerCase() === "api") continue;
       if (kind === "sveltekit-routes" && depth === 0 && entry.name.toLowerCase() === "api") continue;
       if (kind === "static-html" && depth === 0 && entry.name.toLowerCase() === "docs") continue;
@@ -581,6 +675,8 @@ export async function extractRepoSources(options: {
   siteUrl: string;
   contentDirs: string[];
   openApi?: OpenApiSourceOptions;
+  /** Filled with the dynamic routes (`/blog/[slug]`) the repo can't render on its own; the build reads them live. */
+  dynamicRoutes?: DynamicRoute[];
 }): Promise<SourceDocument[]> {
   const docs: SourceDocument[] = [];
   const seenRoutes = new Set<string>();
@@ -596,6 +692,9 @@ export async function extractRepoSources(options: {
   } catch {
     realRoot = absRoot;
   }
+  // Every path below is under the real root. Imported components resolve to real paths, so a root reached through a
+  // symlink (macOS tmpdir: /var -> /private/var) would otherwise key them `../../../private/var/...`.
+  const rootDir = realRoot;
   const isInsideRoot = (p: string): boolean => {
     const inside = (cand: string, base: string) => cand === base || cand.startsWith(`${base}${path.sep}`);
     if (!inside(p, absRoot) && !inside(p, realRoot)) return false;
@@ -607,7 +706,7 @@ export async function extractRepoSources(options: {
   };
 
   for (const relDir of contentDirs) {
-    const absDir = path.resolve(absRoot, relDir);
+    const absDir = path.resolve(rootDir, relDir);
     if (!isInsideRoot(absDir)) continue;
     try {
       const info = await stat(absDir);
@@ -617,7 +716,7 @@ export async function extractRepoSources(options: {
     }
 
     const kind = await classifyDir(relDir, absDir);
-    const appRoot = deriveAppRoot(options.rootDir, relDir, kind);
+    const appRoot = deriveAppRoot(rootDir, relDir, kind);
     const dirPrefix = deriveDirPrefix(relDir, kind);
     const files: string[] = [];
     await walkFiles(absDir, kind, files);
@@ -635,15 +734,27 @@ export async function extractRepoSources(options: {
     }
 
     const fileCache = new Map<string, string | null>();
+    const layoutCache = new Map<string, boolean>();
     for (const file of files) {
       const relFromDir = path.relative(absDir, file);
       const route = filePathToRoute(relFromDir, dirPrefix, kind);
-      if (!route || seenRoutes.has(route)) continue;
+      if (kind === "next-app" && layoutNoindex(file, absDir, layoutCache)) continue;
+      const relRef = path.relative(rootDir, file).replace(/\\/g, "/");
+      if (!route) {
+        // A `[slug]` page has no text of its own to read: record it, and the build reads its pages from the live site.
+        const pattern = filePathToRoute(relFromDir, dirPrefix, kind, true);
+        if (!pattern || !options.dynamicRoutes || isPrivateAppRoute(pattern)) continue;
+        const raw = await readFile(file, "utf8");
+        const meta = /\.mdx?$/i.test(file) ? stripFrontmatter(raw) : extractNextMetadata(raw);
+        if (meta.noindex) continue;
+        options.dynamicRoutes.push({ pattern, sourceRef: relRef, paths: staticParamPaths(raw, pattern) });
+        continue;
+      }
+      if (seenRoutes.has(route)) continue;
       if (kind !== "content" && isPrivateAppRoute(route)) continue;
 
       const raw = await readFile(file, "utf8");
       const ext = path.extname(file).toLowerCase();
-      const relRef = path.relative(options.rootDir, file).replace(/\\/g, "/");
       const collectedHashes: Record<string, string> = { [relRef]: sha256(raw) };
 
       let title: string | undefined;
@@ -658,7 +769,7 @@ export async function extractRepoSources(options: {
         const resolveComponent = makeComponentResolver({
           currentFile: file,
           source: raw,
-          rootDir: options.rootDir,
+          rootDir: rootDir,
           appRoot,
           depth: 0,
           visited: new Set([file]),
@@ -677,7 +788,7 @@ export async function extractRepoSources(options: {
         const resolveComponent = makeComponentResolver({
           currentFile: file,
           source: raw,
-          rootDir: options.rootDir,
+          rootDir: rootDir,
           appRoot,
           depth: 0,
           visited: new Set([file]),
@@ -693,7 +804,7 @@ export async function extractRepoSources(options: {
         const resolveComponent = makeComponentResolver({
           currentFile: file,
           source: raw,
-          rootDir: options.rootDir,
+          rootDir: rootDir,
           appRoot,
           depth: 0,
           visited: new Set([file]),
@@ -741,7 +852,7 @@ export async function extractRepoSources(options: {
   }
 
   const openApiResult = await extractOpenApiSources({
-    rootDir: options.rootDir,
+    rootDir: rootDir,
     siteUrl: options.siteUrl,
     openApi: options.openApi,
   });
