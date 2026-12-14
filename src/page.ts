@@ -2,7 +2,7 @@
  * The page a person sees when they open an Agent Site in a browser (`index.html`), themed by the site's brand kit:
  * their header, an ask box with cited answers, how to connect an agent, the discovery files and every page agents
  * read. The claim banner shows only when the URL hash carries a claim token (`#claim=<token>&exp=<unix seconds>`),
- * so the token is never in the page source.
+ * so the token is never in the page source. A site that is already someone's (`claimable: false`) has no banner at all.
  */
 import { contrast, parseColor, type BrandKit } from "./sources/brand.js";
 
@@ -16,6 +16,8 @@ export interface PageEntry {
 
 export interface ExampleAnswer {
   outcome: "answered" | "not_in_sources";
+  /** A written answer whose `[n]` marks point at `citations[n - 1]`. Without it the page shows the citations' quotes. */
+  text?: string;
   citations: Array<{ route: string; title: string; canonicalUrl: string; quote: string }>;
 }
 
@@ -28,6 +30,8 @@ export interface AgentSitePageInput {
   examples: Array<{ question: string; answer: ExampleAnswer }>;
   discovery: string[];
   visitorScriptTag?: string;
+  /** False for a site that already has an owner: the page leaves out the claim banner. Default true. */
+  claimable?: boolean;
 }
 
 const MAX_PAGE_CARDS = 12;
@@ -102,6 +106,7 @@ const TICK =
 
 export function buildAgentSitePage(input: AgentSitePageInput): string {
   const { kit, name } = input;
+  const claimable = input.claimable !== false;
   const host = new URL(input.siteUrl).hostname.replace(/^www\./, "");
   const c = kit.colors;
   const dark = kit.scheme === "dark";
@@ -282,13 +287,13 @@ dialog::backdrop{background:#0007}
 </style>
 </head>
 <body>
-<div class="claim" id="claim" role="region" aria-label="Claim this Agent Site" hidden><div class="wrap">
+${claimable ? `<div class="claim" id="claim" role="region" aria-label="Claim this Agent Site" hidden><div class="wrap">
   <div class="tiles" aria-hidden="true">${LETTER_TILES}</div>
   <div class="msg"><b>This Agent Site is a preview.</b><span>Claim it to keep it live and put it on letter.${escapeHtml(host)}.</span></div>
   <div class="clock" id="clock" aria-label="Time left"></div>
   <a class="go" id="claimGo" href="https://letter.dev/agentsite" rel="noreferrer">Claim it free <span aria-hidden="true">→</span></a>
 </div></div>
-
+` : ""}
 <header><div class="wrap">
   <a class="logo" href="${escapeHtml(input.siteUrl)}" aria-label="${escapeHtml(name)}">${logo}</a>
   <span class="tag">Agent Site</span>
@@ -367,24 +372,34 @@ const short = (t) => String(t || "").replace(/\s+[·|–—-]\s+[^·|–—-]*$/
 const origin = /^https?:$/.test(location.protocol) ? location.origin : "https://" + D.agentHost;
 
 function render(q, r) {
-  const cites = (r && r.citations || []).slice(0, 3);
-  if (!r || r.outcome !== "answered" || !cites.length) {
+  const text = r && typeof r.text === "string" && r.text.trim() ? r.text.trim() : "";
+  const cites = (r && r.citations || []).slice(0, text ? 8 : 3);
+  if (!r || r.outcome !== "answered" || (!cites.length && !text)) {
     $("out").innerHTML = '<div class="ans"><div><p class="q">' + esc(q) + '</p><p class="gap">' + esc(D.name) + "'s pages don't answer that yet.</p><p>The team sees this question and can add the answer.</p></div></div>";
     return;
   }
-  $("out").innerHTML = '<div class="ans"><div><p class="q">' + esc(q) + '</p><p class="a">' +
-    cites.map((c, i) => esc(c.quote) + "<sup>" + (i + 1) + "</sup>").join("\n\n") +
-    '</p><p class="meta">Quoted from ' + esc(D.host) + '</p></div><div class="srcs"><h3>Sources</h3>' +
+  const body = text
+    ? esc(text).replace(/\[(\d{1,2})\]/g, (m, n) => (+n >= 1 && +n <= cites.length ? "<sup>" + n + "</sup>" : m))
+    : cites.map((c, i) => esc(c.quote) + "<sup>" + (i + 1) + "</sup>").join("\n\n");
+  $("out").innerHTML = '<div class="ans"><div><p class="q">' + esc(q) + '</p><p class="a">' + body +
+    '</p><p class="meta">' + (text ? "From " : "Quoted from ") + esc(D.host) + '</p></div>' + (cites.length ? '<div class="srcs"><h3>Sources</h3>' +
     cites.map((c, i) => '<a class="src" href="' + esc(http(c.canonicalUrl) || "#") + '"><b><i>' + (i + 1) + "</i>" + esc(short(c.title)) + "</b><span>" + esc(c.route) + "</span></a>").join("") +
-    "</div></div>";
+    "</div>" : "") + "</div>";
 }
 function fail(q) {
   $("out").innerHTML = '<div class="ans"><div><p class="q">' + esc(q) + '</p><p class="gap">Couldn\'t reach this site. Try again.</p></div></div>';
 }
-// The local /ask returns citations; the self-hosted one returns NLWeb results. Both become citations.
+const routeOf = (u) => { try { return new URL(u).pathname; } catch (e) { return "/"; } };
+// The local /ask returns citations; the self-hosted one returns NLWeb results. Both become citations. Numbered
+// citations ({ n }) are marks in a written answer, so that answer is shown with them.
 function normalize(j) {
   if (!j || typeof j !== "object") return null;
-  if (Array.isArray(j.citations)) return { outcome: j.outcome, citations: j.citations };
+  if (Array.isArray(j.citations)) {
+    const numbered = j.citations.length > 0 && j.citations.every((c) => c && typeof c.n === "number");
+    const citations = j.citations.map((c) => ({ title: c.title || "", canonicalUrl: c.canonicalUrl || c.url || "", quote: c.quote || "", route: c.route || (c.url ? routeOf(c.url) : "") }));
+    const text = numbered || (!j.citations.length && j.outcome === "answered") ? j.answer : undefined;
+    return { outcome: j.outcome, citations: numbered ? j.citations.slice().sort((a, b) => a.n - b.n).map((c) => citations[j.citations.indexOf(c)]) : citations, text: text };
+  }
   const outcome = j.outcome || (j._meta && j._meta.outcome);
   const citations = (Array.isArray(j.results) ? j.results : []).map((x) => {
     let route = "/"; try { route = new URL(x.url).pathname; } catch (e) {}
@@ -399,7 +414,7 @@ async function ask(q) {
   const n = ++pending;
   $("out").innerHTML = '<div class="ans"><div><p class="q">' + esc(q) + '</p><p class="meta">Reading ' + esc(D.host) + "…</p></div></div>";
   try {
-    const res = await fetch("/ask", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ query: { text: q } }) });
+    const res = await fetch("/ask", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ question: q, query: { text: q } }) });
     const j = normalize(await res.json());
     if (n !== pending) return;
     if (!res.ok || !j) return fail(q);
@@ -467,8 +482,9 @@ function fromPath() {
 window.addEventListener("popstate", fromPath);
 fromPath();
 
-// Claim banner: only while the URL hash carries the claim token, so the token is never in the page or in storage.
+// Claim banner: only on a claimable page, and only while the URL hash carries the claim token, so the token is never in the page or in storage.
 (function () {
+  if (!$("claim")) return;
   const h = location.hash.slice(1);
   if (!/^claim=/.test(h)) return;
   const p = new URLSearchParams(h);

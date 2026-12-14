@@ -447,4 +447,80 @@ test("init refuses an existing config before fetching anything", async () => {
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+test("page: an owned site (claimable: false) has no claim banner", () => {
+  const html = pageWith({ claimable: false });
+  assert.doesNotMatch(html, /id="claim"/);
+  assert.match(html, /if \(!\$\("claim"\)\) return;/);
+  assert.match(pageWith(), /<div class="claim" id="claim"/);
+});
+
+/** Runs the page's script against a stub DOM and a stubbed fetch, and returns the answer area after `q` is asked. */
+async function askOnPage(html, q, reply) {
+  const els = new Map();
+  const handlers = {};
+  const el = (id) => {
+    if (!els.has(id))
+      els.set(id, { id, innerHTML: "", textContent: "", value: "", hidden: false, open: false, dataset: {}, href: "", showModal() {}, close() {}, addEventListener: (t, fn) => (handlers[`${id}:${t}`] = fn) });
+    return els.get(id);
+  };
+  el("data").textContent = html.match(/<script type="application\/json" id="data">([\s\S]*?)<\/script>/)[1];
+  const script = html.match(/<script>\n(\{[\s\S]*?\n\})\n<\/script>/)[1];
+  let sent = null;
+  const sandbox = {
+    document: { getElementById: (id) => (id === "claim" ? null : el(id)) },
+    location: { protocol: "https:", origin: "https://letter.acme.com", pathname: "/", hash: "", href: "https://letter.acme.com/", hostname: "letter.acme.com" },
+    history: { pushState() {} },
+    window: { addEventListener() {} },
+    navigator: {},
+    URL,
+    URLSearchParams,
+    setTimeout,
+    setInterval,
+    fetch: async (url, init) => {
+      sent = JSON.parse(init.body);
+      return { ok: true, json: async () => reply };
+    },
+  };
+  const vm = await import("node:vm");
+  vm.runInNewContext(script, sandbox);
+  el("q").value = q;
+  handlers["askForm:submit"]({ preventDefault() {} });
+  await new Promise((r) => setTimeout(r, 0));
+  await new Promise((r) => setTimeout(r, 0));
+  return { out: el("out").innerHTML, sent };
+}
+
+test("page: Ask shows the app's written answer with its numbered sources", async () => {
+  const html = pageWith({ examples: [] });
+  const { out, sent } = await askOnPage(html, "How much is it?", {
+    outcome: "answered",
+    answer: "Acme costs $10 a month [1].",
+    citations: [{ n: 1, source_id: "s1", title: "Pricing", url: "https://acme.com/pricing", quote: "$10 a month" }],
+    transact_id: "t1",
+  });
+  assert.equal(sent.question, "How much is it?");
+  assert.equal(sent.query.text, "How much is it?");
+  assert.match(out, /Acme costs \$10 a month <sup>1<\/sup>\./);
+  assert.match(out, /href="https:\/\/acme\.com\/pricing"/);
+  assert.match(out, /<span>\/pricing<\/span>/);
+});
+
+test("page: a self-hosted NLWeb answer still shows its quotes", async () => {
+  const html = pageWith({ examples: [] });
+  const { out } = await askOnPage(html, "What is Acme?", {
+    _meta: { outcome: "answered" },
+    answer: "ignored",
+    results: [{ name: "About", url: "https://acme.com/about", description: "Acme makes widgets.", grounding: { evidence: "Acme makes widgets." } }],
+  });
+  assert.match(out, /Acme makes widgets\.<sup>1<\/sup>/);
+  assert.doesNotMatch(out, /ignored/);
+});
+
+test("page: an example with written text shows it, without sources when it has none", async () => {
+  const html = pageWith({ examples: [{ question: "Do you ship?", answer: { outcome: "answered", text: "Yes, worldwide.", citations: [] } }] });
+  const data = JSON.parse(html.match(/<script type="application\/json" id="data">([\s\S]*?)<\/script>/)[1]);
+  assert.equal(data.examples[0].answer.text, "Yes, worldwide.");
+  const { out } = await askOnPage(html, "Do you ship?", null);
+  assert.match(out, /Yes, worldwide\./);
+  assert.doesNotMatch(out, /Sources/);
 });
