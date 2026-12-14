@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="520" viewBox="0 0 1280 520">
+  <rect width="1280" height="520" fill="#120d0b"/>
+  <!-- left: name and line -->
+  <rect x="64" y="72" width="56" height="56" rx="14" fill="#f4efec"/>
+  <text x="92" y="112" text-anchor="middle" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="32" font-weight="800" fill="#120d0b">L</text>
+  <text x="136" y="111" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="30" font-weight="700" fill="#f4efec">Letter</text>
+  <text x="64" y="200" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="54" font-weight="800" fill="#f4efec" letter-spacing="-1">Your website,</text>
+  <text x="64" y="262" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="54" font-weight="800" fill="#f4efec" letter-spacing="-1">ready for agents.</text>
+  <text x="64" y="318" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="21" fill="#a8a09b">An open-source Agent Site framework.</text>
+  <text x="64" y="348" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="21" fill="#a8a09b">Build it from your repo or your URL. Host it anywhere.</text>
+  <rect x="64" y="392" width="440" height="56" rx="12" fill="#1b1513" stroke="#2c2421"/>
+  <text x="88" y="427" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="18" fill="#ff4a1c">$</text>
+  <text x="110" y="427" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="18" fill="#f4efec">npx @letterstory/letter init</text>
+
+  <!-- right: an agent asking the site -->
+  <rect x="640" y="56" width="576" height="408" rx="20" fill="#1f1816"/>
+  <circle cx="672" cy="86" r="6" fill="#3a312e"/><circle cx="692" cy="86" r="6" fill="#3a312e"/><circle cx="712" cy="86" r="6" fill="#3a312e"/>
+  <text x="928" y="91" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" fill="#9d948f">letter.acme.com</text>
+  <line x1="640" y1="112" x2="1216" y2="112" stroke="#2f2724"/>
+
+  <text x="672" y="152" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="15" fill="#9d948f">agent →</text>
+  <text x="752" y="152" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="15" fill="#f4efec">GET /ask?q=Do you have a free plan?</text>
+
+  <rect x="672" y="174" width="512" height="128" rx="12" fill="#2a2321"/>
+  <text x="692" y="206" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="17" fill="#f4efec">Yes. New accounts start free, and no card</text>
+  <text x="692" y="232" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="17" fill="#f4efec">is needed to begin.</text>
+  <text x="868" y="232" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="700" fill="#ff4a1c">1</text>
+  <rect x="692" y="252" width="150" height="30" rx="8" fill="#1f1816" stroke="#3a312e"/>
+  <text x="706" y="272" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" fill="#d9d1cc"><tspan fill="#ff4a1c" font-weight="700">1 </tspan> acme.com/pricing</text>
+  <circle cx="1060" cy="267" r="5" fill="#4cd28b"/>
+  <text x="1072" y="272" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" fill="#4cd28b">quoted, not guessed</text>
+
+  <text x="672" y="342" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" fill="#9d948f">also served</text>
+  <g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" fill="#f4efec">
+    <rect x="672" y="358" width="92" height="32" rx="8" fill="#2a2321"/><text x="718" y="379" text-anchor="middle">/mcp</text>
+    <rect x="772" y="358" width="112" height="32" rx="8" fill="#2a2321"/><text x="828" y="379" text-anchor="middle">/llms.txt</text>
+    <rect x="892" y="358" width="122" height="32" rx="8" fill="#2a2321"/><text x="953" y="379" text-anchor="middle">/agents.md</text>
+    <rect x="1022" y="358" width="162" height="32" rx="8" fill="#2a2321"/><text x="1103" y="379" text-anchor="middle">/pricing.md</text>
+    <rect x="672" y="398" width="252" height="32" rx="8" fill="#2a2321"/><text x="798" y="419" text-anchor="middle">/.well-known/mcp.json</text>
+    <rect x="932" y="398" width="132" height="32" rx="8" fill="#2a2321"/><text x="998" y="419" text-anchor="middle">WebMCP</text>
+    <rect x="1072" y="398" width="112" height="32" rx="8" fill="#2a2321"/><text x="1128" y="419" text-anchor="middle">+4 more</text>
+  </g>
+</svg>
