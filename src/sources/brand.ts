@@ -699,7 +699,8 @@ function cmpSpec(a: [number, number, number], b: [number, number, number]): numb
 
 /** Replaces `var(--x, fallback)` with its value, recursively. */
 export function resolveVars(value: string, vars: Map<string, string>, depth = 0): string {
-  if (depth > 12 || !value.includes("var(")) return value;
+  // Bounded: a hostile chain (var(--a) repeated, self-references) stops instead of growing without limit.
+  if (depth > 12 || value.length > 4000 || !value.includes("var(")) return value.slice(0, 4000);
   let out = "";
   let i = 0;
   while (i < value.length) {
@@ -722,6 +723,7 @@ export function resolveVars(value: string, vars: Map<string, string>, depth = 0)
     const v = vars.get(name);
     out += resolveVars(v !== undefined && v.trim() !== "" ? v : fallback, vars, depth + 1);
     i = j + 1;
+    if (out.length > 4000) break;
   }
   return resolveVars(out, vars, depth + 1);
 }
@@ -813,51 +815,90 @@ function textOf(fragment: string): string {
 }
 
 const SVG_TAGS = new Set(
-  "svg g path rect circle ellipse line polyline polygon defs lineargradient radialgradient stop clippath mask symbol use title desc text tspan pattern filter fegaussianblur feoffset feblend fecolormatrix feflood fecomposite femerge femergenode".split(" "),
+  "svg g path rect circle ellipse line polyline polygon defs lineargradient radialgradient stop clippath mask symbol use text tspan pattern filter fegaussianblur feoffset feblend fecolormatrix feflood fecomposite femerge femergenode".split(" "),
 );
 
 /** An inline SVG made safe to embed: no scripts, handlers, styles, foreign content or external refs; sized by height. */
 export function sanitizeSvg(svg: string): { svg: string; square: boolean } | null {
   if (svg.length > 80_000) return null;
-  let s = svg
+  const stripped = svg
     .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<(script|style|foreignObject|iframe|object|embed|animate\w*|set)\b[\s\S]*?<\/\1\s*>/gi, "")
-    .replace(/<(script|style|foreignObject|iframe|object|embed|animate\w*|set)\b[^>]*\/?>/gi, "")
-    .replace(/\s(on[a-z]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    .replace(/\s(?:xlink:)?href\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, (m, v: string) => (/^["']?#/.test(v) ? m : ""))
-    .replace(/\s(?:class|style|id)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, (m, _v, off: number, all: string) => {
-      // ids stay when something in the SVG points at them (gradients, clip paths).
-      if (/^\sid/i.test(m)) {
-        const id = m.replace(/^\sid\s*=\s*["']?|["']$/gi, "");
-        return all.includes(`#${id}`) ? m : "";
-      }
-      return "";
-    });
-  // Only drawing elements survive; anything else (a, image, unknown tags) is dropped, its children kept.
-  s = s.replace(/<\/?([a-zA-Z][\w:-]*)\b[^>]*>/g, (tag, name: string) => (SVG_TAGS.has(name.toLowerCase()) ? tag : ""));
-  if (/<use\b/i.test(s) && !/<(symbol|defs)\b/i.test(s)) return null;
-  const open = s.match(/^<svg\b([^>]*)>/i);
-  if (!open) return null;
-  const attrs = parseAttrs(open[1]);
-  let viewBox = attrs.get("viewbox");
-  const w = parseFloat(attrs.get("width") ?? "");
-  const h = parseFloat(attrs.get("height") ?? "");
+    .replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, "")
+    .replace(/<(script|style|foreignObject|iframe|object|embed|animate\w*|set|title|desc|metadata)\b[\s\S]*?<\/\1\s*>/gi, "");
+  // Rebuilt tag by tag: only drawing elements, only presentational attributes, every value re-quoted and escaped.
+  // Text between tags (a <text> wordmark) is kept as escaped text; anything that isn't an allowed tag is dropped.
+  const ids = new Set<string>();
+  for (const m of stripped.matchAll(/url\(\s*#([\w-]+)\s*\)|href\s*=\s*["']#([\w-]+)["']/gi)) ids.add(m[1] ?? m[2]);
+  let out = "";
+  let rootAttrs: Map<string, string> | null = null;
+  let depth = 0;
+  const tagRe = /<(\/?)([a-zA-Z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>|([^<]+)|(<)/g;
+  let m: RegExpExecArray | null;
+  while ((m = tagRe.exec(stripped)) !== null) {
+    if (m[4] !== undefined || m[5] !== undefined) {
+      if (depth > 0) out += escapeText(m[4] ?? "");
+      continue;
+    }
+    const closing = m[1] === "/";
+    const name = m[2].toLowerCase();
+    if (!SVG_TAGS.has(name)) continue;
+    if (closing) {
+      out += `</${name}>`;
+      depth = Math.max(0, depth - 1);
+      continue;
+    }
+    const selfClosing = /\/\s*$/.test(m[3]);
+    const attrs = parseAttrs(m[3].replace(/\/\s*$/, ""));
+    if (name === "svg" && !rootAttrs) rootAttrs = attrs;
+    const kept: string[] = [];
+    for (const [k, v] of attrs) {
+      const value = safeSvgAttr(k, v, ids);
+      if (value !== null) kept.push(` ${k}="${escapeAttr(value)}"`);
+    }
+    out += `<${name}${kept.join("")}${selfClosing ? "/>" : ">"}`;
+    if (!selfClosing) depth++;
+  }
+  if (!rootAttrs || !/^<svg\b/.test(out)) return null;
+  if (/<use\b/.test(out) && !/<(symbol|defs)\b/.test(out)) return null;
+  let viewBox = rootAttrs.get("viewbox");
+  const w = parseFloat(rootAttrs.get("width") ?? "");
+  const h = parseFloat(rootAttrs.get("height") ?? "");
   if (!viewBox && w > 0 && h > 0) viewBox = `0 0 ${w} ${h}`;
   if (!viewBox) return null;
   const vb = viewBox.trim().split(/[\s,]+/).map(Number);
-  if (vb.length !== 4 || !(vb[2] > 0) || !(vb[3] > 0)) return null;
-  const hasFill = /\sfill\s*=\s*["'](?!none)[^"']+["']/i.test(s) || /currentcolor/i.test(s);
-  const keep = ["viewbox", "fill", "xmlns", "preserveaspectratio", "stroke", "stroke-width", "fill-rule", "clip-rule"];
-  const rebuilt = [...attrs]
-    .filter(([k]) => keep.includes(k) || k.startsWith("xmlns"))
-    .filter(([k]) => k !== "viewbox")
-    .map(([k, v]) => ` ${k}="${v.replace(/"/g, "&quot;")}"`)
+  if (vb.length !== 4 || vb.some((n) => !Number.isFinite(n)) || !(vb[2] > 0) || !(vb[3] > 0)) return null;
+  const hasFill = /\sfill="(?!none")[^"]+"/i.test(out);
+  const root = [...rootAttrs]
+    .map(([k, v]) => [k, safeSvgAttr(k, v, ids)] as const)
+    .filter(([k, v]) => v !== null && ["fill", "stroke", "stroke-width", "fill-rule", "clip-rule", "preserveaspectratio"].includes(k))
+    .map(([k, v]) => ` ${k}="${escapeAttr(v!)}"`)
     .join("");
-  const fillAttr = hasFill || attrs.has("fill") ? "" : ' fill="currentColor"';
-  s = s.replace(/^<svg\b[^>]*>/i, `<svg viewBox="${vb.join(" ")}"${rebuilt}${fillAttr} role="img" aria-hidden="true">`);
-  if (!/xmlns=/.test(s.slice(0, 300))) s = s.replace(/^<svg/, '<svg xmlns="http://www.w3.org/2000/svg"');
-  return { svg: s, square: vb[2] / vb[3] <= 1.4 };
+  const fillAttr = hasFill ? "" : ' fill="currentColor"';
+  out = out.replace(/^<svg\b[^>]*>/, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb.join(" ")}"${root}${fillAttr} role="img" aria-hidden="true">`);
+  return { svg: out, square: vb[2] / vb[3] <= 1.4 };
 }
+
+const SVG_ATTRS = new Set(
+  ("d fill stroke stroke-width stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset fill-rule clip-rule " +
+    "fill-opacity stroke-opacity opacity transform x y x1 y1 x2 y2 cx cy r rx ry fx fy width height points offset stop-color stop-opacity " +
+    "gradientunits gradienttransform spreadmethod patternunits patterntransform clippathunits maskunits id clip-path mask filter " +
+    "viewbox preserveaspectratio font-size font-family font-weight font-style text-anchor dominant-baseline letter-spacing " +
+    "stddeviation dx dy in in2 result mode values type operator k1 k2 k3 k4 flood-color flood-opacity color-interpolation-filters href xlink:href").split(" "),
+);
+
+/** One SVG attribute's value if it is safe to keep: presentational only, and url()/href only to an id in the same SVG. */
+function safeSvgAttr(name: string, value: string, ids: Set<string>): string | null {
+  if (!SVG_ATTRS.has(name)) return null;
+  const v = value.trim();
+  if (name === "href" || name === "xlink:href") return /^#[\w-]+$/.test(v) && ids.has(v.slice(1)) ? v : null;
+  if (name === "id") return ids.has(v) ? v : null;
+  if (/url\(/i.test(v)) return /^url\(\s*#[\w-]+\s*\)$/i.test(v) ? v : null;
+  if (/[<>]|javascript:|expression\(|@import/i.test(v) || v.length > 20_000) return null;
+  return v;
+}
+
+const escapeAttr = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const escapeText = (v: string) => decodeEntities(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 interface Anchor {
   href: string;
@@ -984,6 +1025,42 @@ function pickCta(anchors: Anchor[]): Anchor | null {
 // ---------------------------------------------------------------------------------------------------------------
 // Radius
 
+/** + - * / and parentheses over numbers (a resolved calc()); null for anything else. */
+function evalArithmetic(expr: string): number | null {
+  const tokens = expr.match(/\d*\.?\d+(?:e[+-]?\d+)?|[-+*/()]|\S/gi) ?? [];
+  let i = 0;
+  const peek = () => tokens[i];
+  const factor = (): number => {
+    const t = tokens[i++];
+    if (t === "-") return -factor();
+    if (t === "+") return factor();
+    if (t === "(") {
+      const v = sum();
+      if (tokens[i++] !== ")") throw new Error("paren");
+      return v;
+    }
+    const n = Number(t);
+    if (t === undefined || !Number.isFinite(n)) throw new Error("number");
+    return n;
+  };
+  const product = (): number => {
+    let v = factor();
+    while (peek() === "*" || peek() === "/") v = tokens[i++] === "*" ? v * factor() : v / factor();
+    return v;
+  };
+  const sum = (): number => {
+    let v = product();
+    while (peek() === "+" || peek() === "-") v = tokens[i++] === "+" ? v + product() : v - product();
+    return v;
+  };
+  try {
+    const v = sum();
+    return i === tokens.length && Number.isFinite(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 function radiusPx(value: string | undefined, vars: Map<string, string>): string | null {
   if (!value) return null;
   let v = resolveVars(value, vars).trim().split(/\s+(?![^(]*\))/)[0];
@@ -991,13 +1068,8 @@ function radiusPx(value: string | undefined, vars: Map<string, string>): string 
   if (/%$/.test(v)) return parseFloat(v) >= 25 ? "999px" : null;
   v = v.replace(/^calc\((.*)\)$/i, "$1");
   const expr = v.replace(/(-?[\d.]+)(px|rem|em)?/g, (_, n: string, unit: string | undefined) => String(parseFloat(n) * (unit === "rem" ? 16 : unit === "em" ? 15 : 1)));
-  if (!/^[\d.\s+\-*/()]+$/.test(expr)) return null;
-  let px: number;
-  try {
-    px = Number(new Function(`return (${expr})`)());
-  } catch {
-    return null;
-  }
+  const px = evalArithmetic(expr);
+  if (px === null) return null;
   if (!Number.isFinite(px) || px < 0) return null;
   return px >= 100 ? "999px" : `${Math.round(px)}px`;
 }
@@ -1033,18 +1105,32 @@ function openTag(html: string, tag: string): El | null {
   return m ? elementFromTag(tag, m[1]) : null;
 }
 
-/** Wrapper elements right inside <body>, which often carry the page background (Next.js roots, layout divs). */
-function wrappers(html: string): El[] {
+/**
+ * Wrapper elements right inside <body>, which often carry the page background (Next.js roots, layout divs): the
+ * first visible div/main at each level, skipping hidden subtrees (a closed mobile menu, a `hidden` div).
+ */
+function wrappers(html: string, isHidden: (el: El) => boolean): El[] {
   const at = html.search(/<body\b[^>]*>/i);
   if (at < 0) return [];
   const after = html.slice(at).replace(/^<body\b[^>]*>/i, "");
   const out: El[] = [];
-  const re = /<(div|main)\b([^>]*)>|<(script|noscript|style|link|template)\b[\s\S]*?(?:<\/\3>|\/>)|<(?!\/?(?:div|main)\b)[a-z][^>]*>/gi;
+  const re = /<(div|main)\b([^>]*)>|<(script|noscript|style|template)\b[\s\S]*?<\/\3>|<(link|meta|br|hr|img|input)\b[^>]*>|<(?!\/?(?:div|main)\b)([a-z][\w-]*)\b[^>]*>/gi;
   let m: RegExpExecArray | null;
   while ((m = re.exec(after)) !== null && out.length < 3) {
-    if (m[1]) out.push(elementFromTag(m[1], m[2] ?? ""));
-    else if (!m[3]) break;
-    if (re.lastIndex > 20_000) break;
+    if (re.lastIndex > 40_000) break;
+    if (m[3] || m[4]) continue;
+    if (m[5]) {
+      // Visible content before any wrapper (a header, a section): the page has no wrapper to read.
+      if (/^(?:header|nav|section|article|h1|h2|p|footer|a|button|span)$/i.test(m[5])) break;
+      continue;
+    }
+    const el = elementFromTag(m[1], m[2] ?? "");
+    if (el.attrs.has("hidden") || el.attrs.get("aria-hidden") === "true" || isHidden(el)) {
+      const whole = balancedElement(after, m.index, m[1].toLowerCase());
+      if (whole) re.lastIndex = m.index + whole.length;
+      continue;
+    }
+    out.push(el);
   }
   return out;
 }
@@ -1098,7 +1184,11 @@ export function analyzeBrand(input: { url: string; html: string; css: string; na
     if (c && c.a >= 0.9) bg = c;
   }
   let parentStyle = bodyStyle;
-  for (const w of wrappers(html)) {
+  const hiddenByCss = (el: El) => {
+    const own = computeStyle(el, rules, chain, null, false);
+    return own.props.get("display")?.trim() === "none" || own.props.get("visibility")?.trim() === "hidden";
+  };
+  for (const w of wrappers(html, hiddenByCss)) {
     const st = computeStyle(w, rules, chain, parentStyle, false);
     const c = bgOf(st);
     chain.push(w);
@@ -1302,18 +1392,66 @@ export function analyzeBrand(input: { url: string; html: string; css: string; na
 
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 LetterAgentSite";
 
+/** GET with every redirect hop checked against private addresses, reading at most `maxBytes` of the body. */
+async function safeFetch(
+  fetchImpl: typeof fetch,
+  url: string,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+): Promise<{ res: Response; url: string } | null> {
+  let current = url;
+  for (let hop = 0; hop <= 5; hop++) {
+    if (!isSafePublicUrl(current)) return null;
+    const res = await fetchImpl(current, { headers: { "user-agent": UA, ...headers }, redirect: "manual", signal });
+    const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+    if (!location) return { res, url: res.url || current };
+    try {
+      await res.body?.cancel();
+    } catch {
+      // ignore
+    }
+    try {
+      const next = new URL(location, current);
+      if (new URL(current).protocol === "https:" && next.protocol !== "https:") return null;
+      current = next.href;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+async function readCapped(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body) return (await res.text()).slice(0, maxBytes);
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (size < maxBytes) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    size += value.byteLength;
+  }
+  try {
+    await reader.cancel();
+  } catch {
+    // ignore
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks).subarray(0, maxBytes));
+}
+
 async function fetchText(
   fetchImpl: typeof fetch,
   url: string,
   opts: { timeoutMs: number; maxBytes: number; headers?: Record<string, string> },
 ): Promise<{ url: string; text: string; ok: boolean; headers: Headers } | null> {
-  if (!isSafePublicUrl(url)) return null;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs);
   try {
-    const res = await fetchImpl(url, { headers: { "user-agent": UA, accept: "*/*", ...opts.headers }, redirect: "follow", signal: ctrl.signal });
-    const text = (await res.text()).slice(0, opts.maxBytes);
-    return { url: res.url || url, text, ok: res.ok, headers: res.headers };
+    const got = await safeFetch(fetchImpl, url, { accept: "*/*", ...opts.headers }, ctrl.signal);
+    if (!got) return null;
+    const text = await readCapped(got.res, opts.maxBytes);
+    return { url: got.url, text, ok: got.res.ok, headers: got.res.headers };
   } catch {
     return null;
   } finally {
@@ -1322,19 +1460,17 @@ async function fetchText(
 }
 
 async function headOk(fetchImpl: typeof fetch, url: string, headers: Record<string, string>, timeoutMs: number): Promise<Headers | null> {
-  if (!isSafePublicUrl(url)) return null;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetchImpl(url, { headers: { "user-agent": UA, ...headers }, redirect: "follow", signal: ctrl.signal });
-    const h = res.headers;
-    const ok = res.ok;
+    const got = await safeFetch(fetchImpl, url, headers, ctrl.signal);
+    if (!got) return null;
     try {
-      await res.body?.cancel();
+      await got.res.body?.cancel();
     } catch {
       // ignore
     }
-    return ok ? h : null;
+    return got.res.ok ? got.res.headers : null;
   } catch {
     return null;
   } finally {
@@ -1408,13 +1544,17 @@ export function inlineSvgLogo(text: string, bg: string): BrandLogo | null {
   const clean = el ? sanitizeSvg(el) : null;
   if (!clean) return null;
   const page = parseColor(bg) ?? parseColor("#ffffff")!;
-  const fills = [...clean.svg.matchAll(/\s(fill|stroke)="([^"]+)"/g)].map((m) => m[2]).filter((v) => !/^(none|currentcolor)$/i.test(v) && !v.startsWith("url("));
-  const colors = fills.map(parseColor).filter((c): c is Rgba => Boolean(c));
+  // Every colour the logo paints with, gradient stops included.
+  const painted = [...clean.svg.matchAll(/\s(?:fill|stroke|stop-color)="([^"]+)"/g)]
+    .map((m) => m[1])
+    .filter((v) => !/^(none|currentcolor)$/i.test(v) && !v.startsWith("url("));
+  const colors = painted.map(parseColor).filter((c): c is Rgba => Boolean(c));
   let svg = clean.svg;
   if (colors.length && colors.every((c) => contrast(c, page) < 1.6)) {
     svg = svg.replace(/\s(fill|stroke)="([^"]+)"/g, (m, attr: string, v: string) => {
+      if (/^none$/i.test(v)) return m;
       const c = parseColor(v);
-      return c && contrast(c, page) < 1.6 ? ` ${attr}="currentColor"` : m;
+      return v.startsWith("url(") || (c && contrast(c, page) < 1.6) ? ` ${attr}="currentColor"` : m;
     });
   }
   return { svg, square: clean.square };

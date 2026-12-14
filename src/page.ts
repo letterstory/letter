@@ -262,7 +262,7 @@ dialog::backdrop{background:#0007}
   <div class="tiles" aria-hidden="true">${LETTER_TILES}</div>
   <div class="msg"><b>This Agent Site is a preview.</b><span>Claim it to keep it live and put it on letter.${escapeHtml(host)}.</span></div>
   <div class="clock" id="clock" aria-label="Time left"></div>
-  <a class="go" id="claimGo" href="https://letter.dev/agentsite">Claim it free <span aria-hidden="true">→</span></a>
+  <a class="go" id="claimGo" href="https://letter.dev/agentsite" rel="noreferrer">Claim it free <span aria-hidden="true">→</span></a>
 </div></div>
 
 <header><div class="wrap">
@@ -414,39 +414,46 @@ async function openPage(p, push) {
   const u = http(p.u); $("dU").href = u || "#"; $("dU").hidden = !u;
   $("dB").textContent = "Loading…";
   if (!$("dlg").open) $("dlg").showModal();
-  if (push && /^https?:$/.test(location.protocol) && location.pathname !== p.r) history.pushState({ r: p.r }, "", p.r + location.hash);
+  if (push && /^https?:$/.test(location.protocol) && location.pathname !== p.r) { try { history.pushState({ r: p.r }, "", p.r + location.hash); } catch (e) {} }
   try {
     const res = await fetch(p.md, { headers: { accept: "text/markdown" } });
     const text = await res.text();
     if (opened === p) $("dB").textContent = res.ok ? text : "This page couldn't be loaded.";
   } catch (e) { if (opened === p) $("dB").textContent = "This page couldn't be loaded."; }
 }
+let fromHistory = false;
 function closePage() { if ($("dlg").open) $("dlg").close(); }
-$("dlg").addEventListener("close", () => { opened = null; if (/^https?:$/.test(location.protocol) && location.pathname !== "/") history.pushState({}, "", "/" + location.hash); });
+$("dlg").addEventListener("close", () => {
+  opened = null;
+  // Closing by Back already moved the URL; closing by hand returns it to /.
+  if (fromHistory) { fromHistory = false; return; }
+  if (/^https?:$/.test(location.protocol) && location.pathname !== "/") { try { history.pushState({}, "", "/" + location.hash); } catch (e) {} }
+});
 $("pages").addEventListener("click", (e) => { const b = e.target.closest(".pg"); if (b) openPage(D.pages[+b.dataset.i], true); });
 $("dX").addEventListener("click", closePage);
 $("dlg").addEventListener("click", (e) => { if (e.target === $("dlg")) closePage(); });
 function fromPath() {
   const path = location.pathname.replace(/\/+$/, "") || "/";
-  const p = path !== "/" && D.pages.find((x) => x.r === path || x.r === decodeURIComponent(path));
-  if (p) openPage(p, false); else closePage();
+  let decoded = path;
+  try { decoded = decodeURIComponent(path); } catch (e) {}
+  const p = path !== "/" && D.pages.find((x) => x.r === path || x.r === decoded);
+  if (p) openPage(p, false);
+  else if ($("dlg").open) { fromHistory = true; closePage(); }
 }
 window.addEventListener("popstate", fromPath);
 fromPath();
 
-// Claim banner: only from the URL hash, so the token is never in the page. Kept for this tab after the hash is cleared.
+// Claim banner: only while the URL hash carries the claim token, so the token is never in the page or in storage.
 (function () {
-  let h = location.hash.slice(1), store = null;
-  try { store = sessionStorage; } catch (e) {}
-  if (!/^claim=/.test(h) && store) h = store.getItem("letter:claim:" + location.host) || "";
+  const h = location.hash.slice(1);
   if (!/^claim=/.test(h)) return;
   const p = new URLSearchParams(h);
   const token = p.get("claim") || "", exp = Number(p.get("exp") || 0);
   if (!/^[A-Za-z0-9_-]{16,200}$/.test(token)) return;
-  try { if (store) store.setItem("letter:claim:" + location.host, h); } catch (e) {}
-  if (location.hash) history.replaceState(history.state, "", location.pathname + location.search);
+  // The claim page is Letter's app; another origin is allowed only when this page itself runs locally.
   let app = "https://app.letterstory.com";
-  try { const a = new URL(p.get("app") || app); if (a.protocol === "https:" && /(^|\.)letterstory\.com$/.test(a.hostname) || /^(localhost|127\.0\.0\.1)$/.test(a.hostname)) app = a.origin; } catch (e) {}
+  const local = /^(localhost|127\.0\.0\.1)$/;
+  try { const a = new URL(p.get("app") || app); if (local.test(location.hostname) && local.test(a.hostname)) app = a.origin; } catch (e) {}
   const q = new URLSearchParams({ slug: location.hostname.split(".")[0], token: token, domain: D.host });
   $("claimGo").href = app + "/agent-sites/claim?" + q.toString();
   $("claim").hidden = false;

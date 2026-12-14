@@ -152,6 +152,37 @@ test("logo SVGs are stripped of scripts, handlers, styles, links and foreign con
   assert.match(clean.svg, /viewBox="0 0 120 30"/);
   assert.match(clean.svg, /id="g"/); // still referenced by the gradient fill
   assert.equal(clean.square, false);
+  // Attribute separators a regex misses ("/" and a closing quote) still can't smuggle a handler or a style.
+  for (const vector of ['<path/onclick=alert(1) d="M0 0"/>', '<path d="M0 0"onmouseover=alert(1)>', "<g/style=x>", '<path fill="url(https://evil/x)" d="M0 0"/>']) {
+    const out = sanitizeSvg(`<svg viewBox="0 0 10 10">${vector}</svg>`);
+    assert.ok(out);
+    assert.doesNotMatch(out.svg, /onclick|onmouseover|style|evil/i, vector);
+  }
+});
+
+test("brand fetches never follow a redirect to a private address", async () => {
+  const seen = [];
+  const kit = await extractBrandKit({
+    siteUrl: "https://acme.example",
+    fetchImpl: async (url) => {
+      seen.push(url);
+      if (url === "https://acme.example") {
+        return new Response('<html><head><link rel="stylesheet" href="/s.css"></head><body><header><a href="/signup">Sign up</a></header></body></html>', {
+          headers: { "content-type": "text/html" },
+        });
+      }
+      if (url === "https://acme.example/s.css") return new Response(null, { status: 302, headers: { location: "http://169.254.169.254/latest/meta-data" } });
+      return new Response("", { status: 404 });
+    },
+  });
+  assert.ok(!seen.some((u) => u.includes("169.254")));
+  assert.equal(kit.cta.text, "Sign up");
+});
+
+test("hostile var() chains are bounded", () => {
+  const vars = new Map([["--a", Array(2000).fill("var(--a)").join(" ")]]);
+  const out = resolveVars("var(--a)", vars);
+  assert.ok(out.length <= 4000);
 });
 
 const hostile = '</script><img src=x onerror=alert(1)>"\'&';
