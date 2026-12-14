@@ -4,7 +4,7 @@
  * read. The claim banner shows only when the URL hash carries a claim token (`#claim=<token>&exp=<unix seconds>`),
  * so the token is never in the page source.
  */
-import type { BrandKit } from "./sources/brand.js";
+import { contrast, parseColor, type BrandKit } from "./sources/brand.js";
 
 export interface PageEntry {
   route: string;
@@ -46,7 +46,7 @@ export function jsonForScript(value: unknown): string {
     .replace(/\u2029/g, "\\u2029");
 }
 
-const cssString = (s: string) => (s === "system-ui" ? "system-ui" : `"${s.replace(/["\\<>;{}\n\r]/g, "")}"`);
+const cssString = (s: string) => (s === "system-ui" ? "system-ui" : `"${s.replace(/["\\<>;{}\n\r\f]/g, "")}"`);
 const HEX = /^#[0-9a-f]{6}$/i;
 const cssColor = (s: string | undefined, fallback: string) => (s && HEX.test(s) ? s : fallback);
 const cssRadius = (s: string) => (/^\d{1,4}(?:\.\d+)?(px|rem|em|%)$/.test(s) ? s : "10px");
@@ -114,8 +114,18 @@ export function buildAgentSitePage(input: AgentSitePageInput): string {
   const accent = cssColor(c.accent, cssColor(c.ink, "#111111"));
   // The site's hero colour, as a band behind the ask box. The header stays on the page colour so the logo keeps its
   // own contrast.
+  // In the band, a button or accent that blends into the hero colour (a brand that uses one colour for both)
+  // takes the hero's ink instead, so the Ask button, focus ring and citation marks stay visible.
+  const reads = (fg: string | undefined, bg: string) => {
+    const f = fg ? parseColor(fg) : null;
+    const b = parseColor(bg);
+    return Boolean(f && b && contrast(f, b) >= 3);
+  };
   const band = c.hero
-    ? `.band{--bg:${cssColor(c.hero.bg, "#ffffff")};--ink:${cssColor(c.hero.ink, "#111111")};--mute:color-mix(in srgb,var(--ink) 72%,var(--bg));--line:color-mix(in srgb,var(--ink) 22%,var(--bg));--soft:color-mix(in srgb,var(--ink) 8%,var(--bg));--soft2:color-mix(in srgb,var(--ink) 13%,var(--bg));background:var(--bg);color:var(--ink)}`
+    ? `.band{--bg:${cssColor(c.hero.bg, "#ffffff")};--ink:${cssColor(c.hero.ink, "#111111")};--mute:color-mix(in srgb,var(--ink) 72%,var(--bg));--line:color-mix(in srgb,var(--ink) 22%,var(--bg));--soft:color-mix(in srgb,var(--ink) 8%,var(--bg));--soft2:color-mix(in srgb,var(--ink) 13%,var(--bg));` +
+      (reads(c.button.bg, c.hero.bg) ? "" : `--btn:${cssColor(c.hero.ink, "#111111")};--btn-ink:${cssColor(c.hero.bg, "#ffffff")};`) +
+      (reads(c.accent, c.hero.bg) ? "" : `--acc:${cssColor(c.hero.ink, "#111111")};`) +
+      "background:var(--bg);color:var(--ink)}"
     : "";
 
   const logo = kit.logo

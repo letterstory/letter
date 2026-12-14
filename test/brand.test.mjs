@@ -402,3 +402,49 @@ test("hero band and font fallback names can't break out of the page's CSS", () =
   const page = pageWith({ kit: finalizeKit(kit) });
   assert.ok(!page.includes("<script>alert(1)"));
 });
+
+test("brand analysis stays fast on a 4MB page with thousands of scripts and hidden bars", () => {
+  const parts = ["<!doctype html><html><head></head><body>"];
+  for (let i = 0; i < 20000; i++) parts.push(`<script>var a=${i};</script><nav class="hide" aria-hidden="true">${"x".repeat(200)}</nav>`);
+  parts.push(`<header>${"z".repeat(300)}`);
+  for (let i = 0; i < 200; i++) parts.push(`<a href="/"><img src="/l${i}.png" class="hidden-logo"></a>`);
+  parts.push("</header>");
+  while (parts.join("").length < 4_000_000) parts.push("<p>filler filler filler filler filler</p>".repeat(1000));
+  parts.push("<h1>Hello</h1></body></html>");
+  const t = performance.now();
+  analyzeBrand({ url: "https://acme.example/", html: parts.join(""), css: ".hide{display:none}.hidden-logo{display:none}" });
+  assert.ok(performance.now() - t < 3000, `took ${Math.round(performance.now() - t)}ms`);
+});
+
+test("hero band: a button or accent the same colour as the hero takes the hero's ink", () => {
+  const kit = structuredClone(DEFAULT_BRAND_KIT);
+  kit.colors = { bg: "#ffffff", ink: "#111111", accent: "#4f46e5", hero: { bg: "#4f46e5", ink: "#ffffff" }, button: { bg: "#4f46e5", ink: "#ffffff", radius: "8px" } };
+  const page = pageWith({ kit: finalizeKit(kit) });
+  assert.match(page, /\.band\{[^}]*--btn:#ffffff;--btn-ink:#4f46e5;--acc:#ffffff;/);
+  // A yellow button on a purple hero keeps its own colour.
+  kit.colors.button.bg = "#ffd803";
+  kit.colors.button.ink = "#111111";
+  assert.doesNotMatch(pageWith({ kit: finalizeKit(kit) }), /\.band\{[^}]*--btn:/);
+});
+
+test("site name: no taglines, junk titles or control characters", () => {
+  const n = (html, url = "https://acme.com") => siteNameFromHtml(html, url);
+  assert.equal(n(`<meta property="og:site_name" content="Joe's Shop">`), "Joe's Shop");
+  assert.equal(n("<title>Build faster - The platform for teams</title>"), "Acme");
+  assert.equal(n("<title>Reverse ETL | Census</title>", "https://getcensus.com"), "Census");
+  for (const t of ["Welcome to nginx!", "Loading…", "Untitled Document", "403 Forbidden"]) assert.equal(n(`<title>${t}</title>`), "Acme", t);
+  assert.equal(n('<meta property="og:site_name" content="\u001b]0;pwn\u0007Acme‮">'), "]0;pwnAcme");
+});
+
+test("init refuses an existing config before fetching anything", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-name-"));
+  try {
+    await writeFile(path.join(dir, "letter.config.mjs"), "export default {};\n");
+    let fetched = 0;
+    const code = await runCli(["init", "https://acme.com"], dir, { nonInteractive: true, fetchImpl: async () => (fetched++, new Response("")) });
+    assert.equal(code, 1);
+    assert.equal(fetched, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

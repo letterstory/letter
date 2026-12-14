@@ -831,36 +831,87 @@ function headerRegion(html: string, visible: Visible = () => true): { text: stri
 
 const VOID_TAGS = new Set("area base br col embed hr img input link meta source track wbr".split(" "));
 
+interface TagNode {
+  tag: string;
+  raw: string;
+  parent: number;
+  el?: El;
+}
+
+interface TagIndex {
+  nodes: TagNode[];
+  /** Positions where the innermost open element changes, ascending, and that element after each (-1: none). */
+  at: number[];
+  top: number[];
+}
+
+let tagIndexCache: { html: string; index: TagIndex } | null = null;
+
 /**
- * The elements open at `pos` in `html`, outermost first: a tag stack, no DOM. Raw-text elements are skipped and a
- * closing tag pops back to its opener, which is how browsers recover from the usual unclosed <p> and <li>.
+ * One pass over the page's tags: which element is innermost after each tag, with parent links. Raw-text elements
+ * are skipped and a closing tag pops back to its opener, which is how browsers recover from the usual unclosed
+ * <p> and <li>. Built once per page; every query after it is a binary search.
  */
-export function ancestorsAt(html: string, pos: number): El[] {
-  const stack: El[] = [];
+function tagIndex(html: string): TagIndex {
+  if (tagIndexCache?.html === html) return tagIndexCache.index;
+  const nodes: TagNode[] = [];
+  const at: number[] = [];
+  const top: number[] = [];
+  let cur = -1;
   const re = /<(\/?)([a-zA-Z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>|<!--[\s\S]*?-->/g;
+  const rawEnd: Record<string, RegExp> = {};
   let m: RegExpExecArray | null;
-  while ((m = re.exec(html)) !== null && m.index < pos) {
+  while ((m = re.exec(html)) !== null) {
     if (!m[2]) continue;
     const tag = m[2].toLowerCase();
     if (m[1]) {
-      for (let i = stack.length - 1; i >= 0; i--) {
-        if (stack[i].tag === tag) {
-          stack.length = i;
-          break;
-        }
+      let n = cur;
+      while (n >= 0 && nodes[n].tag !== tag) n = nodes[n].parent;
+      if (n >= 0) {
+        cur = nodes[n].parent;
+        at.push(m.index);
+        top.push(cur);
       }
       continue;
     }
     if (tag === "script" || tag === "style" || tag === "template" || tag === "noscript" || tag === "textarea") {
-      const end = html.toLowerCase().indexOf(`</${tag}`, re.lastIndex);
-      if (end < 0 || end > pos) break;
-      re.lastIndex = end;
+      const endRe = (rawEnd[tag] ??= new RegExp(`</${tag}`, "gi"));
+      endRe.lastIndex = re.lastIndex;
+      const end = endRe.exec(html);
+      if (!end) break;
+      re.lastIndex = end.index;
       continue;
     }
     if (VOID_TAGS.has(tag) || /\/\s*$/.test(m[3])) continue;
-    stack.push(elementFromTag(tag, m[3]));
+    nodes.push({ tag, raw: m[3], parent: cur });
+    cur = nodes.length - 1;
+    at.push(m.index);
+    top.push(cur);
   }
-  return stack;
+  const index = { nodes, at, top };
+  tagIndexCache = { html, index };
+  return index;
+}
+
+/** The elements open at `pos` in `html`, outermost first: a tag stack, no DOM. */
+export function ancestorsAt(html: string, pos: number): El[] {
+  const { nodes, at, top } = tagIndex(html);
+  // The last change strictly before `pos`.
+  let lo = 0;
+  let hi = at.length - 1;
+  let found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (at[mid] < pos) {
+      found = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  const out: El[] = [];
+  for (let n = found >= 0 ? top[found] : -1; n >= 0 && out.length < 400; n = nodes[n].parent) {
+    out.push((nodes[n].el ??= elementFromTag(nodes[n].tag, nodes[n].raw)));
+  }
+  return out.reverse();
 }
 
 function textOf(fragment: string): string {
@@ -1657,10 +1708,10 @@ async function googleFontHref(fetchImpl: typeof fetch, family: string, weights: 
  */
 export function closestGoogleFont(family: string, generic?: string): string {
   const n = family.toLowerCase();
-  if (/mono|code|consol|courier|menlo/.test(n) || /monospace/.test(generic ?? "")) return "JetBrains Mono";
+  if (/\b(?:mono|code|consolas|courier|menlo)\b/.test(n) || /monospace/.test(generic ?? "")) return "JetBrains Mono";
   const serifName =
     !/sans/.test(n) &&
-    /serif|garamond|times|georgia|tiempos|caslon|baskerville|didot|bodoni|playfair|freight|lyon|canela|editorial|recoleta|domaine|gt super|publico|merriweather|charter|ogg|reckless/.test(n);
+    /serif|garamond|\btimes\b|georgia|tiempos|caslon|baskerville|didot|bodoni|playfair|freight|\blyon\b|canela|editorial|recoleta|domaine|gt super|publico|merriweather|charter|\bogg\b|reckless/.test(n);
   if (serifName || /serif/.test(generic ?? "") && !/sans/.test(generic ?? "")) return "Source Serif 4";
   if (/futura|avenir|circular|gilroy|gotham|proxima|poppins|montserrat|euclid|general sans|satoshi|nohemi|cal sans|product sans|brown|cera|averta|manrope|eina|tt norms|tt commons|sofia pro|museo sans|clash|geometric|outfit|urbanist|lexend|campton|gordita|matter|sharp sans|apercu|visby|object sans/.test(n))
     return "Plus Jakarta Sans";
@@ -1729,15 +1780,22 @@ export function inlineSvgLogo(text: string, bg: string): BrandLogo | null {
  * ("Oso" from "AI Agent Security | Oso for Agents"), else the home link's logo alt or label, else the domain's
  * first label capitalised. Never the bare domain.
  */
-const GENERIC_TITLE = /^(?:home|homepage|home page|welcome|index|untitled|loading\.*|just a moment\.*)$/i;
+const GENERIC_TITLE =
+  /^(?:home|homepage|home page|welcome|index|untitled.*|loading(?:\.*|…)|just a moment(?:\.*|…)|welcome to (?:nginx|apache|iis).*|apache.*default page.*|\d{3}\b.*|.*\b(?:forbidden|not found|access denied|attention required)\b.*)$/i;
 
 export function siteNameFromHtml(html: string, url: string): string {
   const host = new URL(url).hostname.replace(/^www\./, "");
   const label = host.split(".")[0];
   const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
-  const clean = (t: string) => decodeEntities(t).replace(/\s+/g, " ").trim();
-  const og = html.match(/<meta[^>]+property=["']og:site_name["'][^>]*content=["']([^"']+)["']/i)?.[1] ?? html.match(/<meta[^>]+content=["']([^"']+)["'][^>]*property=["']og:site_name["']/i)?.[1];
-  if (og && clean(og).length <= 40 && !/^https?:/.test(clean(og))) return clean(og);
+  // Control and bidi-override characters never belong in a name (they reach a terminal and the config file).
+  const clean = (t: string) =>
+    decodeEntities(t)
+      .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  const ogTag = [...html.matchAll(/<meta\b([^>]*)>/gi)].map((m) => parseAttrs(m[1])).find((a) => (a.get("property") ?? a.get("name")) === "og:site_name");
+  const og = ogTag?.get("content");
+  if (og && clean(og) && clean(og).length <= 40 && !/^https?:/.test(clean(og)) && !GENERIC_TITLE.test(clean(og))) return clean(og);
   // The words of a phrase that spell the domain's label: "Parade DB" or "ParadeDB" for paradedb.com.
   const named = (phrase: string): string | null => {
     if (norm(phrase) === norm(label) || norm(phrase) === norm(host)) return phrase;
@@ -1757,14 +1815,14 @@ export function siteNameFromHtml(html: string, url: string): string {
       const hit = named(part);
       if (hit) return hit;
     }
-    // A brand word the domain starts with: "Oso" for osohq.com, when it is at least half the label.
+    // A brand word inside the domain: "Oso" for osohq.com, "Census" for getcensus.com, when it is at least half
+    // the label.
     for (const part of parts) {
       for (const w of part.split(" ").map((x) => x.replace(/^[^\w]+|[^\w.]+$/g, ""))) {
         const n = norm(w);
-        if (n.length >= 3 && n.length * 2 >= norm(label).length && norm(label).startsWith(n) && /^[A-Z0-9]/.test(w)) return w;
+        if (n.length >= 3 && n.length * 2 >= norm(label).length && norm(label).includes(n) && /^[A-Z0-9]/.test(w)) return w;
       }
     }
-    if (parts.length > 1 && parts[0].split(" ").length <= 3 && !GENERIC_TITLE.test(parts[0])) return parts[0];
   }
   for (const a of anchorsIn(headerRegion(html).text, url)) {
     if (!isHome(a.href, new URL(url).origin)) continue;
@@ -1772,7 +1830,6 @@ export function siteNameFromHtml(html: string, url: string): string {
     const text = clean(alt).replace(/\s+(?:logo|home|homepage)$/i, "");
     if (text && text.length <= 40 && !/^(?:logo|home)$/i.test(text)) return text;
   }
-  if (title && title.split(" ").length <= 3 && !GENERIC_TITLE.test(title)) return title;
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
