@@ -29,7 +29,7 @@ Always run the CLI as `npx @letterstory/letter`. Bare `npx letter` is an unrelat
    ```bash
    npx @letterstory/letter init https://<your-domain>
    ```
-   Repo mode scans `docs`, `content`, `src/content`, `pages`, `src/pages`, `app`, `src/app` and finds `openapi.json` / `openapi.yaml`. To expose OpenAPI `GET` endpoints as read-only MCP tools, add `openApi: { registerGetTools: true }` to `letter.config.mjs`.
+   Repo mode auto-detects the public web app across root apps, subfolder apps (e.g. `landing/`, `web/`, `site/`), and npm/yarn/pnpm workspace monorepos (`apps/*`, `packages/*`), supporting Next.js App & Pages Router (`app`, `src/app`, `pages`, `src/pages`), Astro, Remix/React Router (`app/routes`), SvelteKit (`src/routes`), Vite SPAs, static HTML, and pure `docs`/`content` repos, and finds `openapi.json` / `openapi.yaml`. In a monorepo with multiple web apps, pass `--app <subdir>` to target a specific app. To expose OpenAPI `GET` endpoints as read-only MCP tools, add `openApi: { registerGetTools: true }` to `letter.config.mjs`.
 
 3. **Build and review the pages**
    ```bash

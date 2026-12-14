@@ -301,7 +301,7 @@ export function extractNextMetadata(source: string): { title?: string; descripti
   return { title, description, ...(noindex ? { noindex: true } : {}) };
 }
 
-function extractHeadMetadata(source: string): { title?: string; description?: string; noindex?: boolean } {
+export function extractHeadMetadata(source: string): { title?: string; description?: string; noindex?: boolean } {
   const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(source);
   const title = titleMatch ? decodeEntities(titleMatch[1].replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim() : undefined;
   const descMatch =
@@ -765,15 +765,33 @@ function extractTopLevelStringConsts(source: string): Record<string, string> {
   return vars;
 }
 
+function extractRemixMetadata(source: string): { title?: string; description?: string; noindex?: boolean } {
+  const metaMatch = /export\s+(?:const|function)\s+meta\b[\s\S]{0,1500}/.exec(source);
+  if (!metaMatch) return {};
+  const block = metaMatch[0];
+  const titleMatch = /\{\s*title\s*:\s*("[^"]*"|'[^']*'|`[^`$]*`)/m.exec(block);
+  const title = titleMatch ? unquoteJsString(titleMatch[1]) : undefined;
+  const descMatch =
+    /name\s*:\s*["']description["']\s*,\s*content\s*:\s*("[^"]*"|'[^']*'|`[^`$]*`)/m.exec(block) ??
+    /content\s*:\s*("[^"]*"|'[^']*'|`[^`$]*`)\s*,\s*name\s*:\s*["']description["']/m.exec(block);
+  const description = descMatch ? unquoteJsString(descMatch[1]) : undefined;
+  const noindex =
+    /name\s*:\s*["']robots["'][^}]*content\s*:\s*["'][^"']*noindex[^"']*["']/i.test(block) ||
+    /content\s*:\s*["'][^"']*noindex[^"']*["'][^}]*name\s*:\s*["']robots["']/i.test(block);
+  return { title, description, ...(noindex ? { noindex: true } : {}) };
+}
+
 /**
- * Extracts title, description, and clean Markdown from a Next.js App Router or Pages Router `.tsx`/`.jsx` file.
+ * Extracts title, description, and clean Markdown from a Next.js App Router, Pages Router,
+ * Remix / React Router, or Vite React `.tsx`/`.jsx` file.
  */
 export function extractNextJsxPage(source: string, options: ExtractJsxOptions = {}): ExtractedPage {
   const meta = extractNextMetadata(source);
+  const remixMeta = extractRemixMetadata(source);
   const headMeta = extractHeadMetadata(source);
-  const title = meta.title || headMeta.title;
-  const description = meta.description || headMeta.description;
-  const noindex = Boolean(meta.noindex || headMeta.noindex);
+  const title = meta.title || remixMeta.title || headMeta.title;
+  const description = meta.description || remixMeta.description || headMeta.description;
+  const noindex = Boolean(meta.noindex || remixMeta.noindex || headMeta.noindex);
   const vars = extractTopLevelStringConsts(source);
 
   const bodies = extractJsxBodiesFromModule(source);
@@ -831,6 +849,80 @@ export function extractAstroPage(source: string, options: ExtractJsxOptions = {}
   }
 
   return { title, description, ...(noindex ? { noindex: true } : {}), markdown: markdown.trim() };
+}
+
+/**
+ * Extracts title, description, and clean Markdown from a SvelteKit `.svelte` page file.
+ */
+export function extractSveltePage(source: string, options: ExtractJsxOptions = {}): ExtractedPage {
+  const scriptBlocks: string[] = [];
+  let template = source.replace(/<script\b[^>]*>([\s\S]*?)<\/script>/gi, (_m, body: string) => {
+    scriptBlocks.push(body);
+    return "";
+  });
+  template = template.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "");
+
+  const headMeta = extractHeadMetadata(template);
+  template = template.replace(/<svelte:head\b[^>]*>[\s\S]*?<\/svelte:head>/gi, "");
+  // Strip Svelte control-flow blocks ({#if ...}, {:else}, {/if}, {#each ...}, {@html ...})
+  template = template.replace(/\{[#:/@][a-zA-Z0-9_$-]+[^}]*\}/g, " ");
+
+  const vars = extractTopLevelStringConsts(scriptBlocks.join("\n"));
+  const title = headMeta.title || vars.title;
+  const description = headMeta.description || vars.description;
+  const noindex = Boolean(headMeta.noindex);
+
+  let markdown = jsxFragmentToMarkdown(template, vars, options.resolveComponent);
+  if (description && !markdown.includes(description)) {
+    if (markdown.startsWith("# ")) {
+      const firstNl = markdown.indexOf("\n");
+      markdown =
+        firstNl === -1
+          ? `${markdown}\n\n${description}`
+          : `${markdown.slice(0, firstNl)}\n\n${description}\n${markdown.slice(firstNl)}`;
+    } else if (markdown) {
+      markdown = `${description}\n\n${markdown}`;
+    } else {
+      markdown = description;
+    }
+  }
+
+  return { title, description, ...(noindex ? { noindex: true } : {}), markdown: markdown.trim() };
+}
+
+/**
+ * Extracts title, description, and clean Markdown from a static `.html` page file.
+ */
+export function extractHtmlPage(source: string): ExtractedPage {
+  const headMeta = extractHeadMetadata(source);
+  const bodyMatch = /<body\b[^>]*>([\s\S]*?)<\/body>/i.exec(source);
+  const rawBody = (bodyMatch ? bodyMatch[1] : source)
+    .replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, "")
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
+    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, "")
+    .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, "");
+
+  let markdown = jsxFragmentToMarkdown(rawBody, {});
+  const description = headMeta.description;
+  if (description && markdown && !markdown.includes(description)) {
+    if (markdown.startsWith("# ")) {
+      const firstNl = markdown.indexOf("\n");
+      markdown =
+        firstNl === -1
+          ? `${markdown}\n\n${description}`
+          : `${markdown.slice(0, firstNl)}\n\n${description}\n${markdown.slice(firstNl)}`;
+    } else {
+      markdown = `${description}\n\n${markdown}`;
+    }
+  }
+
+  return {
+    title: headMeta.title,
+    description,
+    ...(headMeta.noindex ? { noindex: true } : {}),
+    markdown: markdown.trim(),
+  };
 }
 
 /**

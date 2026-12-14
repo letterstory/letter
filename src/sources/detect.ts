@@ -1,0 +1,459 @@
+import { existsSync } from "node:fs";
+import { readdir, readFile, stat } from "node:fs/promises";
+import path from "node:path";
+
+export type DetectedFramework =
+  | "next-app"
+  | "next-pages"
+  | "astro"
+  | "remix"
+  | "sveltekit"
+  | "vite"
+  | "static-html"
+  | "docs";
+
+export interface DetectedApp {
+  /** Path to the app root relative to repo root (`"."` for repository root). */
+  appRoot: string;
+  framework: DetectedFramework;
+  /** Content directories relative to repo root. */
+  contentDirs: string[];
+  /** Internal ranking score used when multiple apps exist in a monorepo. */
+  score: number;
+}
+
+export interface RepoStructureDetection {
+  primary: DetectedApp | null;
+  all: DetectedApp[];
+  contentDirs: string[];
+}
+
+const IGNORED_DIRS = new Set([
+  "node_modules",
+  ".git",
+  ".next",
+  ".letter",
+  "dist",
+  "build",
+  ".vercel",
+  ".astro",
+  ".svelte-kit",
+  ".turbo",
+  "coverage",
+  "__tests__",
+  "test",
+  "tests",
+  "e2e",
+  "fixtures",
+]);
+
+const NON_PUBLIC_APP_PATTERNS = [
+  /(?:^|[-_/])(cli|backend|server|api|worker|workers|admin|studio|desktop|cms|workbench|scheduler|container|e2e|storybook|test|tests|sdk|sdks|gateway|login|auth|pipeline|pipelines|migrations|monitor|functions|tools|scripts|agent-runner|embeddings|clustering|inference|collector|compliance|database|dev-tools|demo|demos|example|examples|sample|samples|playground)(?:$|[-_/])/i,
+];
+
+const PUBLIC_SITE_BOOST_PATTERNS = [
+  /(?:^|[-_/])(marketing|website|site|landing|www)(?:$|[-_/])/i,
+  /(?:^|[-_/])(web|webapp|frontend|client)(?:$|[-_/])/i,
+];
+
+const COMMON_SUBDIRS = [
+  "web",
+  "webapp",
+  "website",
+  "site",
+  "landing",
+  "frontend",
+  "client",
+  "marketing",
+  "public",
+];
+
+const NEXT_APP_PAGE_RE = /^page\.(tsx|jsx|mdx|ts|js)$/i;
+const PAGES_FILE_RE = /\.(tsx|jsx|mdx|md|astro|html)$/i;
+const SVELTE_PAGE_RE = /^\+page\.(svelte|md|svx)$/i;
+const REMIX_ROUTE_RE = /\.(tsx|jsx)$/i;
+
+function toPosixRel(rootDir: string, absPath: string): string {
+  const rel = path.relative(rootDir, absPath).replace(/\\/g, "/");
+  return rel === "" ? "." : rel;
+}
+
+async function isDir(p: string): Promise<boolean> {
+  try {
+    return (await stat(p)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+async function isFile(p: string): Promise<boolean> {
+  try {
+    return (await stat(p)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+async function dirContainsMatchingFile(dir: string, pattern: RegExp, maxDepth = 4, depth = 0): Promise<boolean> {
+  if (depth > maxDepth) return false;
+  let entries;
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  for (const entry of entries) {
+    if (IGNORED_DIRS.has(entry.name) || entry.name.startsWith(".")) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (await dirContainsMatchingFile(full, pattern, maxDepth, depth + 1)) return true;
+    } else if (pattern.test(entry.name)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function readPackageDeps(appAbsDir: string): Promise<Record<string, string>> {
+  try {
+    const raw = await readFile(path.join(appAbsDir, "package.json"), "utf8");
+    const pkg = JSON.parse(raw) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    return { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
+  } catch {
+    return {};
+  }
+}
+
+async function hasNonShellIndexHtml(absDir: string): Promise<boolean> {
+  const idxPath = path.join(absDir, "index.html");
+  if (!(await isFile(idxPath))) return false;
+  try {
+    const raw = await readFile(idxPath, "utf8");
+    const bodyMatch = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(raw);
+    const body = bodyMatch ? bodyMatch[1] : raw;
+    const text = body
+      .replace(/<script[\s\S]*?<\/script>/gi, "")
+      .replace(/<style[\s\S]*?<\/style>/gi, "")
+      .replace(/<noscript[\s\S]*?<\/noscript>/gi, "")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    return text.length >= 20;
+  } catch {
+    return false;
+  }
+}
+
+async function inspectAppDir(rootDir: string, appAbsDir: string): Promise<DetectedApp | null> {
+  if (!(await isDir(appAbsDir))) return null;
+  const appRel = toPosixRel(rootDir, appAbsDir);
+  const joinRel = (sub: string) => (appRel === "." ? sub : `${appRel}/${sub}`);
+  const deps = await readPackageDeps(appAbsDir);
+
+  const hasContentDir = async (sub: string): Promise<boolean> => {
+    const full = path.join(appAbsDir, sub);
+    return (await isDir(full)) && (await dirContainsMatchingFile(full, /\.(md|mdx|txt|html)$/i, 3));
+  };
+
+  // Optional content collections inside the app (e.g. Astro src/content or Next content/)
+  const extraContentDirs: string[] = [];
+  if (await hasContentDir("content")) extraContentDirs.push(joinRel("content"));
+  if (await hasContentDir("src/content")) extraContentDirs.push(joinRel("src/content"));
+
+  const scoreFor = (baseScore: number): number => {
+    let score = baseScore;
+    if (appRel === ".") score += 20;
+    if (PUBLIC_SITE_BOOST_PATTERNS[0].test(appRel)) score += 30;
+    else if (PUBLIC_SITE_BOOST_PATTERNS[1].test(appRel)) score += 15;
+    if (NON_PUBLIC_APP_PATTERNS.some((re) => re.test(appRel))) score -= 60;
+    return score;
+  };
+
+  // 1. SvelteKit: src/routes with +page.svelte / +page.md
+  const srcRoutesAbs = path.join(appAbsDir, "src", "routes");
+  if ((await isDir(srcRoutesAbs)) && (await dirContainsMatchingFile(srcRoutesAbs, SVELTE_PAGE_RE, 4))) {
+    return {
+      appRoot: appRel,
+      framework: "sveltekit",
+      contentDirs: [joinRel("src/routes"), ...extraContentDirs],
+      score: scoreFor(100),
+    };
+  }
+
+  // 2. Remix / React Router v7: app/routes or src/routes with TSX/JSX routes (and no Next page.tsx)
+  for (const routesRel of ["app/routes", "src/routes"]) {
+    const routesAbs = path.join(appAbsDir, routesRel);
+    if ((await isDir(routesAbs)) && (await dirContainsMatchingFile(routesAbs, REMIX_ROUTE_RE, 3))) {
+      const parentAppAbs = path.dirname(routesAbs);
+      const isNextApp = await dirContainsMatchingFile(parentAppAbs, NEXT_APP_PAGE_RE, 3);
+      if (!isNextApp) {
+        return {
+          appRoot: appRel,
+          framework: "remix",
+          contentDirs: [joinRel(routesRel), ...extraContentDirs],
+          score: scoreFor(100),
+        };
+      }
+    }
+  }
+
+  // 3. Next.js App Router: app/ or src/app/ containing page.{tsx,jsx,mdx}
+  const nextAppDirs: string[] = [];
+  for (const appSub of ["app", "src/app"]) {
+    const full = path.join(appAbsDir, appSub);
+    if ((await isDir(full)) && (await dirContainsMatchingFile(full, NEXT_APP_PAGE_RE, 4))) {
+      nextAppDirs.push(joinRel(appSub));
+    }
+  }
+
+  // 4. Pages Router or Astro: pages/ or src/pages/
+  const pagesDirs: string[] = [];
+  for (const pagesSub of ["pages", "src/pages"]) {
+    const full = path.join(appAbsDir, pagesSub);
+    if ((await isDir(full)) && (await dirContainsMatchingFile(full, PAGES_FILE_RE, 4))) {
+      pagesDirs.push(joinRel(pagesSub));
+    }
+  }
+
+  if (nextAppDirs.length > 0) {
+    return {
+      appRoot: appRel,
+      framework: "next-app",
+      contentDirs: [...nextAppDirs, ...pagesDirs, ...extraContentDirs],
+      score: scoreFor(110),
+    };
+  }
+
+  if (pagesDirs.length > 0) {
+    const isAstro =
+      Boolean(deps.astro) ||
+      existsSync(path.join(appAbsDir, "astro.config.mjs")) ||
+      existsSync(path.join(appAbsDir, "astro.config.ts")) ||
+      existsSync(path.join(appAbsDir, "astro.config.js"));
+    return {
+      appRoot: appRel,
+      framework: isAstro ? "astro" : "next-pages",
+      contentDirs: [...pagesDirs, ...extraContentDirs],
+      score: scoreFor(isAstro ? 105 : 100),
+    };
+  }
+
+  // 5. Vite / React SPA: src/App.{tsx,jsx} (with vite.config.* or index.html or react dep)
+  const hasAppTsx =
+    (await isFile(path.join(appAbsDir, "src", "App.tsx"))) || (await isFile(path.join(appAbsDir, "src", "App.jsx")));
+  if (
+    hasAppTsx &&
+    (Boolean(deps.vite) ||
+      Boolean(deps.react) ||
+      existsSync(path.join(appAbsDir, "vite.config.ts")) ||
+      existsSync(path.join(appAbsDir, "vite.config.js")) ||
+      existsSync(path.join(appAbsDir, "vite.config.mjs")) ||
+      existsSync(path.join(appAbsDir, "index.html")))
+  ) {
+    return {
+      appRoot: appRel,
+      framework: "vite",
+      contentDirs: [appRel, ...extraContentDirs],
+      score: scoreFor(90),
+    };
+  }
+
+  // 6. Static HTML site: index.html with real body content
+  if (await hasNonShellIndexHtml(appAbsDir)) {
+    return {
+      appRoot: appRel,
+      framework: "static-html",
+      contentDirs: [appRel],
+      score: scoreFor(80),
+    };
+  }
+
+  // 7. Static HTML in public/ (e.g. Cloudflare Pages / static sites with public/index.html)
+  const publicAbs = path.join(appAbsDir, "public");
+  if (appRel === "." && (await hasNonShellIndexHtml(publicAbs))) {
+    return {
+      appRoot: "public",
+      framework: "static-html",
+      contentDirs: ["public"],
+      score: scoreFor(75),
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Expands simple workspace glob patterns from `pnpm-workspace.yaml` or `package.json` `workspaces`
+ * (e.g. `apps/*`, `packages/*`, `web/marketing/harperinsuredotcom`, `sdks/star/typescript`).
+ */
+async function expandWorkspacePatterns(rootDir: string, patterns: string[]): Promise<string[]> {
+  const results = new Set<string>();
+  const expand = async (baseDir: string, segments: string[], idx: number): Promise<void> => {
+    if (idx >= segments.length) {
+      if (await isDir(baseDir)) results.add(baseDir);
+      return;
+    }
+    const seg = segments[idx];
+    if (seg === "*" || seg === "**") {
+      let entries;
+      try {
+        entries = await readdir(baseDir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (!entry.isDirectory() || IGNORED_DIRS.has(entry.name) || entry.name.startsWith(".")) continue;
+        await expand(path.join(baseDir, entry.name), segments, idx + 1);
+      }
+    } else {
+      const next = path.join(baseDir, seg);
+      if (await isDir(next)) {
+        await expand(next, segments, idx + 1);
+      }
+    }
+  };
+
+  for (const rawPattern of patterns) {
+    const cleaned = rawPattern.trim().replace(/^['"]|['"]$/g, "").replace(/\/+$/, "");
+    if (!cleaned || cleaned.startsWith("!")) continue;
+    const segments = cleaned.split("/").filter(Boolean);
+    await expand(rootDir, segments, 0);
+  }
+  return [...results].sort();
+}
+
+async function readWorkspacePatterns(rootDir: string): Promise<string[]> {
+  const patterns: string[] = [];
+
+  // 1. pnpm-workspace.yaml
+  try {
+    const raw = await readFile(path.join(rootDir, "pnpm-workspace.yaml"), "utf8");
+    const lines = raw.split(/\r?\n/);
+    let inPackages = false;
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      if (/^packages\s*:\s*$/.test(trimmed)) {
+        inPackages = true;
+        continue;
+      }
+      if (inPackages) {
+        if (/^-\s+/.test(trimmed)) {
+          const item = trimmed.replace(/^-\s+/, "").replace(/\s+#.*$/, "").trim();
+          if (item) patterns.push(item);
+        } else if (!/^\s/.test(line)) {
+          inPackages = false;
+        }
+      }
+    }
+  } catch {
+    // No pnpm-workspace.yaml
+  }
+
+  // 2. package.json workspaces (npm / yarn)
+  try {
+    const pkg = JSON.parse(await readFile(path.join(rootDir, "package.json"), "utf8")) as {
+      workspaces?: string[] | { packages?: string[] };
+    };
+    const ws = Array.isArray(pkg.workspaces) ? pkg.workspaces : pkg.workspaces?.packages;
+    if (Array.isArray(ws)) {
+      for (const item of ws) {
+        if (typeof item === "string") patterns.push(item);
+      }
+    }
+  } catch {
+    // No package.json or invalid JSON
+  }
+
+  return patterns;
+}
+
+/**
+ * Auto-detects the public website app(s) and content directories inside a repository,
+ * supporting root apps, subfolder apps, monorepos (npm/yarn/pnpm workspaces), Next.js
+ * (App & Pages Router), Astro, Remix / React Router, SvelteKit, Vite SPAs, static HTML,
+ * and pure docs/content repositories.
+ */
+export async function detectRepoStructure(
+  rootDir: string,
+  options: { appDir?: string } = {},
+): Promise<RepoStructureDetection> {
+  const absRoot = path.resolve(rootDir);
+
+  if (options.appDir) {
+    const targetAbs = path.resolve(absRoot, options.appDir);
+    const detected = await inspectAppDir(absRoot, targetAbs);
+    if (detected) {
+      return { primary: detected, all: [detected], contentDirs: detected.contentDirs };
+    }
+    const rel = toPosixRel(absRoot, targetAbs);
+    return { primary: null, all: [], contentDirs: [rel] };
+  }
+
+  // 1. Check repository root first.
+  const rootApp = await inspectAppDir(absRoot, absRoot);
+  if (rootApp) {
+    return { primary: rootApp, all: [rootApp], contentDirs: rootApp.contentDirs };
+  }
+
+  // 2. Scan workspaces (pnpm-workspace.yaml / package.json workspaces) + common subfolders.
+  const candidateAbsDirs = new Set<string>();
+  const wsPatterns = await readWorkspacePatterns(absRoot);
+  for (const dir of await expandWorkspacePatterns(absRoot, wsPatterns)) {
+    candidateAbsDirs.add(dir);
+  }
+  for (const sub of COMMON_SUBDIRS) {
+    const full = path.join(absRoot, sub);
+    if (await isDir(full)) candidateAbsDirs.add(full);
+  }
+  for (const container of ["apps", "packages"]) {
+    const containerAbs = path.join(absRoot, container);
+    if (await isDir(containerAbs)) {
+      const entries = await readdir(containerAbs, { withFileTypes: true }).catch(() => []);
+      for (const entry of entries) {
+        if (entry.isDirectory() && !IGNORED_DIRS.has(entry.name) && !entry.name.startsWith(".")) {
+          candidateAbsDirs.add(path.join(containerAbs, entry.name));
+        }
+      }
+    }
+  }
+
+  const detectedApps: DetectedApp[] = [];
+  for (const cand of [...candidateAbsDirs].sort()) {
+    const app = await inspectAppDir(absRoot, cand);
+    if (app) detectedApps.push(app);
+  }
+
+  if (detectedApps.length > 0) {
+    detectedApps.sort((a, b) => b.score - a.score || a.appRoot.localeCompare(b.appRoot));
+    const primary = detectedApps[0];
+    return { primary, all: detectedApps, contentDirs: primary.contentDirs };
+  }
+
+  // 3. Fallback: pure docs/content repository (no web app found).
+  const fallbackDirs: string[] = [];
+  for (const sub of ["docs", "content", "src/content"]) {
+    const full = path.join(absRoot, sub);
+    if ((await isDir(full)) && (await dirContainsMatchingFile(full, /\.(md|mdx|txt|html)$/i, 4))) {
+      fallbackDirs.push(sub);
+    }
+  }
+  if (fallbackDirs.length > 0) {
+    const docsApp: DetectedApp = {
+      appRoot: ".",
+      framework: "docs",
+      contentDirs: fallbackDirs,
+      score: 50,
+    };
+    return { primary: docsApp, all: [docsApp], contentDirs: fallbackDirs };
+  }
+
+  return {
+    primary: null,
+    all: [],
+    contentDirs: ["docs", "content", "src/content", "pages", "src/pages", "app", "src/app"],
+  };
+}

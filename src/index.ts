@@ -35,6 +35,12 @@ export {
 
 export { extractRepoSources, sha256, type SourceDocument } from "./sources/repo.js";
 export {
+  detectRepoStructure,
+  type DetectedApp,
+  type DetectedFramework,
+  type RepoStructureDetection,
+} from "./sources/detect.js";
+export {
   fetchEvidenceSources,
   verifyEvidenceSignature,
   canonicalizeEvidencePayload,
@@ -47,6 +53,9 @@ export {
   extractNextJsxPage,
   extractNextMetadata,
   extractAstroPage,
+  extractSveltePage,
+  extractHtmlPage,
+  extractHeadMetadata,
   jsxFragmentToMarkdown,
   type ExtractedPage,
 } from "./sources/jsx.js";
