@@ -22,6 +22,18 @@ npx @letterstory/letter deploy
 
 Inside your site's repo, run `init --url https://acme.com` instead. It reads your pages from the code (Markdown, MDX, Next.js, Astro, OpenAPI) and doesn't miss any that a crawl can't reach.
 
+### Site builders and CMSs (no repo)
+
+For Webflow, Framer, WordPress, Shopify, Squarespace, or Wix sites, `init https://acme.com` detects the builder (or asks how the site is built) and crawls your public site including `/sitemap.xml`:
+
+```bash
+npx @letterstory/letter init https://acme.com            # auto-detects builder, or pass --builder webflow
+npx @letterstory/letter build
+npx @letterstory/letter deploy
+npx @letterstory/letter install                          # prints builder-specific install steps
+npx @letterstory/letter install --builder wordpress --emit  # also writes .letter/wordpress/letter-agent-site.php
+```
+
 `deploy` gives you a live preview right away, with no account needed:
 
 ```
