@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Site brand kit</title>
+<meta name="claude:search" content="Mock-up of an Agent Site page that takes on each website's own brand: its colours, fonts, button shape, logo and nav. Switch between a letter.dev kit, a Linear kit and a site where nothing was found to compare. Each version has a working ask box with cited answers, a connect-your-agent command and the pages agents read.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Ibarra+Real+Nova:wght@400;600&family=DM+Sans:opsz,wght@9..40,300..700&family=Inter:wght@400..700&family=Instrument+Sans:wght@400;500;600&family=Sofia+Sans+Condensed:wght@800&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#fff;--ink:#111;--acc:#ff4a1c;--btn:#111;--btn-ink:#fff;--r:10px;--head:system-ui;--hw:700;--body:system-ui;
+--rc:min(var(--r),12px);--mute:color-mix(in srgb,var(--ink) 58%,var(--bg));--line:color-mix(in srgb,var(--ink) 13%,var(--bg));
+--soft:color-mix(in srgb,var(--ink) 5%,var(--bg));--soft2:color-mix(in srgb,var(--ink) 9%,var(--bg));
+--mono:"JetBrains Mono",ui-monospace,Menlo,monospace}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 var(--body),system-ui,sans-serif;overflow-x:clip;transition:background .25s,color .25s}
+a{color:inherit}button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+code,pre{font-family:var(--mono);font-size:13.5px}pre{overflow-x:auto;margin:0}code{overflow-wrap:anywhere}
+.wrap{max-width:1180px;margin:0 auto;padding-inline:max(16px,4vw)}
+.btn{background:var(--btn);color:var(--btn-ink);border:0;border-radius:var(--r);font-weight:500;padding:0 18px;min-height:42px;display:inline-flex;align-items:center;text-decoration:none;cursor:pointer;white-space:nowrap}
+.btn:hover{filter:brightness(1.06)}
+
+/* draft-only kit switcher */
+.kitbar{background:#ececea;color:#111;font:14px/1.4 "Instrument Sans",system-ui,sans-serif;border-bottom:1px solid #d6d4d0}
+.kitbar .wrap{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding-block:10px}
+.kitbar b{font-weight:600}
+.seg{display:flex;gap:4px;background:#fff;border-radius:10px;padding:3px;border:1px solid #d6d4d0}
+.seg button{border:0;background:none;border-radius:7px;padding:6px 12px;min-height:36px;cursor:pointer;color:#555}
+.seg button[aria-pressed=true]{background:#111;color:#fff}
+.found{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;color:#555}
+.sw{display:inline-flex;gap:4px;vertical-align:middle}.sw i{width:16px;height:16px;border-radius:4px;border:1px solid #0002;display:inline-block}
+
+/* claim bar: Letter's own, the same on every site */
+.claim{position:sticky;top:0;z-index:5;background:#201e1f;color:#f3f1ec;font-family:"DM Sans",system-ui,sans-serif;box-shadow:0 6px 24px #0005}
+.claim .wrap{display:flex;flex-wrap:wrap;gap:12px 22px;align-items:center;padding-block:14px}
+.claim .tiles{display:grid;grid-template-columns:repeat(3,9px);gap:2px;flex:none}
+.claim .tiles i{width:9px;height:9px;display:block}
+.claim .msg{flex:1 1 300px;display:grid;gap:2px}
+.claim .msg b{font:400 22px/1.15 "Ibarra Real Nova",Georgia,serif}
+.claim .msg span{color:#bdb7b0;font-size:14.5px}
+.clock{display:flex;gap:6px;flex:none}
+.clock div{background:#2f2b2c;border:1px solid #403b3c;border-radius:8px;padding:5px 9px;text-align:center;min-width:52px}
+.clock strong{display:block;font:500 20px/1.1 "DM Sans",system-ui;font-variant-numeric:tabular-nums}
+.clock small{font-size:11.5px;color:#a39e98}
+.claim a.go{background:#ee724a;color:#201e1f;text-decoration:none;font-weight:600;font-size:16px;border-radius:8px;padding:0 22px;min-height:48px;display:inline-flex;align-items:center;gap:8px;flex:none;white-space:nowrap}
+.claim a.go:hover{background:#f4885f}
+@media(max-width:640px){.claim .msg b{font-size:19px}.clock div{min-width:46px}.claim a.go{flex:1;justify-content:center}.clock div:last-child{display:none}}
+/* site header, rebuilt from the kit */
+header .wrap{display:flex;align-items:center;gap:22px;padding-block:16px;border-bottom:1px solid var(--line)}
+.logo{display:flex;align-items:center;gap:10px;text-decoration:none;height:30px;color:var(--ink)}
+.logo svg{height:100%;width:auto;display:block}
+.logo .init{width:30px;height:30px;border-radius:8px;background:var(--ink);color:var(--bg);display:grid;place-items:center;font:800 17px/1 var(--head)}
+.logo .nm{font-weight:600}
+.tag{font-size:12.5px;color:var(--mute);border:1px solid var(--line);border-radius:999px;padding:2px 9px;white-space:nowrap}
+nav{display:flex;gap:20px;margin-left:auto;align-items:center;font-size:14.5px}
+nav a{text-decoration:none;color:var(--mute)}nav a:hover{color:var(--ink)}
+@media(max-width:760px){nav a:not(.btn){display:none}}
+
+/* hero */
+.hero{padding-block:clamp(32px,6vw,72px) clamp(28px,4vw,44px)}
+h1{font:var(--hw) clamp(38px,5.6vw,66px)/1.04 var(--head),system-ui,sans-serif;letter-spacing:-.01em;margin:0 0 24px;max-width:20ch}
+.ask{background:var(--soft);border:1px solid var(--line);border-radius:calc(var(--rc) + 6px);padding:clamp(14px,2.2vw,24px)}
+.ask form{display:flex;gap:8px;background:var(--bg);border:1px solid var(--line);border-radius:max(var(--rc),min(var(--r),26px));padding:5px 5px 5px 16px;align-items:center}
+.ask form:focus-within{border-color:var(--ink)}
+.ask input{flex:1;background:none;border:0;font-size:17px;padding:9px 0;outline:none}
+.ask input::placeholder{color:var(--mute)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.chips button{background:none;border:1px solid var(--line);color:var(--mute);border-radius:999px;padding:7px 13px;min-height:38px;cursor:pointer;font-size:14px}
+.chips button:hover{color:var(--ink);border-color:var(--mute)}
+.ans{margin-top:20px;padding-top:18px;border-top:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:24px}
+.ans .q{color:var(--mute);font-size:14px;margin:0 0 8px}
+.ans .a{font-size:17.5px;line-height:1.6;margin:0;white-space:pre-line}
+.ans sup{color:var(--acc);font-weight:700;font-size:11.5px;margin-left:2px}
+.srcs{display:grid;gap:8px;align-content:start}
+.srcs h3{margin:0;font-size:13px;font-weight:500;color:var(--mute)}
+.src{display:block;text-decoration:none;background:var(--bg);border:1px solid var(--line);border-radius:var(--rc);padding:10px 13px}
+.src:hover{border-color:var(--mute)}
+.src b{display:flex;gap:8px;font-weight:600;font-size:14px}.src b i{font-style:normal;color:var(--acc);font-size:12px}
+.src span{display:block;color:var(--mute);font-size:13px;margin-top:2px}
+.meta{margin-top:14px;color:var(--mute);font-size:13px}
+.gap{font-size:17.5px;margin:0}
+.gap+p{color:var(--mute);font-size:14px;margin:8px 0 0}
+@media(max-width:760px){.ans{grid-template-columns:minmax(0,1fr)}}
+
+section{padding-block:clamp(28px,4vw,52px);border-top:1px solid var(--line)}
+h2{font:var(--hw) clamp(26px,3.2vw,36px)/1.08 var(--head),system-ui,sans-serif;margin:0 0 6px}
+.lede{color:var(--mute);margin:0 0 20px}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,4vw,56px)}
+@media(max-width:860px){.cols{grid-template-columns:minmax(0,1fr)}}
+.tabs{display:flex;gap:4px;background:var(--soft);border-radius:calc(var(--rc) + 2px);padding:4px;overflow-x:auto}
+.tabs button{flex:1 0 auto;border:0;background:none;border-radius:var(--rc);padding:7px 13px;min-height:38px;cursor:pointer;color:var(--mute)}
+.tabs button[aria-pressed=true]{background:var(--bg);color:var(--ink);box-shadow:0 1px 2px #0002}
+.cmd{position:relative;margin-top:10px;background:var(--soft);border:1px solid var(--line);border-radius:var(--rc);padding:16px}
+.cmd pre{padding-right:72px;line-height:1.6}
+.copy{position:absolute;top:9px;right:9px;min-height:34px;padding:0 12px;font-size:13px}
+.files{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:8px}
+.files a{display:flex;align-items:center;gap:10px;text-decoration:none;border:1px solid var(--line);border-radius:var(--rc);padding:10px 13px;min-height:46px}
+.files a:hover{border-color:var(--mute)}
+.files svg{flex:none;color:var(--acc)}
+.pages{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:8px}
+.pg{text-align:left;background:var(--soft);border:1px solid transparent;border-radius:var(--rc);padding:14px;cursor:pointer;display:grid;gap:4px;min-height:84px}
+.pg:hover{border-color:var(--line);background:var(--soft2)}
+.pg b{font-weight:600}.pg span{display:flex;justify-content:space-between;gap:10px;color:var(--mute);font-size:13px}
+.more{margin-top:12px;color:var(--mute);font-size:14px}
+footer{border-top:1px solid var(--line);padding-block:24px;color:var(--mute);font-size:14px}
+footer .wrap{display:flex;flex-wrap:wrap;gap:8px 22px;align-items:center}
+footer a{text-decoration:none;color:var(--ink);font-weight:500}
+dialog{border:0;padding:0;margin:0 0 0 auto;height:100%;max-height:100%;width:min(700px,100%);background:var(--bg);color:var(--ink);box-shadow:-20px 0 60px #0006}
+dialog::backdrop{background:#0007}
+.dh{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg)}
+.dh h3{margin:0;font-size:16px;flex:1}
+.db{padding:16px 18px 40px}.db pre{white-space:pre-wrap;line-height:1.65;background:var(--soft);border-radius:var(--rc);padding:14px}
+.sample{font-size:13px;color:var(--mute);margin:10px 0 0}
+@media(prefers-reduced-motion:reduce){body{transition:none}}
+</style>
+</head>
+<body>
+
+<div class="kitbar">
+  <div class="wrap">
+    <b>Brand kit</b>
+    <div class="seg" id="kits"></div>
+    <div class="found" id="found"></div>
+  </div>
+</div>
+
+<div class="claim" role="region" aria-label="Claim this Agent Site"><div class="wrap">
+  <div class="tiles" aria-hidden="true"><i style="background:#F0DD6D;border-radius:2px"></i><i style="background:#9CD1F5;border-radius:50%"></i><i style="background:#EE724A;border-radius:9px 0 0 0"></i><i style="background:#9AF2E0;border-radius:50%"></i><i style="background:#EE724A;border-radius:2px"></i><i style="background:#9CD1F5;border-radius:0 9px 0 0"></i><i style="background:#9AF2E0;border-radius:0 0 0 9px"></i><i style="background:#F0DD6D;border-radius:50%"></i><i style="background:#9CD1F5;border-radius:2px"></i></div>
+  <div class="msg"><b>This Agent Site is a preview.</b><span>Claim it to keep it live and put it on <span id="claimHost">letter.acme.com</span>.</span></div>
+  <div class="clock" id="clock" aria-label="Time left"></div>
+  <a class="go" href="https://app.letterstory.com/agent-sites/claim">Claim it free <span aria-hidden="true">→</span></a>
+</div></div>
+
+<header><div class="wrap">
+  <a class="logo" id="logo" href="#"></a>
+  <span class="tag">Agent Site</span>
+  <nav id="nav"></nav>
+</div></header>
+
+<main>
+  <div class="wrap hero">
+    <h1 id="title"></h1>
+    <div class="ask">
+      <form id="askForm" autocomplete="off"><input id="q" aria-label="Your question"><button class="btn" type="submit">Ask</button></form>
+      <div class="chips" id="chips"></div>
+      <div id="out"></div>
+    </div>
+    <p class="sample">Real pages and answers from each site, built locally with the Letter CLI.</p>
+  </div>
+
+  <section><div class="wrap cols">
+    <div>
+      <h2>Connect your agent</h2>
+      <p class="lede">One line, and your agent can ask this site directly.</p>
+      <div class="tabs" id="tabs"></div>
+      <div class="cmd"><pre id="cmd"></pre><button class="btn copy" id="copy" type="button">Copy</button></div>
+    </div>
+    <div>
+      <h2>Discovery files</h2>
+      <p class="lede">Where agents look first.</p>
+      <ul class="files" id="files"></ul>
+    </div>
+  </div></section>
+
+  <section><div class="wrap">
+    <h2>What agents read</h2>
+    <p class="lede">Every page, as clean Markdown.</p>
+    <div class="pages" id="pages"></div>
+    <p class="more" id="more"></p>
+  </div></section>
+</main>
+
+<footer><div class="wrap"><span id="foot"></span><a href="https://github.com/letterstory/letter">Built with Letter</a><a href="https://letter.dev/agentsite">Make one for your site</a></div></footer>
+
+<dialog id="dlg"><div class="dh"><h3 id="dT"></h3><button class="btn" id="dX" type="button">Close</button></div><div class="db"><pre id="dB"></pre></div></dialog>
+
+<script type="application/json" id="data">__DATA__</script>
+<script type="application/json" id="logos">__LOGOS__</script>
+<script>
+{
+const D = JSON.parse(document.getElementById('data').textContent);
+const LOGOS = JSON.parse(document.getElementById('logos').textContent);
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const KITS = [
+  { id: 'letter', label: 'letter.dev', name: 'Letter', host: 'letter.dev', data: D.letter,
+    colors: { bg: '#201e1f', ink: '#f3f1ec', acc: '#ee724a', btn: '#f3f1ec', btnInk: '#201e1f' }, r: '6px',
+    head: '"Ibarra Real Nova",Georgia,serif', hw: 400, body: '"DM Sans"', headName: 'Ibarra Real Nova', bodyName: 'DM Sans', logo: 'letter',
+    nav: [['Letterpress-1', '/letterpress']], cta: ['Get started', 'https://app.letterstory.com/crossing/agentsite'] },
+  { id: 'linear', label: 'linear.app', name: 'Linear', host: 'linear.app', data: D.linear,
+    colors: { bg: '#08090a', ink: '#f7f8f8', acc: '#f7f8f8', btn: '#e5e5e6', btnInk: '#08090a' }, r: '9999px',
+    head: '"Inter",system-ui,sans-serif', hw: 590, body: '"Inter"', headName: 'Inter', bodyName: 'Inter', logo: 'linear',
+    nav: [['Customers', '/customers'], ['Pricing', '/pricing'], ['Now', '/now'], ['Contact', '/contact']], cta: ['Sign up', 'https://linear.app/signup'] },
+  { id: 'none', label: 'Nothing found', name: 'letter.dev', host: 'letter.dev', data: D.letter,
+    colors: { bg: '#ffffff', ink: '#111111', acc: '#ff4a1c', btn: '#111111', btnInk: '#ffffff' }, r: '10px',
+    head: '"Sofia Sans Condensed",system-ui,sans-serif', hw: 800, body: '"Instrument Sans"', headName: 'default', bodyName: 'default', logo: null,
+    nav: [], cta: ['Visit letter.dev', 'https://letter.dev'] },
+];
+let K, chips = [];
+
+function apply(k) {
+  K = k;
+  const s = document.documentElement.style, c = k.colors;
+  s.setProperty('--bg', c.bg); s.setProperty('--ink', c.ink); s.setProperty('--acc', c.acc);
+  s.setProperty('--btn', c.btn); s.setProperty('--btn-ink', c.btnInk); s.setProperty('--r', k.r);
+  s.setProperty('--head', k.head); s.setProperty('--hw', k.hw); s.setProperty('--body', k.body);
+  document.documentElement.style.colorScheme = luminance(c.bg) < .3 ? 'dark' : 'light';
+  [...$('kits').children].forEach(b => b.setAttribute('aria-pressed', b.dataset.id === k.id));
+  $('found').innerHTML = k.id === 'none'
+    ? '<span>No logo, fonts or colours found: the default look.</span>'
+    : `<span class="sw">${[c.bg, c.ink, c.btn, c.acc].map(x => `<i style="background:${x}"></i>`).join('')}</span><span>${esc(k.headName)} / ${esc(k.bodyName)}</span><span>logo, ${k.nav.length} nav link${k.nav.length === 1 ? '' : 's'}, “${esc(k.cta[0])}”</span>`;
+  $('logo').href = `https://${k.host}`;
+  $('logo').innerHTML = k.logo ? LOGOS[k.logo] : `<span class="init">${esc(k.name[0].toUpperCase())}</span><span class="nm">${esc(k.name)}</span>`;
+  $('nav').innerHTML = k.nav.map(([t, h]) => `<a href="https://${k.host}${h}">${esc(t)}</a>`).join('') + `<a class="btn" href="${esc(k.cta[1])}">${esc(k.cta[0])}</a>`;
+  $('title').textContent = `Ask ${k.name} anything.`;
+  $('q').placeholder = `Ask about ${k.name}`;
+  chips = k.data.examples;
+  $('chips').innerHTML = chips.map((q, i) => `<button type="button" data-i="${i}">${esc(q)}</button>`).join('');
+  pickTab(0);
+  $('pages').innerHTML = k.data.pages.map((p, i) => `<button class="pg" type="button" data-i="${i}"><b>${esc(p.t.replace(/ [·|–-] .*$/, ''))}</b><span><code>${esc(p.r)}</code><span>${p.w.toLocaleString()} words</span></span></button>`).join('');
+  $('more').textContent = k.data.total > k.data.pages.length ? `And ${k.data.total - k.data.pages.length} more pages.` : '';
+  $('foot').textContent = `The Agent Site for ${k.host}.`;
+  $('claimHost').textContent = `letter.${k.host}`;
+  $('q').value = chips[0]; ask(chips[0]);
+}
+function luminance(h) { const n = parseInt(h.slice(1), 16); return ((n >> 16) * .299 + (n >> 8 & 255) * .587 + (n & 255) * .114) / 255; }
+
+$('kits').innerHTML = KITS.map(k => `<button type="button" data-id="${k.id}" aria-pressed="false">${esc(k.label)}</button>`).join('');
+$('kits').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { apply(KITS.find(k => k.id === b.dataset.id)); try { localStorage.setItem('kit', b.dataset.id); } catch {} } });
+
+function ask(q) {
+  const r = K.data.answers[q] || local(q);
+  const cites = (r.citations || []).slice(0, 3);
+  if (r.outcome !== 'answered' || !cites.length) {
+    $('out').innerHTML = `<div class="ans"><div><p class="q">${esc(q)}</p><p class="gap">${esc(K.name)}'s pages don't answer that yet.</p><p>The team sees this question in Letter and can add the answer.</p></div></div>`;
+    return;
+  }
+  $('out').innerHTML = `<div class="ans"><div><p class="q">${esc(q)}</p><p class="a">${cites.map((c, i) => `${esc(c.quote)}<sup>${i + 1}</sup>`).join('\n\n')}</p><p class="meta">Quoted from ${esc(K.host)}</p></div>
+    <div class="srcs"><h3>Sources</h3>${cites.map((c, i) => `<a class="src" href="${esc(c.canonicalUrl)}"><b><i>${i + 1}</i>${esc(c.title.replace(/ [·|–-] .*$/, ''))}</b><span>${esc(c.route)}</span></a>`).join('')}</div></div>`;
+}
+function local(q) {
+  const w = q.toLowerCase().match(/[a-z0-9]{3,}/g) || [], hits = [];
+  for (const p of K.data.pages) for (const para of p.md.split(/\n\s*\n/)) {
+    const t = para.replace(/[#*\[\]()`>]/g, ' ').replace(/\s+/g, ' ').trim();
+    const sc = t.length > 40 ? w.filter(x => t.toLowerCase().includes(x)).length : 0;
+    if (sc) hits.push({ sc, c: { route: p.r, title: p.t, canonicalUrl: `https://${K.host}${p.r}`, quote: t.slice(0, 220) } });
+  }
+  hits.sort((a, b) => b.sc - a.sc);
+  return { outcome: hits.length ? 'answered' : 'no', citations: hits.slice(0, 2).map(h => h.c) };
+}
+$('chips').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { $('q').value = chips[b.dataset.i]; ask(chips[b.dataset.i]); } });
+$('askForm').addEventListener('submit', e => { e.preventDefault(); const q = $('q').value.trim(); if (q) ask(q); });
+
+const clientsOf = () => { const slug = K.host.replace(/\W+/g, '-'), mcp = `https://letter.${K.host}/mcp`;
+  return [['Claude Code', `claude mcp add --transport http ${slug} ${mcp}`], ['Codex', `codex mcp add ${slug} --url ${mcp}`], ['Cursor', JSON.stringify({ mcpServers: { [slug]: { url: mcp } } }, null, 2)], ['curl', `curl "https://letter.${K.host}/ask?q=pricing"`]]; };
+function pickTab(i) { const cl = clientsOf(); $('tabs').innerHTML = cl.map(([n], j) => `<button type="button" data-i="${j}" aria-pressed="${i === j}">${esc(n)}</button>`).join(''); $('cmd').textContent = cl[i][1]; }
+$('tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) pickTab(+b.dataset.i); });
+$('copy').addEventListener('click', async () => { try { await navigator.clipboard.writeText($('cmd').textContent); $('copy').textContent = 'Copied'; } catch { $('copy').textContent = 'Select to copy'; } setTimeout(() => $('copy').textContent = 'Copy', 1500); });
+
+const tick = '<svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="currentColor" opacity=".18"/><path d="M6 10.2l2.6 2.6L14 7.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+$('files').innerHTML = ['/llms.txt', '/agents.md', '/openapi.json', '/.well-known/mcp.json', '/mcp/server-card', '/.well-known/ai-catalog.json', '/.well-known/poppy.json'].map(p => `<li><a href="#">${tick}<code>${p}</code></a></li>`).join('');
+
+$('pages').addEventListener('click', e => { const b = e.target.closest('.pg'); if (!b) return; const p = K.data.pages[b.dataset.i]; $('dT').textContent = p.t; $('dB').textContent = p.md; $('dlg').showModal(); });
+$('dX').addEventListener('click', () => $('dlg').close());
+$('dlg').addEventListener('click', e => { if (e.target === $('dlg')) $('dlg').close(); });
+
+const ends = Date.now() + ((2 * 24 + 22) * 60 + 47) * 60000 + 31000;
+function tickClock() {
+  const left = Math.max(0, ends - Date.now()), d = Math.floor(left / 864e5), h = Math.floor(left / 36e5) % 24, m = Math.floor(left / 6e4) % 60, sec = Math.floor(left / 1e3) % 60;
+  $('clock').innerHTML = [[d, 'days'], [h, 'hours'], [m, 'min'], [sec, 'sec']].map(([v, l]) => `<div><strong>${String(v).padStart(2, '0')}</strong><small>${l}</small></div>`).join('');
+}
+tickClock(); setInterval(tickClock, 1000);
+let start = 'letter'; try { start = localStorage.getItem('kit') || start; } catch {}
+apply(KITS.find(k => k.id === start) || KITS[0]);
+}
+</script>
+</body>
+</html>
