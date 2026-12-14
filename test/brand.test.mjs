@@ -543,7 +543,9 @@ test("page: a written answer's marks follow its citations' numbers, gaps and all
 
 test("page: answer links are plain links crawlers follow, the rest behind All answers; unsafe hrefs dropped", () => {
   const links = Array.from({ length: 14 }, (_, i) => ({ title: `Q${i} ${hostile}`, href: `__ORIGIN__/q-${i}` }));
-  const html = pageWith({ links: [...links, { title: "bad", href: "javascript:alert(1)" }, { title: "ok", href: "https://acme.com/x" }] });
+  const bad = ["javascript:alert(1)", " javascript:alert(1)", "\tjavascript:alert(1)", "\njavascript:x", "java\tscript:alert(1)", "data:text/html,x"];
+  const html = pageWith({ links: [...links, ...bad.map((href) => ({ title: "bad", href })), { title: "ok", href: "https://acme.com/x" }] });
+  assert.doesNotMatch(html, /script:|data:text/);
   assert.match(html, /<h2>Answers<\/h2>/);
   assert.match(html, /<a href="__ORIGIN__\/q-0">Q0 &lt;\/script&gt;/);
   assert.match(html, /<summary>All 15 answers<\/summary>[\s\S]*href="__ORIGIN__\/q-13"[\s\S]*href="https:\/\/acme\.com\/x"/);

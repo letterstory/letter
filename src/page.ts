@@ -166,7 +166,11 @@ export function buildAgentSitePage(input: AgentSitePageInput): string {
     .join("");
   const more = input.pages.length > cards.length ? `And ${input.pages.length - cards.length} more pages.` : "";
 
-  const links = (input.links ?? []).filter((l) => l.title.trim() && !/^[a-z][a-z0-9+.-]*:/i.test(l.href.replace(/^https?:/i, "")));
+  // Browsers drop whitespace and control characters before reading a scheme, so they go first; then only http(s) or
+  // an address with no scheme at all (relative) is kept.
+  const links = (input.links ?? [])
+    .map((l) => ({ title: l.title, href: l.href.replace(/[\u0000-\u0020\u007f]/g, "") }))
+    .filter((l) => l.title.trim() && l.href && (/^https?:\/\//i.test(l.href) || !l.href.includes(":")));
   const linkItem = (l: { title: string; href: string }) => `<li><a href="${escapeHtml(l.href)}">${escapeHtml(l.title)}</a></li>`;
   const answers = links.length
     ? `<section><div class="wrap">
