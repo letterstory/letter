@@ -693,3 +693,90 @@ test("CLI init --visitor-key embeds Letter visitor script and deploy prints visi
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("CLI dev prints an actionable message when the port is already in use", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-dev-busy-"));
+  const errors = [];
+  const origError = console.error;
+  console.error = (...args) => errors.push(args.join(" "));
+  const blocker = http.createServer((_req, res) => res.writeHead(200).end("busy"));
+
+  try {
+    await new Promise((resolve) => blocker.listen(0, "127.0.0.1", resolve));
+    const port = blocker.address().port;
+    await mkdir(path.join(dir, "docs"), { recursive: true });
+    await writeFile(path.join(dir, "docs", "index.md"), "# Acme\n\nDocs.\n", "utf8");
+    assert.equal(await runCli(["init", "--url", "https://acme.com", "--name", "Acme"], dir), 0);
+
+    const code = await runCli(["dev", "--port", String(port)], dir);
+    assert.equal(code, 1);
+    assert.match(errors.join("\n"), new RegExp(`Port ${port} is already in use.*letter dev --port ${port + 1}`));
+  } finally {
+    console.error = origError;
+    await new Promise((resolve) => blocker.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI connect reports Local HTTPS as pending until CNAME points to Letter", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-connect-pending-"));
+  const configDir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-connect-pending-auth-"));
+  const logs = [];
+  const origLog = console.log;
+  console.log = (...args) => logs.push(args.join(" "));
+  let httpsProbes = 0;
+
+  const server = http.createServer((req, res) => {
+    if (req.method === "POST" && req.url === "/api/agent-sites/connect") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          ok: true,
+          host: "letter.acme.com",
+          cname_target: "cname.letteraq.com",
+          dns_status: "pending",
+          tls_status: "pending",
+        }),
+      );
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  try {
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const apiBase = `http://127.0.0.1:${server.address().port}`;
+    await writeFile(
+      path.join(configDir, "config.json"),
+      JSON.stringify({ apiKey: "ls_connect_key_123", apiUrl: apiBase }),
+      { mode: 0o600 },
+    );
+    assert.equal(await runCli(["init", "--url", "https://acme.com", "--name", "Acme"], dir), 0);
+
+    const code = await runCli(["connect", "letter.acme.com"], dir, {
+      configDir,
+      resolveCname: async () => {
+        const err = new Error("ENODATA");
+        err.code = "ENODATA";
+        throw err;
+      },
+      fetchImpl: async (url, init) => {
+        if (String(url).startsWith("https://letter.acme.com")) {
+          httpsProbes += 1;
+          return new Response("Not Found", { status: 404 });
+        }
+        return fetch(url, init);
+      },
+    });
+    assert.equal(code, 0);
+    assert.equal(httpsProbes, 0);
+    const output = logs.join("\n");
+    assert.match(output, /Local DNS:\s+PENDING/);
+    assert.match(output, /Local HTTPS:\s+PENDING \(waiting for CNAME -> cname\.letteraq\.com\)/);
+  } finally {
+    console.log = origLog;
+    await new Promise((resolve) => server.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+    await rm(configDir, { recursive: true, force: true });
+  }
+});
