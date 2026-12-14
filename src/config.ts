@@ -1,3 +1,5 @@
+import { isCmsBuilderId, type CmsBuilderId } from "./cms/adapters.js";
+
 export type SourceMode = "repo" | "crawl";
 
 export type InferenceProviderName =
@@ -79,6 +81,8 @@ export interface AgentSiteConfig {
   openApi?: OpenApiConfig;
   /** Optional signed Evidence snapshot overlay. Never called when unconfigured. */
   evidence?: EvidenceConfig;
+  /** Optional CMS / site builder adapter for non-repo sites ("webflow", "framer", "wordpress", "shopify", "squarespace", "wix", "custom"). */
+  builder?: CmsBuilderId;
   /** Optional Letter visitor public key (`lv_pub_...`) to embed `lettervisit.com/v.js` in compiled HTML. */
   visitorKey?: string;
   /** Optional BYOK inference configuration. */
@@ -99,6 +103,7 @@ export interface ResolvedAgentSiteConfig extends Required<
     specPaths?: string[];
   };
   evidence?: ResolvedEvidenceConfig;
+  builder?: CmsBuilderId;
   visitorKey?: string;
   inference: NonNullable<AgentSiteConfig["inference"]>;
 }
@@ -166,6 +171,17 @@ export function resolveConfig(raw: AgentSiteConfig): ResolvedAgentSiteConfig {
     };
   }
 
+  let builder: CmsBuilderId | undefined;
+  if (raw.builder !== undefined) {
+    const trimmedBuilder = typeof raw.builder === "string" ? raw.builder.trim().toLowerCase() : "";
+    if (!isCmsBuilderId(trimmedBuilder)) {
+      throw new Error(
+        `letter.config: invalid builder "${String(raw.builder)}"; expected one of webflow, framer, wordpress, shopify, squarespace, wix, custom`,
+      );
+    }
+    builder = trimmedBuilder;
+  }
+
   let visitorKey: string | undefined;
   if (raw.visitorKey !== undefined) {
     const trimmedKey = typeof raw.visitorKey === "string" ? raw.visitorKey.trim() : "";
@@ -196,6 +212,7 @@ export function resolveConfig(raw: AgentSiteConfig): ResolvedAgentSiteConfig {
       ...(raw.openApi?.specPaths?.length ? { specPaths: raw.openApi.specPaths } : {}),
     },
     ...(evidence ? { evidence } : {}),
+    ...(builder ? { builder } : {}),
     ...(visitorKey ? { visitorKey } : {}),
     inference: raw.inference ?? { provider: "extractive" },
   };

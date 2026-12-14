@@ -59,6 +59,31 @@ export {
 } from "./sources/openapi.js";
 export { crawlPublicSite, isSafePublicUrl } from "./sources/crawl.js";
 export { loadCuratedOverrides } from "./sources/overrides.js";
+export {
+  SITE_BUILDER_IDS,
+  SITE_FRAMEWORK_IDS,
+  SITE_BUILDERS,
+  isSiteBuilderId,
+  detectSitePlatform,
+  probeSitePlatform,
+  CMS_BUILDER_IDS,
+  isCmsBuilderId,
+  getCmsBuilderName,
+  listCmsBuilders,
+  buildWordPressPluginPhp,
+  buildCodingAgentLinkPrompt,
+  getCmsInstallGuide,
+  formatCmsInstallGuide,
+  type SiteBuilderId,
+  type SiteFrameworkId,
+  type SitePlatformId,
+  type PlatformKind,
+  type DetectedPlatform,
+  type PlatformReading,
+  type CmsBuilderId,
+  type CmsInstallStep,
+  type CmsInstallGuide,
+} from "./cms/index.js";
 
 export {
   answerQuestion,
