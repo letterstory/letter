@@ -100,10 +100,17 @@ export function buildAgentSitePage(input: AgentSitePageInput): string {
   const c = kit.colors;
   const dark = kit.scheme === "dark";
   const fonts = fontCss(kit);
-  const headFamily = cssString(kit.fonts.heading.family);
-  const bodyFamily = cssString(kit.fonts.body.family);
+  // Their own family first, for visitors who have it, then the Google Font that stands in for it.
+  const stack = (f: BrandKit["fonts"]["heading"]) => (f.like ? `${cssString(f.like)},${cssString(f.family)}` : cssString(f.family));
+  const headFamily = stack(kit.fonts.heading);
+  const bodyFamily = stack(kit.fonts.body);
   const hw = Math.min(1000, Math.max(100, Math.round(kit.fonts.heading.weight ?? 700)));
   const accent = cssColor(c.accent, cssColor(c.ink, "#111111"));
+  // The site's hero colour, as a band behind the ask box. The header stays on the page colour so the logo keeps its
+  // own contrast.
+  const band = c.hero
+    ? `.band{--bg:${cssColor(c.hero.bg, "#ffffff")};--ink:${cssColor(c.hero.ink, "#111111")};--mute:color-mix(in srgb,var(--ink) 72%,var(--bg));--line:color-mix(in srgb,var(--ink) 22%,var(--bg));--soft:color-mix(in srgb,var(--ink) 8%,var(--bg));--soft2:color-mix(in srgb,var(--ink) 13%,var(--bg));background:var(--bg);color:var(--ink)}`
+    : "";
 
   const logo = kit.logo
     ? "svg" in kit.logo
@@ -167,6 +174,7 @@ ${fonts.faces}
 --rc:min(var(--r),12px);--mute:color-mix(in srgb,var(--ink) 62%,var(--bg));--line:color-mix(in srgb,var(--ink) 14%,var(--bg));
 --soft:color-mix(in srgb,var(--ink) 5%,var(--bg));--soft2:color-mix(in srgb,var(--ink) 9%,var(--bg));
 --mono:"JetBrains Mono",ui-monospace,Menlo,monospace}
+${band}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:16px/1.55 var(--body),system-ui,sans-serif;overflow-x:clip}
@@ -272,14 +280,14 @@ dialog::backdrop{background:#0007}
 </div></header>
 
 <main>
-  <div class="wrap hero">
+  ${c.hero ? '<div class="band">' : ""}<div class="wrap hero">
     <h1>Ask ${escapeHtml(name)} anything.</h1>
     <div class="ask">
       <form id="askForm" autocomplete="off"><input id="q" name="q" aria-label="Your question" placeholder="Ask about ${escapeHtml(name)}" maxlength="500"><button class="btn" type="submit">Ask</button></form>
       <div class="chips" id="chips">${chips}</div>
       <div id="out" aria-live="polite"></div>
     </div>
-  </div>
+  </div>${c.hero ? "</div>" : ""}
 
   <section><div class="wrap cols">
     <div>

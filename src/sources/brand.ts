@@ -11,6 +11,8 @@ export interface BrandFont {
   weight?: number;
   /** A Google Fonts stylesheet URL or a font file URL (woff2/woff), when the page can load it. */
   src?: string;
+  /** The site's own family when the page can't load it: `family` is then the closest Google Font, used after it. */
+  like?: string;
 }
 
 export interface BrandLink {
@@ -26,6 +28,8 @@ export interface BrandKit {
     bg: string;
     ink: string;
     accent?: string;
+    /** The hero band's colours, when the first section paints a strong colour over a plain page. */
+    hero?: { bg: string; ink: string };
     button: { bg: string; ink: string; radius: string };
   };
   fonts: { heading: BrandFont; body: BrandFont };
@@ -44,6 +48,8 @@ export interface BrandKitOverride {
     bg?: string;
     ink?: string;
     accent?: string;
+    /** `null` turns the hero band off. */
+    hero?: { bg?: string; ink?: string } | null;
     button?: { bg?: string; ink?: string; radius?: string };
   };
   fonts?: { heading?: Partial<BrandFont>; body?: Partial<BrandFont> };
@@ -251,6 +257,13 @@ function saturation(c: Rgba): number {
   const mx = Math.max(c.r, c.g, c.b);
   const mn = Math.min(c.r, c.g, c.b);
   return mx ? (mx - mn) / mx : 0;
+}
+
+/** White or near-black, whichever reads better on `c`. */
+function bestInk(c: Rgba): Rgba {
+  const white = parseColor("#ffffff")!;
+  const black = parseColor("#111111")!;
+  return contrast(white, c) >= contrast(black, c) ? white : black;
 }
 
 /** Composites a translucent colour over an opaque one. */
@@ -787,21 +800,59 @@ function balancedElement(html: string, start: number, tag: string): string | nul
   return null;
 }
 
-function headerRegion(html: string): string {
-  const body = html.slice(Math.max(0, html.search(/<body\b/i)));
-  for (const tag of ["header", "nav"]) {
-    const re = new RegExp(`<${tag}\\b`, "i");
-    const at = body.search(re);
-    if (at >= 0) {
-      const el = balancedElement(body, at, tag);
-      if (el && el.length > 200) {
-        // A <nav> alone often leaves the logo just before it; take a little context.
-        // A <nav> alone often leaves the logo just before it and the CTA just after: take a little context.
-        return tag === "nav" ? body.slice(Math.max(0, at - 4000), at + el.length + 4000) : el;
-      }
-    }
+/**
+ * The page's top bar: the first <header>, <nav> or ARIA banner/navigation/menubar in the body. The first one, not
+ * the first <header>: a page whose bar is a <nav> often has <header>s far down inside articles and cards.
+ */
+function headerRegion(html: string): { text: string; at: number } {
+  const bodyAt = Math.max(0, html.search(/<body\b/i));
+  const body = html.slice(bodyAt);
+  const re = /<(header|nav)\b[^>]*>|<([a-z][\w-]*)\b[^>]*\brole=["'](?:banner|navigation|menubar)["'][^>]*>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(body)) !== null && m.index < 400_000) {
+    const tag = (m[1] ?? m[2]).toLowerCase();
+    const el = balancedElement(body, m.index, tag);
+    if (!el || el.length <= 200) continue;
+    // A bar that isn't a <header> often leaves the logo just before it and the CTA just after: take a little context.
+    if (tag === "header") return { text: el, at: bodyAt + m.index };
+    const from = Math.max(0, m.index - 4000);
+    return { text: body.slice(from, m.index + el.length + 4000), at: bodyAt + from };
   }
-  return body.slice(0, 60_000);
+  return { text: body.slice(0, 60_000), at: bodyAt };
+}
+
+const VOID_TAGS = new Set("area base br col embed hr img input link meta source track wbr".split(" "));
+
+/**
+ * The elements open at `pos` in `html`, outermost first: a tag stack, no DOM. Raw-text elements are skipped and a
+ * closing tag pops back to its opener, which is how browsers recover from the usual unclosed <p> and <li>.
+ */
+export function ancestorsAt(html: string, pos: number): El[] {
+  const stack: El[] = [];
+  const re = /<(\/?)([a-zA-Z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>|<!--[\s\S]*?-->/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html)) !== null && m.index < pos) {
+    if (!m[2]) continue;
+    const tag = m[2].toLowerCase();
+    if (m[1]) {
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (stack[i].tag === tag) {
+          stack.length = i;
+          break;
+        }
+      }
+      continue;
+    }
+    if (tag === "script" || tag === "style" || tag === "template" || tag === "noscript" || tag === "textarea") {
+      const end = html.toLowerCase().indexOf(`</${tag}`, re.lastIndex);
+      if (end < 0 || end > pos) break;
+      re.lastIndex = end;
+      continue;
+    }
+    if (VOID_TAGS.has(tag) || /\/\s*$/.test(m[3])) continue;
+    stack.push(elementFromTag(tag, m[3]));
+  }
+  return stack;
 }
 
 function textOf(fragment: string): string {
@@ -904,10 +955,12 @@ interface Anchor {
   href: string;
   attrs: string;
   inner: string;
+  /** Where `inner` starts in the page's HTML, when the region's offset is known. */
+  at: number;
   text: string;
 }
 
-function anchorsIn(region: string, base: string): Anchor[] {
+function anchorsIn(region: string, base: string, offset = 0): Anchor[] {
   const out: Anchor[] = [];
   for (const m of region.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
     const attrs = parseAttrs(m[1]);
@@ -932,7 +985,7 @@ function anchorsIn(region: string, base: string): Anchor[] {
         break;
       }
     }
-    out.push({ href, attrs: m[1], inner: m[2], text });
+    out.push({ href, attrs: m[1], inner: m[2], at: offset + m.index! + m[0].length - m[2].length - 4, text });
   }
   return out;
 }
@@ -946,18 +999,19 @@ function isHome(href: string, origin: string): boolean {
   }
 }
 
-function firstSvg(fragment: string, visible: Visible = () => true): string | null {
+function firstSvg(fragment: string, visible: Visible = () => true, at = 0): string | null {
   for (const m of fragment.matchAll(/<svg\b([^>]*)>/gi)) {
-    if (!visible(elementFromTag("svg", m[1]))) continue;
+    if (!visible(elementFromTag("svg", m[1]), at + m.index!)) continue;
     return balancedElement(fragment, m.index, "svg");
   }
   return null;
 }
 
-type Visible = (el: El) => boolean;
+/** Whether `el`, whose tag starts at `pos` in the page's HTML, is shown at desktop width. */
+type Visible = (el: El, pos: number) => boolean;
 
-function imgSrc(fragment: string, base: string, visible: Visible = () => true): { src: string; square?: boolean } | null {
-  const m = [...fragment.matchAll(/<img\b([^>]*)>/gi)].find((img) => visible(elementFromTag("img", img[1])));
+function imgSrc(fragment: string, base: string, visible: Visible = () => true, at = 0): { src: string; square?: boolean } | null {
+  const m = [...fragment.matchAll(/<img\b([^>]*)>/gi)].find((img) => visible(elementFromTag("img", img[1]), at + img.index!));
   if (!m) return null;
   const a = parseAttrs(m[1]);
   const raw = a.get("src") || a.get("data-src") || a.get("srcset")?.split(/\s+/)[0];
@@ -973,20 +1027,20 @@ function imgSrc(fragment: string, base: string, visible: Visible = () => true): 
   }
 }
 
-function findLogo(region: string, base: string, origin: string, name: string, visible: Visible): BrandLogo | null {
-  const anchors = anchorsIn(region, base);
+function findLogo(region: string, regionAt: number, base: string, origin: string, name: string, visible: Visible): BrandLogo | null {
+  const anchors = anchorsIn(region, base, regionAt);
   const nameRe = name ? new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") : null;
   const candidates = [
     ...anchors.filter((a) => isHome(a.href, origin)),
     ...anchors.filter((a) => /logo|home|brand/i.test(a.attrs) || (nameRe && nameRe.test(parseAttrs(a.attrs).get("aria-label") ?? ""))),
   ];
   for (const a of candidates) {
-    const svg = firstSvg(a.inner, visible);
+    const svg = firstSvg(a.inner, visible, a.at);
     if (svg) {
       const clean = sanitizeSvg(svg);
       if (clean && clean.svg.length > 150) return { svg: clean.svg, square: clean.square };
     }
-    const img = imgSrc(a.inner, base, visible);
+    const img = imgSrc(a.inner, base, visible, a.at);
     if (img) return img;
   }
   // No home link: a logo-ish image or SVG near the top of the header.
@@ -1080,6 +1134,8 @@ function radiusPx(value: string | undefined, vars: Map<string, string>): string 
 export interface BrandFontCandidate {
   cssName: string;
   family: string;
+  /** The stack's generic family (serif, sans-serif, monospace…), when it names one. */
+  generic?: string;
   weight?: number;
   face?: FontFace;
   googleHref?: string;
@@ -1244,7 +1300,10 @@ export function analyzeBrand(input: { url: string; html: string; css: string; na
     const [cssName, family] = fam;
     const plus = family.replace(/\s+/g, "+");
     const googleHref = googleLinks.find((l) => l.includes(`family=${plus}`) || l.includes(`family=${encodeURIComponent(family)}`));
-    return { cssName, family, weight, face: facesByName.get(cssName.toLowerCase()), ...(googleHref ? { googleHref } : {}) };
+    const generic = splitTopLevel(resolveVars(stack ?? "", rootVars), ",")
+      .map((f) => f.trim().replace(/^["']|["']$/g, "").toLowerCase())
+      .find((f) => /^(?:serif|sans-serif|monospace|system-ui|ui-serif|ui-sans-serif|ui-monospace|cursive)$/.test(f));
+    return { cssName, family, weight, face: facesByName.get(cssName.toLowerCase()), ...(generic ? { generic } : {}), ...(googleHref ? { googleHref } : {}) };
   };
   const fontStack = fontStackOf;
   const bodyFont = fontCandidate(fontStack(scope) ?? fontStack(bodyStyle));
@@ -1257,16 +1316,23 @@ export function analyzeBrand(input: { url: string; html: string; css: string; na
 
   // Header: logo, nav, CTA.
   const region = headerRegion(html);
-  const siteName =
-    input.name ??
-    html.match(/<meta[^>]+property=["']og:site_name["'][^>]*content=["']([^"']+)["']/i)?.[1] ??
-    new URL(url).hostname.replace(/^www\./, "").split(".")[0];
-  const visible: Visible = (el) => {
-    const st = computeStyle(el, rules, chain, null, false);
-    return st.props.get("display")?.trim() !== "none" && st.props.get("visibility")?.trim() !== "hidden";
+  const siteName = input.name ?? siteNameFromHtml(html, url);
+  // Shown when neither it nor anything it sits in is hidden. Matched against its real ancestors, so a rule like
+  // `.date-picker svg { display: none }` hides only the SVGs inside a date picker, not every SVG on the page.
+  const visible: Visible = (el, pos) => {
+    const stack = ancestorsAt(html, pos).map((a) => (a.tag === "html" ? htmlEl : a.tag === "body" ? bodyEl : a));
+    const line = [...stack, el];
+    for (let i = line.length - 1; i >= Math.max(0, line.length - 40); i--) {
+      const node = line[i];
+      if (node.tag === "html" || node.tag === "body") continue;
+      if (node.attrs.has("hidden")) return false;
+      const st = computeStyle(node, rules, line.slice(0, i), null, true);
+      if (st.props.get("display")?.trim() === "none" || st.props.get("visibility")?.trim() === "hidden") return false;
+    }
+    return true;
   };
-  const logo = findLogo(region, url, origin, siteName, visible);
-  const headerAnchors = anchorsIn(region, url);
+  const logo = findLogo(region.text, region.at, url, origin, siteName, visible);
+  const headerAnchors = anchorsIn(region.text, url, region.at);
   let ctaAnchor = pickCta(headerAnchors);
   if (!ctaAnchor) {
     const body = html.slice(Math.max(0, html.search(/<body\b/i)));
@@ -1328,6 +1394,44 @@ export function analyzeBrand(input: { url: string; html: string; css: string; na
   // A button the same colour as the page reads as plain text: use ink instead.
   if (contrast(parseColor(button.bg)!, bg) < 1.25) button = { bg: toHex(ink), ink: toHex(bg), radius: button.radius };
 
+  // Hero: what paints behind the page's main heading. A strong colour there over a plain page is the colour people
+  // remember, so the page's top band takes it.
+  let hero: { bg: Rgba; ink: Rgba } | null = null;
+  // Light heading text over a light declared background with an image: the image is dark, and the band takes the
+  // site's own dark brand colour (decided below, once the accent is known).
+  let heroOverImage: Rgba | null = null;
+  const bodyStart = Math.max(0, html.search(/<body\b/i));
+  // Its <h1>, or the first <h2> on a page that has none.
+  const headM = /<h1\b([^>]*)>/i.exec(html.slice(bodyStart)) ?? /<h2\b([^>]*)>/i.exec(html.slice(bodyStart));
+  if (headM && saturation(bg) < 0.15) {
+    const headEl = elementFromTag(headM[0].slice(1, 3), headM[1]);
+    const line = [...ancestorsAt(html, bodyStart + headM.index).map((a) => (a.tag === "html" ? htmlEl : a.tag === "body" ? bodyEl : a)), headEl];
+    const styles: Styled[] = [];
+    let parent: Styled | null = null;
+    for (let i = 0; i < line.length; i++) {
+      parent = line[i].tag === "html" ? htmlStyle : line[i].tag === "body" ? bodyStyle : computeStyle(line[i], rules, line.slice(0, i), parent, true);
+      styles.push(parent);
+    }
+    const headStyle = styles[styles.length - 1];
+    const headInk = resolvedColor(headStyle.props.get("color"), new Map([...rootVars, ...headStyle.vars]));
+    for (let i = line.length - 1; i >= 0; i--) {
+      if (line[i].tag === "html" || line[i].tag === "body") break;
+      const st = styles[i];
+      const vars = new Map([...rootVars, ...st.vars]);
+      const image = st.props.get("background-image") ?? st.props.get("background");
+      const c =
+        resolvedColor(st.props.get("background-color"), vars) ??
+        resolvedColor(st.props.get("background") ?? st.props.get("background-image"), vars, true);
+      if (!c || c.a < 0.9) continue;
+      if (saturation(c) > 0.35 && luminance(c) > 0.01 && luminance(c) < 0.6 && contrast(c, bg) >= 1.6) {
+        hero = { bg: c, ink: headInk && headInk.a >= 0.9 && contrast(headInk, c) >= 4.5 ? headInk : bestInk(c) };
+      } else if (image && /url\(/i.test(image) && headInk && headInk.a >= 0.9 && luminance(headInk) > 0.6 && contrast(headInk, c) < 2) {
+        heroOverImage = headInk;
+      }
+      break;
+    }
+  }
+
   // Accent: the button when it's a colour, else the most used saturated colour.
   const isAccent = (c: Rgba) => c.a >= 0.8 && saturation(c) > 0.45 && luminance(c) > 0.04 && luminance(c) < 0.8 && contrast(c, bg) >= 2.2;
   let accent: Rgba | null = null;
@@ -1351,6 +1455,8 @@ export function analyzeBrand(input: { url: string; html: string; css: string; na
     else if (themeColor && isAccent(themeColor)) accent = themeColor;
   }
 
+  if (!hero && heroOverImage && accent && luminance(accent) < 0.2 && contrast(heroOverImage, accent) >= 4.5) hero = { bg: accent, ink: heroOverImage };
+
   if (bgFound || resolvedColor(bodyStyle.props.get("color"), bodyStyle.vars)) found.add("colors");
   if (bodyFont || headingFont) found.add("fonts");
   if (logo) found.add("logo");
@@ -1371,7 +1477,13 @@ export function analyzeBrand(input: { url: string; html: string; css: string; na
 
   const kit: BrandKit = {
     scheme: luminance(bg) < 0.18 ? "dark" : "light",
-    colors: { bg: toHex(bg), ink: toHex(ink), ...(accent ? { accent: toHex(accent) } : {}), button },
+    colors: {
+      bg: toHex(bg),
+      ink: toHex(ink),
+      ...(accent ? { accent: toHex(accent) } : {}),
+      ...(hero ? { hero: { bg: toHex(hero.bg), ink: toHex(hero.ink) } } : {}),
+      button,
+    },
     // A site whose CSS names only system fonts gets the system font, not Letter's default type.
     fonts: {
       heading: headingFont
@@ -1522,6 +1634,22 @@ async function googleFontHref(fetchImpl: typeof fetch, family: string, weights: 
   return null;
 }
 
+/**
+ * The Google Font closest to a family the page can't load (self-hosted without CORS, licensed, unknown), by class:
+ * from its name when the name says it, else from the stack's generic family.
+ */
+export function closestGoogleFont(family: string, generic?: string): string {
+  const n = family.toLowerCase();
+  if (/mono|code|consol|courier|menlo/.test(n) || /monospace/.test(generic ?? "")) return "JetBrains Mono";
+  const serifName =
+    !/sans/.test(n) &&
+    /serif|garamond|times|georgia|tiempos|caslon|baskerville|didot|bodoni|playfair|freight|lyon|canela|editorial|recoleta|domaine|gt super|publico|merriweather|charter|ogg|reckless/.test(n);
+  if (serifName || /serif/.test(generic ?? "") && !/sans/.test(generic ?? "")) return "Source Serif 4";
+  if (/futura|avenir|circular|gilroy|gotham|proxima|poppins|montserrat|euclid|general sans|satoshi|nohemi|cal sans|product sans|brown|cera|averta|manrope|eina|tt norms|tt commons|sofia pro|museo sans|clash|geometric|outfit|urbanist|lexend|campton|gordita|matter|sharp sans|apercu|visby|object sans/.test(n))
+    return "Plus Jakarta Sans";
+  return "Inter";
+}
+
 async function resolveFont(
   fetchImpl: typeof fetch,
   cand: BrandFontCandidate | null,
@@ -1547,7 +1675,9 @@ async function resolveFont(
     const acao = h?.get("access-control-allow-origin");
     if (acao === "*" || acao === "https://preview.letteraq.com") return { ...out, src };
   }
-  return out;
+  // The page can't load their font: the closest Google Font by class, rather than the visitor's system font.
+  const near = await googleFontHref(fetchImpl, closestGoogleFont(cand.family, cand.generic), weights, timeoutMs);
+  return near ? { ...out, family: near.name, src: near.href, like: cand.family } : out;
 }
 
 /**
@@ -1575,6 +1705,68 @@ export function inlineSvgLogo(text: string, bg: string): BrandLogo | null {
     });
   }
   return { svg, square: clean.square };
+}
+
+/**
+ * The company's name as its homepage gives it: og:site_name, else the part of the <title> that names the site
+ * ("Oso" from "AI Agent Security | Oso for Agents"), else the home link's logo alt or label, else the domain's
+ * first label capitalised. Never the bare domain.
+ */
+const GENERIC_TITLE = /^(?:home|homepage|home page|welcome|index|untitled|loading\.*|just a moment\.*)$/i;
+
+export function siteNameFromHtml(html: string, url: string): string {
+  const host = new URL(url).hostname.replace(/^www\./, "");
+  const label = host.split(".")[0];
+  const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const clean = (t: string) => decodeEntities(t).replace(/\s+/g, " ").trim();
+  const og = html.match(/<meta[^>]+property=["']og:site_name["'][^>]*content=["']([^"']+)["']/i)?.[1] ?? html.match(/<meta[^>]+content=["']([^"']+)["'][^>]*property=["']og:site_name["']/i)?.[1];
+  if (og && clean(og).length <= 40 && !/^https?:/.test(clean(og))) return clean(og);
+  // The words of a phrase that spell the domain's label: "Parade DB" or "ParadeDB" for paradedb.com.
+  const named = (phrase: string): string | null => {
+    if (norm(phrase) === norm(label) || norm(phrase) === norm(host)) return phrase;
+    const words = phrase.split(" ");
+    for (let i = 0; i < words.length; i++) {
+      for (let j = i + 1; j <= Math.min(words.length, i + 3); j++) {
+        const w = words.slice(i, j).join(" ").replace(/^[^\w]+|[^\w.]+$/g, "");
+        if (w && (norm(w) === norm(label) || norm(w) === norm(host))) return w;
+      }
+    }
+    return null;
+  };
+  const title = clean(html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1] ?? "");
+  if (title) {
+    const parts = title.split(/\s+[|·–—:-]\s+|\s*[|·]\s*/).map((p) => p.trim()).filter(Boolean);
+    for (const part of parts) {
+      const hit = named(part);
+      if (hit) return hit;
+    }
+    // A brand word the domain starts with: "Oso" for osohq.com, when it is at least half the label.
+    for (const part of parts) {
+      for (const w of part.split(" ").map((x) => x.replace(/^[^\w]+|[^\w.]+$/g, ""))) {
+        const n = norm(w);
+        if (n.length >= 3 && n.length * 2 >= norm(label).length && norm(label).startsWith(n) && /^[A-Z0-9]/.test(w)) return w;
+      }
+    }
+    if (parts.length > 1 && parts[0].split(" ").length <= 3 && !GENERIC_TITLE.test(parts[0])) return parts[0];
+  }
+  for (const a of anchorsIn(headerRegion(html).text, url)) {
+    if (!isHome(a.href, new URL(url).origin)) continue;
+    const alt = parseAttrs(a.inner.match(/<img\b([^>]*)>/i)?.[1] ?? "").get("alt") || parseAttrs(a.attrs).get("aria-label") || "";
+    const text = clean(alt).replace(/\s+(?:logo|home|homepage)$/i, "");
+    if (text && text.length <= 40 && !/^(?:logo|home)$/i.test(text)) return text;
+  }
+  if (title && title.split(" ").length <= 3 && !GENERIC_TITLE.test(title)) return title;
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+/** Fetches a homepage and reads the company's name from it; the domain's label when it can't. */
+export async function fetchSiteName(options: { siteUrl: string; fetchImpl?: typeof fetch; timeoutMs?: number }): Promise<string> {
+  const home = await fetchText(options.fetchImpl ?? globalThis.fetch, options.siteUrl, {
+    timeoutMs: options.timeoutMs ?? 8_000,
+    maxBytes: 1_000_000,
+    headers: { accept: "text/html" },
+  });
+  return siteNameFromHtml(home?.ok ? home.text : "", home?.url || options.siteUrl);
 }
 
 export async function extractBrandKit(options: {
@@ -1682,6 +1874,11 @@ export function applyBrandOverride(kit: BrandKit, override: BrandKitOverride | f
   out.colors.bg = safeColor(c.bg) ?? out.colors.bg;
   out.colors.ink = safeColor(c.ink) ?? out.colors.ink;
   if (c.accent !== undefined) out.colors.accent = safeColor(c.accent) ?? out.colors.accent;
+  if (c.hero === null) delete out.colors.hero;
+  else if (c.hero) {
+    const heroBg = safeColor(c.hero.bg) ?? out.colors.hero?.bg;
+    if (heroBg) out.colors.hero = { bg: heroBg, ink: safeColor(c.hero.ink) ?? out.colors.hero?.ink ?? "" };
+  }
   if (c.button) {
     out.colors.button = {
       bg: safeColor(c.button.bg) ?? out.colors.button.bg,
@@ -1697,6 +1894,7 @@ export function applyBrandOverride(kit: BrandKit, override: BrandKitOverride | f
     const next: BrandFont = { ...out.fonts[key] };
     if (typeof f.family === "string" && f.family.trim()) {
       next.family = f.family.replace(/["<>;{}\\]/g, "").replace(/\s+/g, " ").trim();
+      delete next.like;
       if (f.src === undefined) delete next.src;
     }
     if (typeof f.weight === "number" && f.weight >= 100 && f.weight <= 1000) next.weight = f.weight;
@@ -1745,6 +1943,17 @@ export function finalizeKit(kit: BrandKit): BrandKit {
     const acc = parseColor(out.colors.accent);
     if (!acc || contrast(acc, bg) < 2.2) delete out.colors.accent;
   }
+  if (out.colors.hero) {
+    const hb = parseColor(out.colors.hero.bg);
+    let hi = parseColor(out.colors.hero.ink);
+    if (hb && (!hi || contrast(hi, hb) < 4.5)) {
+      const white = parseColor("#ffffff")!;
+      const black = parseColor("#111111")!;
+      hi = contrast(white, hb) >= contrast(black, hb) ? white : black;
+    }
+    if (!hb || !hi || contrast(hi, hb) < 4.5) delete out.colors.hero;
+    else out.colors.hero = { bg: toHex(hb), ink: toHex(hi) };
+  }
   return out;
 }
 
@@ -1753,7 +1962,7 @@ export function describeBrandKit(kit: BrandKit): string {
   if (kit.found.length === 0) return "Brand: none found, default look (override in letter.config.mjs)";
   const parts: string[] = [];
   parts.push(kit.logo ? "logo" : "no logo");
-  const fam = (f: BrandFont) => (f.family === SYSTEM_FONT ? "system font" : f.family);
+  const fam = (f: BrandFont) => (f.family === SYSTEM_FONT ? "system font" : f.like ? `${f.family} for ${f.like}` : f.family);
   parts.push(`${fam(kit.fonts.heading)} / ${fam(kit.fonts.body)}`);
   parts.push(kit.colors.bg);
   parts.push(`${kit.nav.length} nav link${kit.nav.length === 1 ? "" : "s"}`);

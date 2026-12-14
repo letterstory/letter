@@ -73,6 +73,8 @@ export {
   applyBrandOverride,
   finalizeKit,
   describeBrandKit,
+  fetchSiteName,
+  siteNameFromHtml,
   sanitizeSvg,
   parseColor,
   DEFAULT_BRAND_KIT,
