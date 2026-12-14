@@ -2,7 +2,17 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { cleanMdxBody, extractAstroPage, extractNextJsxPage, extractNextMetadata, parseLocalImports } from "./jsx.js";
+import { detectRepoStructure } from "./detect.js";
+import {
+  cleanMdxBody,
+  extractAstroPage,
+  extractHeadMetadata,
+  extractHtmlPage,
+  extractNextJsxPage,
+  extractNextMetadata,
+  extractSveltePage,
+  parseLocalImports,
+} from "./jsx.js";
 import { extractOpenApiSources, type OpenApiSourceOptions } from "./openapi.js";
 
 export interface SourceDocument {
@@ -35,12 +45,43 @@ export interface SourceDocument {
 }
 
 const CONTENT_EXTENSIONS = new Set([".md", ".mdx", ".txt", ".html"]);
-const NEXT_APP_PAGE_FILES = new Set(["page.tsx", "page.jsx", "page.mdx"]);
-const PAGES_ROUTER_EXTENSIONS = new Set([".tsx", ".jsx", ".mdx", ".md", ".astro", ".html", ".txt"]);
-const IGNORED_DIRS = new Set(["node_modules", ".git", ".next", ".letter", "dist", "build", ".vercel", ".astro"]);
-const COMPONENT_EXTENSIONS = [".tsx", ".jsx", ".ts", ".js", ".astro", ".mdx"];
+const NEXT_APP_PAGE_FILES = new Set(["page.tsx", "page.jsx", "page.mdx", "page.ts", "page.js"]);
+const PAGES_ROUTER_EXTENSIONS = new Set([".tsx", ".jsx", ".js", ".mdx", ".md", ".astro", ".html", ".txt"]);
+const REMIX_ROUTE_EXTENSIONS = new Set([".tsx", ".jsx", ".mdx", ".md"]);
+const SVELTE_PAGE_FILES = new Set(["+page.svelte", "+page.md", "+page.svx"]);
+const IGNORED_DIRS = new Set([
+  "node_modules",
+  ".git",
+  ".next",
+  ".letter",
+  "dist",
+  "build",
+  ".vercel",
+  ".astro",
+  ".svelte-kit",
+  ".turbo",
+  "coverage",
+  "__tests__",
+]);
+const STATIC_HTML_IGNORED_FILES = new Set(["404.html", "500.html", "offline.html"]);
+const COMPONENT_EXTENSIONS = [".tsx", ".jsx", ".ts", ".js", ".astro", ".mdx", ".svelte"];
 const MAX_COMPONENT_DEPTH = 3;
-const DEFAULT_PRIVATE_ROUTE_PREFIXES = ["/api", "/auth", "/dashboard", "/admin", "/login", "/oauth", "/invite"];
+const DEFAULT_PRIVATE_ROUTE_PREFIXES = [
+  "/api",
+  "/auth",
+  "/dashboard",
+  "/admin",
+  "/login",
+  "/oauth",
+  "/oauth2",
+  "/invite",
+  "/sign-in",
+  "/signin",
+  "/sign-up",
+  "/signup",
+  "/sso-callback",
+];
+const PRIVATE_ROUTE_GROUPS = new Set(["(auth)", "(admin)", "(dashboard)", "(dev)", "(internal)"]);
 
 export function sha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
@@ -69,8 +110,62 @@ function isPrivateAppRoute(route: string): boolean {
   );
 }
 
-function resolveLocalModuleFile(specifier: string, fromFile: string, rootDir: string): string | null {
+interface TsconfigPaths {
+  baseDir: string;
+  entries: Array<{ prefix: string; suffix: string; hasStar: boolean; targets: string[] }>;
+}
+
+function loadTsconfigPaths(appRoot: string, cache: Map<string, TsconfigPaths | null>): TsconfigPaths | null {
+  if (cache.has(appRoot)) return cache.get(appRoot) ?? null;
+  const tsconfigPath = path.join(appRoot, "tsconfig.json");
+  if (!existsSync(tsconfigPath)) {
+    cache.set(appRoot, null);
+    return null;
+  }
+  try {
+    const raw = readFileSync(tsconfigPath, "utf8")
+      // Strip single-line and multi-line JSONC comments safely (outside strings)
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "")
+      .replace(/,\s*([}\]])/g, "$1");
+    const parsed = JSON.parse(raw) as {
+      compilerOptions?: { baseUrl?: string; paths?: Record<string, string[]> };
+    };
+    const paths = parsed.compilerOptions?.paths;
+    if (!paths || typeof paths !== "object") {
+      cache.set(appRoot, null);
+      return null;
+    }
+    const baseDir = parsed.compilerOptions?.baseUrl
+      ? path.resolve(appRoot, parsed.compilerOptions.baseUrl)
+      : appRoot;
+    const entries: TsconfigPaths["entries"] = [];
+    for (const [pattern, targets] of Object.entries(paths)) {
+      if (!Array.isArray(targets) || targets.length === 0) continue;
+      const starIdx = pattern.indexOf("*");
+      const hasStar = starIdx !== -1;
+      const prefix = hasStar ? pattern.slice(0, starIdx) : pattern;
+      const suffix = hasStar ? pattern.slice(starIdx + 1) : "";
+      entries.push({ prefix, suffix, hasStar, targets: targets.filter((t): t is string => typeof t === "string") });
+    }
+    const result = { baseDir, entries };
+    cache.set(appRoot, result);
+    return result;
+  } catch {
+    cache.set(appRoot, null);
+    return null;
+  }
+}
+
+function resolveLocalModuleFile(
+  specifier: string,
+  fromFile: string,
+  rootDir: string,
+  appRoot: string,
+  tsconfigCache: Map<string, TsconfigPaths | null>,
+): string | null {
   const absRoot = path.resolve(rootDir);
+  const absAppRoot = path.resolve(appRoot);
   let realRoot = absRoot;
   try {
     realRoot = realpathSync(absRoot);
@@ -80,12 +175,40 @@ function resolveLocalModuleFile(specifier: string, fromFile: string, rootDir: st
   const candidates: string[] = [];
   if (specifier.startsWith(".")) {
     candidates.push(path.resolve(path.dirname(fromFile), specifier));
-  } else if (specifier.startsWith("@/") || specifier.startsWith("~/")) {
-    const rest = specifier.slice(2);
-    candidates.push(path.resolve(absRoot, "src", rest));
-    candidates.push(path.resolve(absRoot, rest));
   } else {
-    return null;
+    const tsPaths = loadTsconfigPaths(absAppRoot, tsconfigCache);
+    if (tsPaths) {
+      for (const entry of tsPaths.entries) {
+        const matches = entry.hasStar
+          ? specifier.startsWith(entry.prefix) && specifier.endsWith(entry.suffix)
+          : specifier === entry.prefix;
+        if (matches) {
+          const matched = entry.hasStar
+            ? specifier.slice(entry.prefix.length, specifier.length - entry.suffix.length)
+            : "";
+          for (const target of entry.targets) {
+            const resolvedTarget = target.includes("*") ? target.replace("*", matched) : target;
+            candidates.push(path.resolve(tsPaths.baseDir, resolvedTarget));
+          }
+        }
+      }
+    }
+    if (specifier.startsWith("@/") || specifier.startsWith("~/") || specifier.startsWith("$lib/")) {
+      const rest = specifier.startsWith("$lib/") ? specifier.slice(5) : specifier.slice(2);
+      if (specifier.startsWith("$lib/")) {
+        candidates.push(path.resolve(absAppRoot, "src", "lib", rest));
+      } else {
+        candidates.push(path.resolve(absAppRoot, "src", rest));
+        candidates.push(path.resolve(absAppRoot, "app", rest));
+        candidates.push(path.resolve(absAppRoot, rest));
+        if (absAppRoot !== absRoot) {
+          candidates.push(path.resolve(absRoot, "src", rest));
+          candidates.push(path.resolve(absRoot, rest));
+        }
+      }
+    } else if (candidates.length === 0) {
+      return null;
+    }
   }
 
   const isInside = (p: string, base: string): boolean => p === base || p.startsWith(`${base}${path.sep}`);
@@ -120,9 +243,11 @@ function makeComponentResolver(options: {
   currentFile: string;
   source: string;
   rootDir: string;
+  appRoot: string;
   depth: number;
   visited: Set<string>;
   fileCache: Map<string, string | null>;
+  tsconfigCache: Map<string, TsconfigPaths | null>;
   collectedHashes: Record<string, string>;
 }): (tagName: string) => string | undefined {
   if (options.depth >= MAX_COMPONENT_DEPTH) return () => undefined;
@@ -136,7 +261,13 @@ function makeComponentResolver(options: {
       resolvedByTag.set(tagName, undefined);
       return undefined;
     }
-    const targetFile = resolveLocalModuleFile(spec, options.currentFile, options.rootDir);
+    const targetFile = resolveLocalModuleFile(
+      spec,
+      options.currentFile,
+      options.rootDir,
+      options.appRoot,
+      options.tsconfigCache,
+    );
     if (!targetFile || options.visited.has(targetFile)) {
       resolvedByTag.set(tagName, undefined);
       return undefined;
@@ -163,9 +294,11 @@ function makeComponentResolver(options: {
       currentFile: targetFile,
       source: raw,
       rootDir: options.rootDir,
+      appRoot: options.appRoot,
       depth: options.depth + 1,
       visited: nextVisited,
       fileCache: options.fileCache,
+      tsconfigCache: options.tsconfigCache,
       collectedHashes: options.collectedHashes,
     });
 
@@ -173,6 +306,8 @@ function makeComponentResolver(options: {
     let markdown = "";
     if (ext === ".astro") {
       markdown = extractAstroPage(raw, { resolveComponent: nestedResolver }).markdown;
+    } else if (ext === ".svelte") {
+      markdown = extractSveltePage(raw, { resolveComponent: nestedResolver }).markdown;
     } else if (ext === ".mdx") {
       markdown = cleanMdxBody(stripFrontmatter(raw).body);
     } else {
@@ -189,25 +324,6 @@ function makeComponentResolver(options: {
   };
 }
 
-function htmlToMarkdown(html: string): string {
-  return html
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/<style[\s\S]*?<\/style>/gi, "")
-    .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, "\n# $1\n")
-    .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, "\n## $1\n")
-    .replace(/<h3[^>]*>([\s\S]*?)<\/h3>/gi, "\n### $1\n")
-    .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, "- $1\n")
-    .replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, "\n$1\n")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
 function extractTitle(markdown: string, fallback: string): string {
   const withoutCodeFences = markdown.replace(/^[ \t]*```[^\n]*\r?\n[\s\S]*?^[ \t]*```[ \t]*$/gm, "");
   const h1 = withoutCodeFences.match(/^#\s+(.+)$/m);
@@ -215,17 +331,134 @@ function extractTitle(markdown: string, fallback: string): string {
   return fallback;
 }
 
-type DirKind = "next-app" | "pages-or-astro" | "content";
+type DirKind =
+  | "next-app"
+  | "pages-or-astro"
+  | "remix-routes"
+  | "sveltekit-routes"
+  | "vite-spa"
+  | "static-html"
+  | "content";
 
-function classifyDir(relDir: string): DirKind {
+async function hasMatchingFile(dir: string, pattern: RegExp, maxDepth = 3, depth = 0): Promise<boolean> {
+  if (depth > maxDepth) return false;
+  let entries;
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  for (const entry of entries) {
+    if (IGNORED_DIRS.has(entry.name) || entry.name.startsWith(".")) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (await hasMatchingFile(full, pattern, maxDepth, depth + 1)) return true;
+    } else if (pattern.test(entry.name)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function classifyDir(relDir: string, absDir: string): Promise<DirKind> {
   const normalized = relDir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-  if (normalized === "app" || normalized === "src/app") return "next-app";
-  if (normalized === "pages" || normalized === "src/pages") return "pages-or-astro";
+  if (normalized === "" || normalized === ".") {
+    if (existsSync(path.join(absDir, "src", "App.tsx")) || existsSync(path.join(absDir, "src", "App.jsx"))) {
+      return "vite-spa";
+    }
+    return "static-html";
+  }
+
+  const segs = normalized.split("/");
+  const last = segs[segs.length - 1];
+  const lastTwo = segs.slice(-2).join("/");
+
+  if (last === "routes" || lastTwo === "app/routes" || lastTwo === "src/routes") {
+    if (await hasMatchingFile(absDir, /^\+page\.(svelte|md|svx)$/i, 4)) {
+      return "sveltekit-routes";
+    }
+    return "remix-routes";
+  }
+
+  if (existsSync(path.join(absDir, "src", "App.tsx")) || existsSync(path.join(absDir, "src", "App.jsx"))) {
+    if (last !== "app" || !(await hasMatchingFile(absDir, /^page\.(tsx|jsx|mdx|ts|js)$/, 3))) {
+      return "vite-spa";
+    }
+  }
+
+  if (last === "app" || lastTwo === "src/app") {
+    return "next-app";
+  }
+
+  if (last === "pages" || lastTwo === "src/pages") {
+    return "pages-or-astro";
+  }
+
+  if (last === "content" || lastTwo === "src/content") {
+    return "content";
+  }
+
+  if (existsSync(path.join(absDir, "index.html"))) {
+    return "static-html";
+  }
+
   return "content";
+}
+
+function deriveAppRoot(rootDir: string, relDir: string, kind: DirKind): string {
+  const normalized = relDir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  if (!normalized || normalized === ".") return path.resolve(rootDir);
+  if (kind === "vite-spa" || kind === "static-html") {
+    return path.resolve(rootDir, normalized);
+  }
+  const stripped = normalized
+    .replace(/(?:^|\/)(?:src\/app|src\/pages|src\/routes|src\/content|app\/routes|app|pages|routes|content)$/, "");
+  return stripped ? path.resolve(rootDir, stripped) : path.resolve(rootDir);
+}
+
+function deriveDirPrefix(relDir: string, kind: DirKind): string {
+  if (kind !== "content") return "";
+  const normalized = relDir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  if (!normalized || normalized === ".") return "";
+  const segs = normalized.split("/");
+  const last = segs[segs.length - 1];
+  if (last === "content") return "";
+  return normalized;
 }
 
 function hasDynamicSegment(segments: string[]): boolean {
   return segments.some((seg) => /^\[.*\]$/.test(seg));
+}
+
+function remixFileToRoute(relFromDir: string): string | null {
+  const normalizedPath = relFromDir.replace(/\\/g, "/");
+  const withoutExt = normalizedPath.replace(/\.(tsx|jsx|mdx|md)$/i, "");
+  const pathSegs = withoutExt.split("/").filter(Boolean);
+  if (pathSegs.length === 0) return null;
+  // Remix v2 route folders: `about/route.tsx` -> `/about`, `_index/route.tsx` -> `/`
+  if (pathSegs.length >= 2 && pathSegs[pathSegs.length - 1].toLowerCase() === "route") {
+    pathSegs.pop();
+  }
+
+  // Flat-route dot notation (Remix v2 / React Router v7), e.g. `_marketing.pricing`, `docs.getting-started`, `_index`
+  const flatTokens: string[] = [];
+  for (const seg of pathSegs) {
+    if (seg.includes("[.]")) return null; // resource routes like robots[.]txt
+    const dotParts = seg.split(".");
+    for (const part of dotParts) {
+      if (!part) continue;
+      if (part.startsWith("$") || part.includes("$")) return null; // dynamic route param
+      if (part === "_index" || part === "index") continue;
+      if (part.startsWith("_")) {
+        // Pathless layout prefix like `_marketing` — skip private ones, strip public layout prefix
+        if (part === "_auth" || part === "_admin" || part === "_dashboard") return null;
+        continue;
+      }
+      flatTokens.push(part);
+    }
+  }
+  if (flatTokens.length > 0 && flatTokens[0].toLowerCase() === "api") return null;
+  return flatTokens.length ? `/${flatTokens.join("/")}` : "/";
 }
 
 function filePathToRoute(relFromDir: string, dirPrefix: string, kind: DirKind): string | null {
@@ -238,22 +471,56 @@ function filePathToRoute(relFromDir: string, dirPrefix: string, kind: DirKind): 
     if (!NEXT_APP_PAGE_FILES.has(fileName)) return null;
     const dirSegments = rawSegments.slice(0, -1);
     if (dirSegments.some((seg) => seg.startsWith("_") || seg.startsWith("@"))) return null;
+    if (dirSegments.some((seg) => PRIVATE_ROUTE_GROUPS.has(seg.toLowerCase()))) return null;
     if (hasDynamicSegment(dirSegments)) return null;
     // Strip Next.js route groups like `(marketing)`
     const routeSegments = dirSegments.filter((seg) => !/^\([^)]+\)$/.test(seg));
     return routeSegments.length ? `/${routeSegments.join("/")}` : "/";
   }
 
+  if (kind === "sveltekit-routes") {
+    const fileName = rawSegments[rawSegments.length - 1].toLowerCase();
+    if (!SVELTE_PAGE_FILES.has(fileName)) return null;
+    const dirSegments = rawSegments.slice(0, -1);
+    if (dirSegments.some((seg) => seg.startsWith("_"))) return null;
+    if (dirSegments.some((seg) => PRIVATE_ROUTE_GROUPS.has(seg.toLowerCase()))) return null;
+    if (hasDynamicSegment(dirSegments)) return null;
+    const routeSegments = dirSegments.filter((seg) => !/^\([^)]+\)$/.test(seg));
+    return routeSegments.length ? `/${routeSegments.join("/")}` : "/";
+  }
+
+  if (kind === "remix-routes") {
+    return remixFileToRoute(normalizedPath);
+  }
+
   if (kind === "pages-or-astro") {
     if (rawSegments[0].toLowerCase() === "api") return null;
     const lastBase = rawSegments[rawSegments.length - 1].replace(/\.[^.]+$/, "");
-    if (lastBase.startsWith("_")) return null;
+    if (lastBase.startsWith("_") || lastBase === "404" || lastBase === "500") return null;
     if (rawSegments.some((seg) => seg.startsWith("_"))) return null;
-    const withoutExt = normalizedPath.replace(/\.(tsx|jsx|mdx|md|astro|txt|html)$/i, "");
+    const withoutExt = normalizedPath.replace(/\.(tsx|jsx|js|mdx|md|astro|txt|html)$/i, "");
     const segs = withoutExt.split("/").filter(Boolean);
     if (hasDynamicSegment(segs)) return null;
     const normalized = withoutExt.replace(/\/index$|^index$/i, "");
     return normalized ? `/${normalized}` : "/";
+  }
+
+  if (kind === "static-html") {
+    const fileName = rawSegments[rawSegments.length - 1].toLowerCase();
+    if (
+      STATIC_HTML_IGNORED_FILES.has(fileName) ||
+      /^google[0-9a-f]+\.html$/i.test(fileName) ||
+      /\.(body|meta|partial|fragment)\.html$/i.test(fileName)
+    ) {
+      return null;
+    }
+    const withoutExt = normalizedPath.replace(/\.html$/i, "");
+    const normalized = withoutExt.replace(/\/index$|^index$/i, "");
+    return normalized ? `/${normalized}` : "/";
+  }
+
+  if (kind === "vite-spa") {
+    return "/";
   }
 
   const withoutExt = normalizedPath.replace(/\.(md|mdx|txt|html)$/i, "");
@@ -264,6 +531,16 @@ function filePathToRoute(relFromDir: string, dirPrefix: string, kind: DirKind): 
 }
 
 async function walkFiles(dir: string, kind: DirKind, out: string[], depth = 0): Promise<void> {
+  if (kind === "vite-spa") {
+    for (const candidate of [path.join(dir, "src", "App.tsx"), path.join(dir, "src", "App.jsx")]) {
+      if (existsSync(candidate)) {
+        out.push(candidate);
+        break;
+      }
+    }
+    return;
+  }
+
   let entries;
   try {
     entries = await readdir(dir, { withFileTypes: true });
@@ -276,14 +553,22 @@ async function walkFiles(dir: string, kind: DirKind, out: string[], depth = 0): 
     if (entry.isDirectory()) {
       if (kind === "next-app" && (entry.name.startsWith("_") || entry.name.startsWith("@"))) continue;
       if (kind === "pages-or-astro" && depth === 0 && entry.name.toLowerCase() === "api") continue;
+      if (kind === "sveltekit-routes" && depth === 0 && entry.name.toLowerCase() === "api") continue;
+      if (kind === "static-html" && depth === 0 && entry.name.toLowerCase() === "docs") continue;
       await walkFiles(full, kind, out, depth + 1);
     } else {
       const lowerName = entry.name.toLowerCase();
       const ext = path.extname(lowerName);
       if (kind === "next-app") {
         if (NEXT_APP_PAGE_FILES.has(lowerName)) out.push(full);
+      } else if (kind === "sveltekit-routes") {
+        if (SVELTE_PAGE_FILES.has(lowerName)) out.push(full);
+      } else if (kind === "remix-routes") {
+        if (REMIX_ROUTE_EXTENSIONS.has(ext)) out.push(full);
       } else if (kind === "pages-or-astro") {
         if (PAGES_ROUTER_EXTENSIONS.has(ext)) out.push(full);
+      } else if (kind === "static-html") {
+        if (ext === ".html") out.push(full);
       } else if (CONTENT_EXTENSIONS.has(ext)) {
         out.push(full);
       }
@@ -299,9 +584,31 @@ export async function extractRepoSources(options: {
 }): Promise<SourceDocument[]> {
   const docs: SourceDocument[] = [];
   const seenRoutes = new Set<string>();
+  const tsconfigCache = new Map<string, TsconfigPaths | null>();
 
-  for (const relDir of options.contentDirs) {
-    const absDir = path.resolve(options.rootDir, relDir);
+  const contentDirs =
+    options.contentDirs.length > 0 ? options.contentDirs : (await detectRepoStructure(options.rootDir)).contentDirs;
+
+  const absRoot = path.resolve(options.rootDir);
+  let realRoot = absRoot;
+  try {
+    realRoot = realpathSync(absRoot);
+  } catch {
+    realRoot = absRoot;
+  }
+  const isInsideRoot = (p: string): boolean => {
+    const inside = (cand: string, base: string) => cand === base || cand.startsWith(`${base}${path.sep}`);
+    if (!inside(p, absRoot) && !inside(p, realRoot)) return false;
+    try {
+      return inside(realpathSync(p), realRoot);
+    } catch {
+      return false;
+    }
+  };
+
+  for (const relDir of contentDirs) {
+    const absDir = path.resolve(absRoot, relDir);
+    if (!isInsideRoot(absDir)) continue;
     try {
       const info = await stat(absDir);
       if (!info.isDirectory()) continue;
@@ -309,22 +616,30 @@ export async function extractRepoSources(options: {
       continue;
     }
 
-    const kind = classifyDir(relDir);
+    const kind = await classifyDir(relDir, absDir);
+    const appRoot = deriveAppRoot(options.rootDir, relDir, kind);
+    const dirPrefix = deriveDirPrefix(relDir, kind);
     const files: string[] = [];
     await walkFiles(absDir, kind, files);
     files.sort();
 
-    const normalizedRelDir = relDir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-    const dirPrefix = ["content", "src/content", "pages", "src/pages", "app", "src/app"].includes(normalizedRelDir)
-      ? ""
-      : normalizedRelDir;
+    // For Vite SPAs, read index.html <title>/<meta description> as fallback metadata.
+    let viteIndexMeta: { title?: string; description?: string; noindex?: boolean } = {};
+    if (kind === "vite-spa") {
+      try {
+        const indexHtml = await readFile(path.join(absDir, "index.html"), "utf8");
+        viteIndexMeta = extractHeadMetadata(indexHtml);
+      } catch {
+        // Optional index.html
+      }
+    }
 
     const fileCache = new Map<string, string | null>();
     for (const file of files) {
       const relFromDir = path.relative(absDir, file);
       const route = filePathToRoute(relFromDir, dirPrefix, kind);
       if (!route || seenRoutes.has(route)) continue;
-      if ((kind === "next-app" || kind === "pages-or-astro") && isPrivateAppRoute(route)) continue;
+      if (kind !== "content" && isPrivateAppRoute(route)) continue;
 
       const raw = await readFile(file, "utf8");
       const ext = path.extname(file).toLowerCase();
@@ -335,34 +650,58 @@ export async function extractRepoSources(options: {
       let noindex = false;
       let markdown: string;
       if (ext === ".html") {
-        noindex = /<meta\s+[^>]*name=["']robots["'][^>]*content=["'][^"']*noindex[^"']*["'][^>]*>/i.test(raw) ||
-          /<meta\s+[^>]*content=["'][^"']*noindex[^"']*["'][^>]*name=["']robots["'][^>]*>/i.test(raw);
-        markdown = htmlToMarkdown(raw);
-      } else if (ext === ".tsx" || ext === ".jsx") {
+        const extracted = extractHtmlPage(raw);
+        title = extracted.title;
+        noindex = Boolean(extracted.noindex);
+        markdown = extracted.markdown;
+      } else if (ext === ".tsx" || ext === ".jsx" || ext === ".ts" || ext === ".js") {
         const resolveComponent = makeComponentResolver({
           currentFile: file,
           source: raw,
           rootDir: options.rootDir,
+          appRoot,
           depth: 0,
           visited: new Set([file]),
           fileCache,
+          tsconfigCache,
           collectedHashes,
         });
         const extracted = extractNextJsxPage(raw, { resolveComponent });
-        title = extracted.title;
-        noindex = Boolean(extracted.noindex);
+        title = extracted.title || (kind === "vite-spa" ? viteIndexMeta.title : undefined);
+        noindex = Boolean(extracted.noindex || (kind === "vite-spa" && viteIndexMeta.noindex));
         markdown = extracted.markdown;
+        if (kind === "vite-spa" && viteIndexMeta.description && !markdown.includes(viteIndexMeta.description)) {
+          markdown = markdown ? `${viteIndexMeta.description}\n\n${markdown}` : viteIndexMeta.description;
+        }
       } else if (ext === ".astro") {
         const resolveComponent = makeComponentResolver({
           currentFile: file,
           source: raw,
           rootDir: options.rootDir,
+          appRoot,
           depth: 0,
           visited: new Set([file]),
           fileCache,
+          tsconfigCache,
           collectedHashes,
         });
         const extracted = extractAstroPage(raw, { resolveComponent });
+        title = extracted.title;
+        noindex = Boolean(extracted.noindex);
+        markdown = extracted.markdown;
+      } else if (ext === ".svelte") {
+        const resolveComponent = makeComponentResolver({
+          currentFile: file,
+          source: raw,
+          rootDir: options.rootDir,
+          appRoot,
+          depth: 0,
+          visited: new Set([file]),
+          fileCache,
+          tsconfigCache,
+          collectedHashes,
+        });
+        const extracted = extractSveltePage(raw, { resolveComponent });
         title = extracted.title;
         noindex = Boolean(extracted.noindex);
         markdown = extracted.markdown;
