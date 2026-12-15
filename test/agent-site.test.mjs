@@ -600,3 +600,41 @@ test("a page at a discovery file's address keeps its own twin, and the discovery
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("a repo with no public pages builds from the live site; offline or a placeholder URL stays empty", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-live-fallback-"));
+  try {
+    await writeFile(path.join(dir, "worker.js"), "export default { fetch() { return new Response('hi'); } };\n", "utf8");
+    const page = '<!doctype html><html><head><title>Acme</title></head><body><main><h1>Acme</h1><p>Acme ships widgets to every country.</p></main></body></html>';
+    const fetchImpl = async (url) =>
+      new URL(url).pathname === "/" ? new Response(page, { status: 200, headers: { "content-type": "text/html" } }) : new Response("", { status: 404 });
+    const live = await compileAgentSite({
+      config: resolveConfig({ name: "Acme", siteUrl: "https://acme.com", source: "repo" }),
+      rootDir: dir,
+      writeToDisk: false,
+      fetchImpl,
+    });
+    assert.equal(live.manifest.source, "crawl");
+    assert.deepEqual(live.manifest.pages.map((p) => p.route), ["/"]);
+
+    const offline = await compileAgentSite({
+      config: resolveConfig({ name: "Acme", siteUrl: "https://acme.com", source: "repo" }),
+      rootDir: dir,
+      writeToDisk: false,
+      fetchImpl,
+      offline: true,
+    });
+    assert.equal(offline.manifest.source, "repo");
+    assert.equal(offline.manifest.pages.length, 0);
+
+    const placeholder = await compileAgentSite({
+      config: resolveConfig({ name: "Acme", siteUrl: "https://example.com", source: "repo" }),
+      rootDir: dir,
+      writeToDisk: false,
+      fetchImpl,
+    });
+    assert.equal(placeholder.manifest.source, "repo");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

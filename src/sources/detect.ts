@@ -598,7 +598,7 @@ export async function detectRepoStructure(
 const PLACEHOLDER_HOSTS = new Set(["example.com", "www.example.com", "localhost", "127.0.0.1", "0.0.0.0"]);
 const NON_SITE_HOMEPAGE_HOSTS = new Set(["github.com", "gitlab.com", "bitbucket.org", "npmjs.com", "www.npmjs.com"]);
 
-function parsePublicOrigin(raw: string, rejectRepoHosts = false): string | null {
+export function parsePublicOrigin(raw: string, rejectRepoHosts = false): string | null {
   try {
     const u = new URL(raw.trim());
     if (u.protocol !== "https:" && u.protocol !== "http:") return null;

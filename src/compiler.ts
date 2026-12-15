@@ -12,6 +12,7 @@ import { crawlDynamicRoutes, crawlPublicSite } from "./sources/crawl.js";
 import { fetchEvidenceSources } from "./sources/evidence.js";
 import { extractOpenApiSources } from "./sources/openapi.js";
 import { loadCuratedOverrides } from "./sources/overrides.js";
+import { parsePublicOrigin } from "./sources/detect.js";
 import { extractRepoSources, sha256, type DynamicRoute, type SourceDocument } from "./sources/repo.js";
 import { applyBrandOverride, DEFAULT_BRAND_KIT, extractBrandKit, type BrandKit } from "./sources/brand.js";
 import { buildAgentSitePage, type AgentSitePageInput, type ExampleAnswer, type PageEntry } from "./page.js";
@@ -473,6 +474,7 @@ export async function compileAgentSite(options: {
   const { config, rootDir } = options;
   let primaryDocs: SourceDocument[];
   let openApiTools: CustomActionConfig[] = [];
+  let source = config.source;
   if (config.source === "repo") {
     const dynamicRoutes: DynamicRoute[] = [];
     const repoDocs = await extractRepoSources({
@@ -500,6 +502,15 @@ export async function compileAgentSite(options: {
         fetchImpl: options.fetchImpl,
       }).catch(() => []);
       primaryDocs.push(...live);
+    }
+    // No public pages in the repo (a Shopify theme, a Worker, a login-only or browser-rendered app): read the live site.
+    if (primaryDocs.length === 0 && !skipLive && parsePublicOrigin(config.siteUrl)) {
+      primaryDocs = await crawlPublicSite({
+        siteUrl: config.siteUrl,
+        maxPages: config.maxPages,
+        fetchImpl: options.fetchImpl,
+      });
+      source = "crawl";
     }
     openApiTools = openApiResult.tools;
   } else {
@@ -620,7 +631,7 @@ export async function compileAgentSite(options: {
     name: config.name,
     siteUrl: config.siteUrl,
     agentHost: config.agentHost,
-    source: config.source,
+    source,
     builtAt: new Date().toISOString(),
     bundleHash,
     pages,

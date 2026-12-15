@@ -332,10 +332,16 @@ function isWwwTwin(a: string, b: string): boolean {
   return x === `www.${y}` || y === `www.${x}`;
 }
 
+/** `shop.acme.com` under `acme.com` (or `www.acme.com`): a host the same owner controls. */
+function isSubdomainOf(host: string, parent: string): boolean {
+  return host.toLowerCase().endsWith(`.${parent.toLowerCase().replace(/^www\./, "")}`);
+}
+
 async function fetchPublicWithSafeRedirects(
   startUrl: string,
   expectedHostname: string,
   fetchFn: typeof fetch,
+  allowSubdomain = false,
 ): Promise<{ res: Response; finalUrl: string }> {
   let currentUrl = startUrl;
   let requireHttps = new URL(startUrl).protocol === "https:";
@@ -344,7 +350,10 @@ async function fetchPublicWithSafeRedirects(
       throw new Error(`Refusing to follow redirect to non-public URL: ${currentUrl}`);
     }
     const parsed = new URL(currentUrl);
-    if (!isCanonicalSameHost(parsed.hostname, expectedHostname)) {
+    if (
+      !isCanonicalSameHost(parsed.hostname, expectedHostname) &&
+      !(allowSubdomain && isSubdomainOf(parsed.hostname, expectedHostname))
+    ) {
       throw new Error(`Refusing to follow cross-host redirect to ${currentUrl}`);
     }
     if (requireHttps && parsed.protocol !== "https:") {
@@ -423,13 +432,21 @@ export async function crawlPublicSite(options: {
     let res: Response;
     let finalUrl: string;
     try {
-      const fetched = await fetchPublicWithSafeRedirects(nextUrl, originUrl.hostname, fetchFn);
+      const fetched = await fetchPublicWithSafeRedirects(nextUrl, originUrl.hostname, fetchFn, nextUrl === startUrl);
       res = fetched.res;
       finalUrl = fetched.finalUrl;
       visited.add(finalUrl);
-      // The homepage moved between acme.com and www.acme.com: crawl the host it settled on.
+      // The homepage moved to a host of its own domain (acme.com -> www.acme.com or shop.acme.com): crawl that host.
       const finalHost = new URL(finalUrl).hostname;
-      if (nextUrl === startUrl && isWwwTwin(finalHost, originUrl.hostname)) originUrl = new URL(new URL(finalUrl).origin);
+      if (nextUrl === startUrl && finalHost !== originUrl.hostname) {
+        const movedToSubdomain = !isWwwTwin(finalHost, originUrl.hostname);
+        originUrl = new URL(new URL(finalUrl).origin);
+        if (movedToSubdomain) {
+          for (const smUrl of await discoverSitemapUrls(originUrl, options.maxPages * 2, fetchFn)) {
+            if (queue.length < options.maxPages * 3 && !queue.includes(smUrl)) queue.push(smUrl);
+          }
+        }
+      }
     } catch (err) {
       if (nextUrl === startUrl) {
         startError = err instanceof Error ? err.message : String(err);

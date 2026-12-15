@@ -23,6 +23,20 @@ test("a capped crawl reads the homepage's key pages before sitemap posts", async
   assert.ok(crawlRank("https://acme.com/features") < crawlRank("https://acme.com/some-page"));
 });
 
+test("a homepage that redirects to its own subdomain is crawled there; other hosts are refused", async () => {
+  const page = (title) => `<!doctype html><html><head><title>${title}</title></head><body><main><h1>${title}</h1><p>Text for this page, long enough to keep.</p><a href="/pricing">Pricing</a></main></body></html>`;
+  const fetchImpl = async (url) => {
+    const u = new URL(url);
+    if (u.hostname === "acme.com") return new Response(null, { status: 301, headers: { location: "https://shop.acme.com/" } });
+    if (u.hostname === "evil.com") return new Response(null, { status: 301, headers: { location: "https://other.com/" } });
+    if (u.pathname === "/sitemap.xml") return new Response("", { status: 404 });
+    return new Response(page(`${u.hostname}${u.pathname}`), { status: 200, headers: { "content-type": "text/html" } });
+  };
+  const docs = await crawlPublicSite({ siteUrl: "https://acme.com", maxPages: 5, fetchImpl });
+  assert.deepEqual(docs.map((d) => d.canonicalUrl).sort(), ["https://shop.acme.com/", "https://shop.acme.com/pricing"]);
+  await assert.rejects(crawlPublicSite({ siteUrl: "https://evil.com", maxPages: 5, fetchImpl }), /cross-host redirect/);
+});
+
 test("mock product surfaces and aria-hidden decoration are chrome", () => {
   assert.equal(isChromeElement("div", ' class="agent-app_chatPane__BXR_C" aria-label="Conversation"'), true);
   assert.equal(isChromeElement("div", ' class="hero-mockup"'), true);
