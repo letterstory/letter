@@ -433,7 +433,7 @@ test("visitorKey embeds Letter visitor script in compiled index.html and validat
       rootDir: dir,
       writeToDisk: false,
     });
-    assert.doesNotMatch(withoutKey.files["index.html"], /lettervisit\.com\/v\.js/);
+    assert.doesNotMatch(withoutKey.files["preview.html"], /lettervisit\.com\/v\.js/);
 
     const withKey = await compileAgentSite({
       config: resolveConfig({
@@ -446,7 +446,8 @@ test("visitorKey embeds Letter visitor script in compiled index.html and validat
       rootDir: dir,
       writeToDisk: false,
     });
-    assert.match(withKey.files["index.html"], /<head>[\s\S]*https:\/\/lettervisit\.com\/v\.js\?k=lv_pub_0123456789abcdef01234567[\s\S]*<\/head>/);
+    assert.doesNotMatch(withKey.files["index.html"], /<script/);
+    assert.match(withKey.files["preview.html"], /<head>[\s\S]*https:\/\/lettervisit\.com\/v\.js\?k=lv_pub_0123456789abcdef01234567[\s\S]*<\/head>/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

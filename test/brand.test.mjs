@@ -366,7 +366,7 @@ test("compile writes brand.json and themes index.html, with brand: from the conf
     assert.equal(brand.colors.bg, "#08090a");
     assert.equal(brand.scheme, "dark");
     assert.deepEqual(bundle.brand, brand);
-    const html = bundle.files["index.html"];
+    const html = bundle.files["preview.html"];
     assert.match(html, /--bg:#08090a;--ink:#f5f5f5;--acc:#ff0066/);
     assert.match(html, /<a class="btn" href="https:\/\/acme\.com\/signup">Sign up<\/a>/);
     assert.match(html, /How much does Acme cost\?/);
@@ -714,9 +714,12 @@ test("buildPageBundle: twins, passages and the page from pages a host holds, lea
     "pages/about.md",
     "pages/agents/index.md",
     "pages/home.md",
+    "preview.html",
   ]);
   assert.deepEqual([...new Set(passages.map((p) => p.route))], ["/", "/about", "/agents"]);
-  const html = files["index.html"];
+  assert.doesNotMatch(files["index.html"], /<script|<style/);
+  assert.match(files["index.html"], /<a href="\/how-much">How much\?<\/a>/);
+  const html = files["preview.html"];
   assert.doesNotMatch(html, /id="claim"/);
   assert.match(html, /<a href="\/how-much">How much\?<\/a>/);
   const data = JSON.parse(html.match(/<script type="application\/json" id="data">([\s\S]*?)<\/script>/)[1]);
