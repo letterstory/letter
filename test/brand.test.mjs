@@ -634,7 +634,7 @@ test("buildPageBundle: twins, passages and the page from pages a host holds, lea
     "preview.html",
   ]);
   assert.deepEqual([...new Set(passages.map((p) => p.route))], ["/", "/about", "/agents"]);
-  assert.doesNotMatch(files["index.html"], /<script|<style/);
+  assert.doesNotMatch(files["index.html"], /<script/);
   assert.match(files["index.html"], /<a href="\/how-much">How much\?<\/a>/);
   const html = files["preview.html"];
   assert.doesNotMatch(html, /id="claim"/);

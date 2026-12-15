@@ -34,7 +34,7 @@ test("homePage: bot by default on a live address, human on the preview link, ?vi
   assert.equal(viewOf({ preview: true, url: "https://p.example/" }), "human");
 });
 
-test("plain page: all content, no script or styles, every example, answer, page and discovery file linked", () => {
+test("plain page: all content, no script, one dark monospace style, every example, answer, page and discovery file linked", () => {
   const html = buildPlainPage({
     name: "Acme <Co>",
     siteUrl: "https://www.acme.com",
@@ -49,7 +49,9 @@ test("plain page: all content, no script or styles, every example, answer, page 
     discovery: ["llms.txt", ".well-known/mcp.json"],
     links: [{ title: "How much?", href: "/how-much" }, { title: "Bad", href: "javascript:alert(1)" }],
   });
-  assert.doesNotMatch(html, /<script|<style|style=/);
+  assert.doesNotMatch(html, /<script|style=/);
+  assert.match(html, /<style>body\{background:#181818;color:#fff;font:12px\/1\.6 monospace;margin:0;padding:24px\}a\{color:inherit\}<\/style>/);
+  assert.equal(html.match(/<style/g).length, 1);
   assert.match(html, /<h1>Ask about Acme &lt;Co&gt;<\/h1>/);
   assert.match(html, /<a href="\/ask\?q=What%20does%20Acme%20%3CCo%3E%20do%3F">Ask a question<\/a>/);
   assert.match(html, /<h3>Who founded Acme\?<\/h3>\n<p>Two engineers in 2020\.<\/p>\n<p>Sources: <a href="https:\/\/acme\.com\/about">About<\/a><\/p>/);

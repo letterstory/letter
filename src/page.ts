@@ -586,6 +586,8 @@ export function buildPlainPage(input: Omit<AgentSitePageInput, "kit" | "claimabl
     `<title>Ask about ${name}</title>`,
     `<meta name="description" content="Questions about ${name}, answered from ${host}'s own pages, with sources.">`,
     `<link rel="canonical" href="${escapeHtml(input.siteUrl)}">`,
+    // The bot page's only styling: dark, monospace, small, so it reads as an agent endpoint, not a designed page.
+    "<style>body{background:#181818;color:#fff;font:12px/1.6 monospace;margin:0;padding:24px}a{color:inherit}</style>",
     "</head>\n<body>",
     `<h1>Ask about ${name}</h1>`,
     `<p><a href="/ask?q=${ask}">Ask a question</a>. Send a GET request to /ask on this site with your own question in the URL-encoded q parameter, or connect an MCP client to /mcp. Answers quote ${host}'s own pages, with sources.</p>`,
