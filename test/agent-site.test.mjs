@@ -567,3 +567,35 @@ test("crawl follows a homepage redirect between acme.com and www.acme.com and cr
   assert.deepEqual(docs.map((d) => d.route).sort(), ["/", "/pricing"]);
   assert.equal(docs.find((d) => d.route === "/pricing").canonicalUrl, "https://www.acme.com/pricing");
 });
+
+test("a page at a discovery file's address keeps its own twin, and the discovery file is untouched", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-agent-site-"));
+  try {
+    await mkdir(path.join(dir, "docs"), { recursive: true });
+    await mkdir(path.join(dir, "agent-site"), { recursive: true });
+    await writeFile(
+      path.join(dir, "agent-site", "agents.md"),
+      "---\nroute: /agents\ntitle: Agents\n---\n# Agents\n\nAcme agents run on a schedule.\n",
+      "utf8",
+    );
+    await writeFile(path.join(dir, "docs", "index.md"), "# Acme\n\nAcme builds infrastructure.\n", "utf8");
+    const config = resolveConfig({ name: "Acme", siteUrl: "https://acme.com", source: "repo", contentDirs: ["docs"] });
+    const bundle = await compileAgentSite({ config, rootDir: dir, writeToDisk: false });
+
+    const page = bundle.manifest.pages.find((p) => p.route === "/agents");
+    assert.equal(page.markdownPath, "pages/agents/index.md");
+    assert.match(bundle.files["agents.md"], /^# Acme/);
+    assert.match(bundle.files["llms.txt"], /\/agents\/index\.md\)/);
+    // Every discovery file the compiler writes is one no twin may take.
+    assert.deepEqual(Object.keys(bundle.files).filter((f) => bundle.manifest.discovery.includes(f)).sort(), [...bundle.manifest.discovery].sort());
+
+    const handler = createAgentSiteHandler({ bundle });
+    const twin = await handler(new Request("https://letter.acme.com/agents/index.md"));
+    assert.equal(twin.status, 200);
+    assert.match(await twin.text(), /run on a schedule/);
+    const discovery = await handler(new Request("https://letter.acme.com/agents.md"));
+    assert.doesNotMatch(await discovery.text(), /run on a schedule/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
