@@ -61,7 +61,7 @@ test("plain page: all content, no script or styles, every example, answer, page 
   assert.match(html, /<a href="\/\.well-known\/mcp\.json">/);
   assert.match(html, /<link rel="canonical" href="https:\/\/www\.acme\.com">/);
   // One plain link to the human format, right under how to ask.
-  assert.match(html, /Ask a question<\/a>\. [^\n]*<\/p>\n<p><a href="\/\?view=human" rel="alternate">View the designed page<\/a><\/p>\n/);
+  assert.match(html, /Ask a question<\/a>\. [^\n]*<\/p>\n<p><a href="\/\?view=human" rel="alternate">View the human-optimized page<\/a><\/p>\n/);
 });
 
 test("buildPageBundle leaves the plain page to a host that writes its own", async () => {
@@ -117,14 +117,14 @@ test("handler: a self-hosted site defaults to bot, the preview (letter dev) to h
     assert.equal((await get(preview, "http://127.0.0.1:4321/?view=bot", BROWSER)).body, bundle.files[PLAIN_PAGE]);
 
     // Each format links to the other, and each link opens it.
-    assert.match(bundle.files[PLAIN_PAGE], /<a href="\/\?view=human" rel="alternate">View the designed page<\/a>/);
-    assert.match(bundle.files[DESIGNED_PAGE], /<a href="\/\?view=bot" rel="alternate">View the page for agents<\/a>/);
+    assert.match(bundle.files[PLAIN_PAGE], /<a href="\/\?view=human" rel="alternate">View the human-optimized page<\/a>/);
+    assert.match(bundle.files[DESIGNED_PAGE], /<a href="\/\?view=bot" rel="alternate">View the agent-optimized page<\/a>/);
     assert.equal((await get(live, new URL(VIEW_LINKS.human.href, "https://agents.acme.com/docs/about").href, BROWSER)).body, bundle.files[DESIGNED_PAGE]);
     assert.equal((await get(preview, new URL(VIEW_LINKS.bot.href, "http://127.0.0.1:4321/docs/about").href, BROWSER)).body, bundle.files[PLAIN_PAGE]);
     // Agents never read it: not in a Markdown twin, llms.txt or the passages /ask answers from.
     for (const [file, body] of Object.entries(bundle.files)) {
       if (file === PLAIN_PAGE || file === DESIGNED_PAGE) continue;
-      assert.doesNotMatch(body, /view=human|view=bot|View the designed page|View the page for agents/, file);
+      assert.doesNotMatch(body, /view=human|view=bot|View the human-optimized page|View the agent-optimized page/, file);
     }
     const ask = await get(live, "https://agents.acme.com/ask?q=" + encodeURIComponent("When was Acme founded?"), "application/json");
     assert.doesNotMatch(ask.body, /view=|View the/);
