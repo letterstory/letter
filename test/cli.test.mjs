@@ -965,6 +965,25 @@ test("letter keys: status, set (flag and stdin), remove, all on the org's model-
     assert.equal(await runCli(["keys", "set", "openai", "--key", "sk-bad-key-123"], process.cwd(), io), 1);
     assert.match(errors.at(-1), /OpenAI didn't accept that key\./);
 
+    // --from-env reads the provider's env var; a multi-line pipe and a pipe that never sends are refused, sending nothing.
+    assert.equal(
+      await runCli(["keys", "set", "openrouter", "--from-env"], process.cwd(), { ...io, env: { OPENROUTER_API_KEY: "sk-or-env-1" } }),
+      0,
+    );
+    assert.deepEqual(JSON.parse(calls.at(-1).body), { provider: "openrouter", key: "sk-or-env-1" });
+    const sent = calls.length;
+    await assert.rejects(
+      runCli(["keys", "set", "openai"], process.cwd(), { ...io, stdin: Readable.from(["A=1\nOPENAI_API_KEY=sk-x\n"]) }),
+      /one line/,
+    );
+    const { PassThrough } = await import("node:stream");
+    await assert.rejects(
+      runCli(["keys", "set", "openai"], process.cwd(), { ...io, stdin: new PassThrough(), stdinTimeoutMs: 50 }),
+      /No key arrived on stdin/,
+    );
+    assert.equal(calls.length, sent);
+    providers = providers.filter((p) => p !== "openrouter");
+
     // Letter's own gateway and unknown providers are refused locally.
     const before = calls.length;
     assert.equal(await runCli(["keys", "set", "concentrate", "--key", "ck-123456789"], process.cwd(), io), 1);
@@ -1011,7 +1030,7 @@ test("letter deploy never uploads an env model key unless --use-env-key", async 
 
     assert.equal(await runCli(["deploy"], dir, io), 0);
     const out = logs.join("\n");
-    assert.match(out, /Found ANTHROPIC_API_KEY\. To answer on it: letter keys set anthropic/);
+    assert.match(out, /Found ANTHROPIC_API_KEY\. To answer on it: letter keys set anthropic --from-env/);
     assert.doesNotMatch(out, /OPENAI_API_KEY/, "a provider the org already has a key for says nothing");
     assert.doesNotMatch(out, /sk-ant-env/);
     assert.equal(puts.length, 0);

@@ -82,7 +82,7 @@ Always run the CLI as `npx @letterstory/letter`. Bare `npx letter` is an unrelat
    - On an unclaimed anonymous preview, there is no `lv_pub_...` key yet — tell the user that claiming the preview provides their Letter visitor script.
 
 9. **Model key (hosted only, optional)**
-   Letter answers the first 10,000 `/ask` and `/mcp` questions a month free. With the org's own key set, every question runs on it from the first, with no monthly limit: `npx @letterstory/letter keys set <openai|anthropic|openrouter>` (signed in; pipe the key in or paste it at the prompt rather than `--key`, so it stays out of shell history). `letter keys` shows which are set; `letter keys remove <provider>` removes one. If `deploy` prints `Found ANTHROPIC_API_KEY…`, ask the user before setting it; never pass `--use-env-key` on your own.
+   Letter answers the first 10,000 `/ask` and `/mcp` questions a month free. With the org's own key set, every question runs on it from the first, with no monthly limit: `npx @letterstory/letter keys set <openai|anthropic|openrouter>` (signed in; pipe the key in or paste it at the prompt rather than `--key`, so it stays out of shell history). `letter keys` shows which are set; `letter keys remove <provider>` removes one. If `deploy` prints `Found ANTHROPIC_API_KEY…`, ask the user before setting it (`letter keys set anthropic --from-env`); never pass `--use-env-key` or `--from-env` on your own.
 
 ## Optional Level 2: Next.js First-Party Middleware
 
