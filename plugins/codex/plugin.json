@@ -27,7 +27,7 @@
     "com.openai": {
       "interface": {
         "displayName": "Letter Agent Site",
-        "shortDescription": "Build and deploy an Agent Site with @letterstory/letter",
+        "shortDescription": "Build and deploy an Agent Site",
         "longDescription": "Set up, build, drift-check, and deploy an Agent Site from your web repository or live URL using @letterstory/letter. Generates clean Markdown twins, grounded /ask answers with citations, a Streamable HTTP /mcp server, and llms.txt discovery files, with optional Next.js middleware and CI setup.",
         "developerName": "Letterstory",
         "category": "Developer Tools",
