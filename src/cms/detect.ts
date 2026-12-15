@@ -1,4 +1,4 @@
-import { isSafePublicUrl } from "../sources/crawl.js";
+import { isSafePublicUrl } from "../net.js";
 
 export const SITE_BUILDER_IDS = [
   "webflow",

@@ -1,3 +1,5 @@
+export { AGENT_SITE_LABELS, AGENT_SITE_LABEL, defaultAgentHost } from "../config.js";
+
 export {
   SITE_BUILDER_IDS,
   SITE_FRAMEWORK_IDS,
