@@ -30,7 +30,7 @@ Always run the CLI as `npx @letterstory/letter`. Bare `npx letter` is an unrelat
    ```bash
    npx @letterstory/letter init https://<your-domain>
    ```
-   `init` probes the live site to detect the builder (or pass `--builder webflow|framer|wordpress|shopify|squarespace|wix|custom`). After deploying, run `npx @letterstory/letter install` to print builder-specific footer, `/llms.txt`, and `<head>` instructions (`--emit` writes a drop-in WordPress MU-plugin).
+   `init` probes the live site to detect the builder (or pass `--builder webflow|framer|wordpress|shopify|squarespace|wix|custom`). Step 7 links the Agent Site from the site (`--emit` on `install` writes a drop-in WordPress MU-plugin).
    Repo mode auto-detects the public web app across root apps, subfolder apps (e.g. `landing/`, `web/`, `site/`), and npm/yarn/pnpm workspace monorepos (`apps/*`, `packages/*`), supporting Next.js App & Pages Router (`app`, `src/app`, `pages`, `src/pages`), Astro, Remix/React Router (`app/routes`), SvelteKit (`src/routes`), Vite SPAs, static HTML, and pure `docs`/`content` repos, and finds `openapi.json` / `openapi.yaml`. In a monorepo with multiple web apps, pass `--app <subdir>` to target a specific app. To expose OpenAPI `GET` endpoints as read-only MCP tools, add `openApi: { registerGetTools: true }` to `letter.config.mjs`.
 
 3. **Build and review the pages**
@@ -67,7 +67,15 @@ Always run the CLI as `npx @letterstory/letter`. Bare `npx letter` is an unrelat
 
    For self-hosting, pass `--target docker`, `--target node`, `--target worker`, or `--target vercel`.
 
-7. **Letter visitor script (`lettervisit.com/v.js`)**
+7. **Link the Agent Site from the site**
+   Agents only find the Agent Site if the site points to it. After `deploy`, in the site's repository (any mode), run:
+   ```bash
+   npx @letterstory/letter install --host <host from the deployed URL>
+   ```
+   Follow the coding-agent prompt it prints, exactly, on a new branch. It adds three things: a visually hidden first line in the shared layout, a footer link (with `/llms.txt` linked from the footer too) and a link plus ask line in `/llms.txt`. Change nothing else. Open a pull request; do not deploy the site.
+   Without a repo (Webflow, Framer, WordPress, Shopify, Squarespace, Wix), the same command prints the builder's own steps for each of the three.
+
+8. **Letter visitor script (`lettervisit.com/v.js`)**
    When authenticated (via `letter login` or `LETTER_API_KEY`), `deploy` and `connect` print the site's Letter visitor script loader and publishable key (`lv_pub_...`).
    - Set `visitorKey: "<lv_pub_...>"` in `letter.config.mjs` (or pass `--visitor-key <lv_pub_...>` to `init`) so compiled Agent Site HTML includes it.
    - Check the repo's root HTML/layout (`app/layout.*`, `src/app/layout.*`, `pages/_document.*`, `index.html`, or Astro layout) for `lettervisit.com/v.js`. If it is not already installed, report the printed `<script>` snippet and ask before editing the app's root layout (Level 1 default setup does not modify application source files unless the user explicitly asks).

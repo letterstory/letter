@@ -22,6 +22,12 @@ npx @letterstory/letter deploy
 
 Inside your site's repo, run `init --url https://acme.com` instead. It reads your pages from the code (Markdown, MDX, Next.js, Astro, OpenAPI) and doesn't miss any that a crawl can't reach.
 
+Then link the Agent Site from your site, so agents find it. `install` prints what to add, for a repo or a site builder alike: a visually hidden first line in the layout, a footer link (with `/llms.txt` linked too) and a link plus ask line in `/llms.txt`, all in one prompt for your coding agent:
+
+```bash
+npx @letterstory/letter install --host <host from the deployed URL>
+```
+
 ### Site builders and CMSs (no repo)
 
 For Webflow, Framer, WordPress, Shopify, Squarespace, or Wix sites, `init https://acme.com` detects the builder (or asks how the site is built) and crawls your public site including `/sitemap.xml`:
