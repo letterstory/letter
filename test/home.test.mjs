@@ -11,24 +11,27 @@ import {
   DEFAULT_BRAND_KIT,
   DESIGNED_PAGE,
   homePage,
+  viewOf,
   PLAIN_PAGE,
   resolveConfig,
 } from "../dist/index.js";
 
 const BROWSER = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 
-test("homePage: the designed page only for a browser on the preview; ?view=bot and agents get the plain page", () => {
-  const at = (url, accept, preview) => homePage({ preview, accept, url });
-  assert.equal(at("https://p.example/", BROWSER, true), DESIGNED_PAGE);
-  assert.equal(at("https://p.example/?view=cyborg", BROWSER, true), DESIGNED_PAGE);
-  assert.equal(at("https://p.example/?view=bot", BROWSER, true), PLAIN_PAGE);
-  assert.equal(at("https://p.example/", "*/*", true), PLAIN_PAGE);
-  assert.equal(at("https://p.example/", null, true), PLAIN_PAGE);
-  assert.equal(at("https://p.example/", "text/html;q=0", true), PLAIN_PAGE);
-  // A live site: the plain page for everyone, a browser included.
-  assert.equal(at("https://agents.example/", BROWSER, false), PLAIN_PAGE);
-  assert.equal(at("https://agents.example/", "*/*", false), PLAIN_PAGE);
-  assert.equal(at("https://agents.example/?view=bot", BROWSER, false), PLAIN_PAGE);
+test("homePage: bot by default on a live address, human on the preview link, ?view= picks either anywhere", () => {
+  const at = (url, preview) => homePage({ preview, url });
+  // Live: bot for every request; the user agent and Accept never pick.
+  assert.equal(at("https://agents.example/", false), PLAIN_PAGE);
+  assert.equal(at("https://agents.example/?view=human", false), DESIGNED_PAGE);
+  assert.equal(at("https://agents.example/?view=bot", false), PLAIN_PAGE);
+  assert.equal(at("https://agents.example/?view=cyborg", false), PLAIN_PAGE);
+  // The preview link: human by default.
+  assert.equal(at("https://p.example/", true), DESIGNED_PAGE);
+  assert.equal(at("https://p.example/?view=bot", true), PLAIN_PAGE);
+  assert.equal(at("https://p.example/?view=human", true), DESIGNED_PAGE);
+  assert.equal(at("https://p.example/?view=cyborg", true), DESIGNED_PAGE);
+  assert.equal(viewOf({ preview: false, url: "https://agents.example/" }), "bot");
+  assert.equal(viewOf({ preview: true, url: "https://p.example/" }), "human");
 });
 
 test("plain page: all content, no script or styles, every example, answer, page and discovery file linked", () => {
@@ -74,7 +77,7 @@ test("buildPageBundle leaves the plain page to a host that writes its own", asyn
   assert.match(files[DESIGNED_PAGE], /<script/);
 });
 
-test("handler: a self-hosted site serves the plain page to everyone; the preview (letter dev) the designed one to a browser", async () => {
+test("handler: a self-hosted site defaults to bot, the preview (letter dev) to human, ?view= picks either", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "letter-home-"));
   try {
     await mkdir(path.join(dir, "docs"), { recursive: true });
@@ -97,15 +100,18 @@ test("handler: a self-hosted site serves the plain page to everyone; the preview
       const res = await get(live, "https://agents.acme.com/", accept);
       assert.equal(res.body, bundle.files[PLAIN_PAGE], `live / for ${accept}`);
     }
-    // A page's route on a live site is its Markdown, for a browser too.
+    assert.equal((await get(live, "https://agents.acme.com/?view=human", "*/*")).body, bundle.files[DESIGNED_PAGE]);
+    // A page's route on a live site is its Markdown, for a browser too; ?view=human opens it in the human format.
     const about = await get(live, "https://agents.acme.com/docs/about", BROWSER);
     assert.match(about.type, /text\/markdown/);
+    assert.equal((await get(live, "https://agents.acme.com/docs/about?view=human", BROWSER)).body, bundle.files[DESIGNED_PAGE]);
 
     const preview = createAgentSiteHandler({ bundle, preview: true });
-    assert.equal((await get(preview, "http://127.0.0.1:4321/", BROWSER)).body, bundle.files[DESIGNED_PAGE]);
+    for (const accept of [BROWSER, "*/*", null]) {
+      assert.equal((await get(preview, "http://127.0.0.1:4321/", accept)).body, bundle.files[DESIGNED_PAGE], `preview / for ${accept}`);
+    }
     assert.equal((await get(preview, "http://127.0.0.1:4321/docs/about", BROWSER)).body, bundle.files[DESIGNED_PAGE]);
     assert.equal((await get(preview, "http://127.0.0.1:4321/?view=bot", BROWSER)).body, bundle.files[PLAIN_PAGE]);
-    assert.equal((await get(preview, "http://127.0.0.1:4321/", "*/*")).body, bundle.files[PLAIN_PAGE]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
