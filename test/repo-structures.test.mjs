@@ -382,3 +382,106 @@ test("review regressions: private workspaces, checkout boundary, apps/app Vite, 
   assert.deepEqual([...svelteAlias.pagesByRoute.keys()], ["/"]);
   assert.match(svelteAlias.pagesByRoute.get("/").markdown, /Prometheus metrics exporter/);
 });
+
+test("customer-QA regressions: nested app/ workspace, internal app exclusion, root Vite App.tsx, arbitrary subfolder, i18n [locale] routes, package #imports, TanStack Router", async () => {
+  // 1. Nested `app/` workspace with its own package.json must not fool root Next.js App Router detection
+  const nestedAppWorkspace = await runOneShotFixture(
+    {
+      "package.json": JSON.stringify({ name: "monorepo-root", private: true }),
+      "app/package.json": JSON.stringify({ name: "nested-app", dependencies: { next: "15.0.0" } }),
+      "app/web/package.json": JSON.stringify({ name: "nested-web", dependencies: { next: "15.0.0" } }),
+      "app/web/src/app/page.tsx": `export default function Dashboard() { return <main><h1>Nested Web</h1><p>Internal workspace console.</p></main>; }`,
+      "landing/package.json": JSON.stringify({ name: "landing", dependencies: { next: "15.0.0" } }),
+      "landing/app/page.tsx": `export default function Landing() { return <main><h1>Northstar Commerce</h1><p>Open-source checkout engine with sub-50ms latency.</p></main>; }`,
+    },
+    { question: "What latency does Northstar Commerce achieve?" },
+  );
+  assert.deepEqual([...nestedAppWorkspace.pagesByRoute.keys()], ["/"]);
+  assert.match(nestedAppWorkspace.pagesByRoute.get("/").markdown, /sub-50ms latency/);
+
+  // 2. `apps/internal` is excluded as non-public so `apps/product` is selected
+  const internalVsProduct = await runOneShotFixture(
+    {
+      "pnpm-workspace.yaml": "packages:\n  - 'apps/*'\n",
+      "apps/internal/package.json": JSON.stringify({ name: "internal", dependencies: { next: "15.0.0" } }),
+      "apps/internal/app/page.tsx": `export default function Internal() { return <main><h1>Staff Portal</h1><p>Internal only.</p></main>; }`,
+      "apps/product/package.json": JSON.stringify({ name: "product", dependencies: { next: "15.0.0" } }),
+      "apps/product/app/page.tsx": `export default function Product() { return <main><h1>Kestrel Cloud</h1><p>Deterministic workflow replay for distributed teams.</p></main>; }`,
+    },
+    { question: "Does Kestrel Cloud support deterministic workflow replay?" },
+  );
+  assert.deepEqual([...internalVsProduct.pagesByRoute.keys()], ["/"]);
+  assert.match(internalVsProduct.pagesByRoute.get("/").markdown, /Deterministic workflow replay/);
+
+  // 3. Root-level Vite/React SPA with App.tsx at repo root (no src/ directory)
+  const rootVite = await runOneShotFixture(
+    {
+      "package.json": JSON.stringify({ name: "root-vite", dependencies: { react: "19.0.0" }, devDependencies: { vite: "6.0.0" } }),
+      "index.html": `<!doctype html><html><head><title>Solstice Studio</title></head><body><div id="root"></div></body></html>`,
+      "App.tsx": `export default function App() { return <main><h1>Solstice Studio</h1><p>Acoustic room modeling in WebAssembly.</p></main>; }`,
+    },
+    { question: "Does Solstice Studio run acoustic room modeling in WebAssembly?" },
+  );
+  assert.deepEqual([...rootVite.pagesByRoute.keys()], ["/"]);
+  assert.match(rootVite.pagesByRoute.get("/").markdown, /Acoustic room modeling/);
+
+  // 4. Arbitrary subfolder app fallback (custom-named subfolder containing a static site)
+  const customSubfolder = await runOneShotFixture(
+    {
+      "README.md": "# Repo",
+      "marketing-site/index.html": `<!doctype html><html><head><title>Vespera</title></head><body><main><h1>Vespera</h1><p>Solar microgrid forecasting for island utilities.</p></main></body></html>`,
+    },
+    { question: "Does Vespera provide solar microgrid forecasting?" },
+  );
+  assert.deepEqual([...customSubfolder.pagesByRoute.keys()], ["/"]);
+  assert.match(customSubfolder.pagesByRoute.get("/").markdown, /Solar microgrid forecasting/);
+
+  // 5. Next.js App Router i18n `[locale]/.../page.tsx` with concrete static route precedence
+  const i18nNext = await runOneShotFixture(
+    {
+      "package.json": JSON.stringify({ name: "i18n-next", dependencies: { next: "15.0.0" } }),
+      "src/app/page.tsx": `import { redirect } from "next/navigation"; export default function Root() { redirect("/en"); }`,
+      "src/app/[locale]/page.tsx": `export default function LocaleHome() { return <main><h1>Helios Academy</h1><p>Interactive physics labs in 14 languages.</p></main>; }`,
+      "src/app/[locale]/pricing/page.tsx": `export default function Pricing() { return <main><h1>Pricing</h1><p>Schools pay 19 dollars per classroom monthly.</p></main>; }`,
+      "src/app/about/page.tsx": `export default function StaticAbout() { return <main><h1>About Helios</h1><p>Concrete static route wins over locale route.</p></main>; }`,
+      "src/app/[locale]/about/page.tsx": `export default function LocaleAbout() { return <main><h1>Locale About</h1><p>Should not overwrite concrete static route.</p></main>; }`,
+    },
+    { question: "How many languages does Helios Academy support?" },
+  );
+  assert.deepEqual([...i18nNext.pagesByRoute.keys()].sort(), ["/", "/about", "/pricing"]);
+  assert.match(i18nNext.pagesByRoute.get("/").markdown, /14 languages/);
+  assert.match(i18nNext.pagesByRoute.get("/about").markdown, /Concrete static route wins/);
+
+  // 6. Node.js package.json `"imports"` subpath aliases (`#lib/*`) in SvelteKit
+  const pkgImports = await runOneShotFixture(
+    {
+      "package.json": JSON.stringify({
+        name: "pkg-imports",
+        devDependencies: { "@sveltejs/kit": "2.0.0" },
+        imports: {
+          "#lib/*": { svelte: "./src/lib/*", default: "./src/lib/*" },
+          "#banner": "./src/lib/Banner.svelte",
+        },
+      }),
+      "src/lib/Banner.svelte": `<p>Typed RPC schemas compiled to Go and TypeScript.</p>`,
+      "src/lib/Specs.svelte": `<p>Zero runtime reflection overhead.</p>`,
+      "src/routes/+page.svelte": `<script>\nimport Banner from "#banner";\nimport Specs from "#lib/Specs.svelte";\n</script><main><h1>SchemaKit</h1><Banner /><Specs /></main>`,
+    },
+    { question: "What languages does SchemaKit compile RPC schemas to?" },
+  );
+  assert.deepEqual([...pkgImports.pagesByRoute.keys()], ["/"]);
+  assert.match(pkgImports.pagesByRoute.get("/").markdown, /Go and TypeScript/);
+  assert.match(pkgImports.pagesByRoute.get("/").markdown, /Zero runtime reflection overhead/);
+
+  // 7. TanStack Router `createFileRoute("/")({ component: HomePage })`
+  const tanstackRoute = await runOneShotFixture(
+    {
+      "package.json": JSON.stringify({ name: "tanstack-site", dependencies: { "@tanstack/react-router": "1.100.0", react: "19.0.0" } }),
+      "src/pages/HomePage.tsx": `export function HomePage() { return <main><h1>Cobalt Fleet</h1><p>Autonomous warehouse routing with UWB beacons.</p></main>; }`,
+      "src/routes/index.tsx": `import { createFileRoute } from "@tanstack/react-router";\nimport { HomePage } from "../pages/HomePage";\nexport const Route = createFileRoute("/")({ component: HomePage });`,
+    },
+    { question: "What beacon technology does Cobalt Fleet use?" },
+  );
+  assert.deepEqual([...tanstackRoute.pagesByRoute.keys()], ["/"]);
+  assert.match(tanstackRoute.pagesByRoute.get("/").markdown, /UWB beacons/);
+});
