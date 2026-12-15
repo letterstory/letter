@@ -638,3 +638,47 @@ fromPath();
 })();
 afterLoad();
 }`;
+
+/**
+ * The plain page every live Agent Site serves at `/` (`index.html`; see home.ts): what an agent reads, so it is almost
+ * all content. The site's name, how to ask, each example question with its answer and sources, every answer page and
+ * every page's Markdown twin as a link, and the discovery files. No script and no styles.
+ */
+export function buildPlainPage(input: Omit<AgentSitePageInput, "kit" | "claimable" | "visitorScriptTag" | "agentHost">): string {
+  const name = escapeHtml(input.name);
+  const host = escapeHtml(new URL(input.siteUrl).hostname.replace(/^www\./, ""));
+  const link = (href: string, text: string) => `<a href="${escapeHtml(href)}">${escapeHtml(text)}</a>`;
+  const examples = input.examples
+    .filter((e) => e.answer.outcome === "answered" && e.answer.citations.length)
+    .map((e) => {
+      const text = e.answer.text ?? e.answer.citations.map((c) => c.quote).join(" ");
+      const sources = e.answer.citations.map((c) => link(httpUrl(c.canonicalUrl) ?? c.route, shortTitle(c.title)));
+      return `<h3>${escapeHtml(e.question)}</h3>\n<p>${escapeHtml(text)}</p>\n<p>Sources: ${sources.join(", ")}</p>`;
+    });
+  const answers = (input.links ?? [])
+    .map((l) => ({ title: l.title, href: l.href.replace(/[\u0000- \u007f]/g, "") }))
+    .filter((l) => l.title.trim() && l.href && (/^https?:\/\//i.test(l.href) || !l.href.includes(":")))
+    .map((l) => link(l.href, l.title));
+  const pages = input.pages.map(
+    (p) => `<li>${link(markdownUrl(p.markdownPath), shortTitle(p.title))} (${httpUrl(p.canonicalUrl) ? link(p.canonicalUrl, p.route) : escapeHtml(p.route)})</li>`,
+  );
+  const ask = encodeURIComponent(`What does ${input.name} do?`);
+  return [
+    "<!doctype html>",
+    '<html lang="en">',
+    '<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<title>Ask about ${name}</title>`,
+    `<meta name="description" content="Questions about ${name}, answered from ${host}'s own pages, with sources.">`,
+    `<link rel="canonical" href="${escapeHtml(input.siteUrl)}">`,
+    "</head>\n<body>",
+    `<h1>Ask about ${name}</h1>`,
+    `<p><a href="/ask?q=${ask}">Ask a question</a>. Send a GET request to /ask on this site with your own question in the URL-encoded q parameter, or connect an MCP client to /mcp. Answers quote ${host}'s own pages, with sources.</p>`,
+    examples.length ? `<h2>Questions</h2>\n${examples.join("\n")}` : "",
+    answers.length ? `<h2>Answers</h2>\n<p>${answers.join("<br>\n")}</p>` : "",
+    pages.length ? `<h2>Pages</h2>\n<p>Each page of ${host} as Markdown.</p>\n<ul>\n${pages.join("\n")}\n</ul>` : "",
+    input.discovery.length ? `<h2>For agents</h2>\n<ul>\n${input.discovery.map((p) => `<li>${link(`/${p}`, `/${p}`)}</li>`).join("\n")}\n</ul>` : "",
+    "</body>\n</html>\n",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}

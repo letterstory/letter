@@ -14,7 +14,8 @@ import { extractOpenApiSources } from "./sources/openapi.js";
 import { loadCuratedOverrides } from "./sources/overrides.js";
 import { extractRepoSources, sha256, type DynamicRoute, type SourceDocument } from "./sources/repo.js";
 import { applyBrandOverride, DEFAULT_BRAND_KIT, extractBrandKit, type BrandKit } from "./sources/brand.js";
-import { buildAgentSitePage, type AgentSitePageInput, type ExampleAnswer, type PageEntry } from "./page.js";
+import { DESIGNED_PAGE, PLAIN_PAGE } from "./home.js";
+import { buildAgentSitePage, buildPlainPage, type AgentSitePageInput, type ExampleAnswer, type PageEntry } from "./page.js";
 import { answerQuestion } from "./runtime/ask.js";
 
 export interface PassageRecord {
@@ -406,8 +407,10 @@ async function pickExamples(
 }
 
 /**
- * The Agent Site page with its Markdown twins and passages, for a host that publishes Agent Sites from pages it already
- * holds (Letter's app) rather than from a repo or a crawl: the same page, twins and passages `compileAgentSite` writes.
+ * The Agent Site's two pages (plain `index.html` and designed `preview.html`, see home.ts) with their Markdown twins and
+ * passages, for a host that publishes Agent Sites from pages it already holds (Letter's app) rather than from a repo or
+ * a crawl: the same pages, twins and passages `compileAgentSite` writes. The plain page is left out when the host
+ * already writes its own (`index.html` in `taken`).
  * A doc's twin is at its route (`pages/<route>.md`) unless it names its own `markdownPath`, and is left out when that
  * path is in `taken` (a file the host already serves there) or is a discovery file's. With no `examples`, they are picked from the passages as
  * the CLI picks them. No network.
@@ -445,17 +448,21 @@ export async function buildPageBundle(input: {
     passages.push(...splitIntoPassages(doc));
   }
   const examples = input.examples?.length ? input.examples : await pickExamples(input.name, pages, passages);
-  files["index.html"] = buildAgentSitePage({
+  const page = {
     name: input.name,
     siteUrl: input.siteUrl,
-    agentHost: input.agentHost,
-    kit: input.kit,
     pages,
     examples,
     discovery: input.discovery,
     ...(input.links ? { links: input.links } : {}),
+  };
+  files[DESIGNED_PAGE] = buildAgentSitePage({
+    ...page,
+    agentHost: input.agentHost,
+    kit: input.kit,
     ...(input.claimable === false ? { claimable: false } : {}),
   });
+  if (!input.taken?.has(PLAIN_PAGE)) files[PLAIN_PAGE] = buildPlainPage(page);
   files["index/passages.json"] = JSON.stringify(passages);
   return { files, passages };
 }
@@ -596,16 +603,21 @@ export async function compileAgentSite(options: {
     canonicalUrl: p.canonicalUrl,
     words: wordsByRoute.get(p.route) ?? 0,
   }));
-  files["index.html"] = buildAgentSitePage({
+  const page = {
     name: config.name,
     siteUrl: config.siteUrl,
-    agentHost: config.agentHost,
-    kit: brand,
     pages: pageEntries,
     examples: await pickExamples(config.name, pages, passages),
     discovery: Object.keys(discovery),
+  };
+  // Both pages ship; where the site is served picks one (home.ts): the designed page only on the preview link.
+  files[DESIGNED_PAGE] = buildAgentSitePage({
+    ...page,
+    agentHost: config.agentHost,
+    kit: brand,
     ...(config.visitorKey ? { visitorScriptTag: buildVisitorScriptTag(config.visitorKey) } : {}),
   });
+  files[PLAIN_PAGE] = buildPlainPage(page);
   files["index/passages.json"] = JSON.stringify(passages);
 
   const bundleHash = sha256(

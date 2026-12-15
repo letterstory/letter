@@ -18,6 +18,7 @@ export {
   type InferenceProviderName,
 } from "./config.js";
 
+export { homePage, acceptsHtml, PLAIN_PAGE, DESIGNED_PAGE } from "./home.js";
 export {
   compileAgentSite,
   buildPageBundle,
@@ -88,7 +89,7 @@ export {
   type BrandLink,
   type BrandLogo,
 } from "./sources/brand.js";
-export { buildAgentSitePage, escapeHtml, jsonForScript, type AgentSitePageInput, type PageEntry, type ExampleAnswer } from "./page.js";
+export { buildAgentSitePage, buildPlainPage, escapeHtml, jsonForScript, type AgentSitePageInput, type PageEntry, type ExampleAnswer } from "./page.js";
 export { loadCuratedOverrides } from "./sources/overrides.js";
 export {
   SITE_BUILDER_IDS,

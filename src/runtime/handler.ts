@@ -2,6 +2,7 @@ import type { CompiledBundle } from "../compiler.js";
 import type { EventStore } from "../stores/interface.js";
 import { answerQuestion, formatNlwebResponse, type AskSynthesizer } from "./ask.js";
 import { handleMcpRequest } from "./mcp.js";
+import { DESIGNED_PAGE, homePage, PLAIN_PAGE } from "../home.js";
 
 const DISCOVERY_CONTENT_TYPES: Record<string, string> = {
   "/llms.txt": "text/plain; charset=utf-8",
@@ -19,6 +20,11 @@ export interface RuntimeHandlerOptions {
   eventStore?: EventStore;
   synthesizer?: AskSynthesizer;
   actionHandlers?: Record<string, (args: Record<string, unknown>) => Promise<unknown>>;
+  /**
+   * Serve this site as its preview (`letter dev`): a browser gets the designed page. Off for a self-hosted site, which
+   * serves the plain page to everyone (home.ts).
+   */
+  preview?: boolean;
 }
 
 function acceptQuality(acceptHeader: string, target: string): number {
@@ -54,7 +60,7 @@ function prefersMarkdownOverJson(request: Request, defaultJson: boolean): boolea
 }
 
 export function createAgentSiteHandler(options: RuntimeHandlerOptions): (request: Request) => Promise<Response> {
-  const { bundle, eventStore, synthesizer, actionHandlers } = options;
+  const { bundle, eventStore, synthesizer, actionHandlers, preview = false } = options;
   const pageByRoute = new Map(bundle.manifest.pages.map((p) => [p.route, p]));
   const pageByMarkdownPath = new Map(bundle.manifest.pages.map((p) => [p.markdownPath, p]));
 
@@ -209,11 +215,13 @@ export function createAgentSiteHandler(options: RuntimeHandlerOptions): (request
       });
     }
 
-    // 6. The page on /, and on any page's route for a browser (it opens that page's panel)
-    const browser = /text\/html|application\/xhtml\+xml/i.test(request.headers.get("accept") ?? "");
-    if ((pathname === "/" || (entry && browser)) && bundle.files["index.html"]) {
+    // 6. The page on / (plain, or designed on the preview: home.ts), and the designed page on any page's route for a
+    // browser on the preview (it opens that page's panel). Elsewhere a page's route is its Markdown twin (7).
+    const page = homePage({ preview, accept: request.headers.get("accept"), url });
+    const file = bundle.files[page] !== undefined ? page : PLAIN_PAGE;
+    if ((pathname === "/" || (entry && page === DESIGNED_PAGE)) && bundle.files[file] !== undefined) {
       emitRead(200, "html");
-      return new Response(bundle.files["index.html"], {
+      return new Response(bundle.files[file], {
         status: 200,
         headers: {
           "content-type": "text/html; charset=utf-8",

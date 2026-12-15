@@ -62,7 +62,7 @@ Claim it to keep it, then point `letter.acme.com` at it with one CNAME.
 | `/.well-known/mcp.json` · `/mcp/server-card` · `/.well-known/ai-catalog.json` · `/.well-known/poppy.json` | Where agents look to find your MCP server. |
 | WebMCP | The `ask` tool, registered for agents browsing the page. |
 
-People who open the Agent Site in a browser get a page where they can ask it questions and see what agents read. A Human · Cyborg · Bot switch in its header shows the page, what an agent fetches for it (`llms.txt`, a page's `.md`, the raw `/ask` reply), or both side by side; link a view with `?view=cyborg` or `?view=bot`.
+`/` is a plain page: the site's name, how to ask, each question with its answer and sources, and every page's Markdown as a link, with no script. That is what agents and everyone on a live site get, and `?view=bot` always shows it. The designed page, in your site's brand with an ask box and a Human · Cyborg · Bot switch, is only for the preview link a deploy prints before you claim the site, and for `letter dev`.
 
 ## Set it up from your coding agent
 

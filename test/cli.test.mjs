@@ -680,7 +680,7 @@ test("CLI init --visitor-key embeds Letter visitor script and deploy prints visi
     await writeFile(path.join(dir, "docs", "index.md"), "# Acme\n\nDocs.\n", "utf8");
 
     assert.equal(await runCli(["build"], dir), 0);
-    const html = await readFile(path.join(dir, ".letter", "dist", "index.html"), "utf8");
+    const html = await readFile(path.join(dir, ".letter", "dist", "preview.html"), "utf8");
     assert.match(html, new RegExp(`lettervisit\\.com/v\\.js\\?k=${key}`));
 
     assert.equal(await runCli(["deploy", "--url", `http://127.0.0.1:${port}`], dir), 0);
