@@ -648,14 +648,15 @@ test("a repo with no public pages builds from the live site; offline or a placeh
 
     await mkdir(path.join(dir, "agent-site"), { recursive: true });
     await writeFile(path.join(dir, "agent-site", "pricing.md"), "---\nroute: /pricing\n---\n# Pricing\n\nFree.\n", "utf8");
-    const curated = await compileAgentSite({
-      config: resolveConfig({ name: "Acme", siteUrl: "https://acme.com", source: "repo" }),
-      rootDir: dir,
-      writeToDisk: false,
-      fetchImpl: down,
-    });
-    assert.equal(curated.manifest.source, "repo");
-    assert.ok(curated.manifest.pages.length > 0);
+    await assert.rejects(
+      compileAgentSite({
+        config: resolveConfig({ name: "Acme", siteUrl: "https://acme.com", source: "repo" }),
+        rootDir: dir,
+        writeToDisk: false,
+        fetchImpl: down,
+      }),
+      /Failed to crawl/,
+    );
 
     const curatedLive = await compileAgentSite({
       config: resolveConfig({ name: "Acme", siteUrl: "https://acme.com", source: "repo" }),
