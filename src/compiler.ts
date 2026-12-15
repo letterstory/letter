@@ -522,13 +522,19 @@ export async function compileAgentSite(options: {
     overridesDir: config.overridesDir,
     siteUrl: config.siteUrl,
   });
-  // Nothing public in the repo and nothing curated (a Shopify theme, a Worker, a login-only or browser-rendered app):
-  // read the live site. A crawl that fails fails the build, as in crawl mode, rather than shipping an empty site.
-  if (source === "repo" && primaryDocs.length === 0 && overrides.length === 0 && !skipLive && parsePublicOrigin(config.siteUrl)) {
-    primaryDocs = dropRepeatedChrome(
-      await crawlPublicSite({ siteUrl: config.siteUrl, maxPages: config.maxPages, fetchImpl: options.fetchImpl }),
-    );
-    source = "crawl";
+  // No public pages in the repo (a Shopify theme, a Worker, a login-only or browser-rendered app): read the live site.
+  // A failed crawl fails the build rather than shipping an empty site, unless curated or Evidence pages can fill it.
+  if (source === "repo" && primaryDocs.length === 0 && !skipLive && parsePublicOrigin(config.siteUrl)) {
+    const live = await crawlPublicSite({
+      siteUrl: config.siteUrl,
+      maxPages: config.maxPages,
+      fetchImpl: options.fetchImpl,
+    }).catch((err) => {
+      if (overrides.length > 0 || config.evidence) return [];
+      throw err;
+    });
+    primaryDocs = dropRepeatedChrome(live);
+    if (live.length > 0) source = "crawl";
   }
 
   const evidenceDocs: SourceDocument[] =

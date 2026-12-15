@@ -656,6 +656,15 @@ test("a repo with no public pages builds from the live site; offline or a placeh
     });
     assert.equal(curated.manifest.source, "repo");
     assert.ok(curated.manifest.pages.length > 0);
+
+    const curatedLive = await compileAgentSite({
+      config: resolveConfig({ name: "Acme", siteUrl: "https://acme.com", source: "repo" }),
+      rootDir: dir,
+      writeToDisk: false,
+      fetchImpl,
+    });
+    assert.equal(curatedLive.manifest.source, "crawl");
+    assert.deepEqual(curatedLive.manifest.pages.map((p) => p.route).sort(), ["/", "/pricing"]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
