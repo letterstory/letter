@@ -3,14 +3,7 @@
   "mcpServers": {
     "letter": {
       "type": "streamable-http",
-      "url": "https://app.letterstory.com/api/agent-site-mcp",
-      "extensions": {
-        "com.openai": {
-          "auth": {
-            "type": "none"
-          }
-        }
-      }
+      "url": "https://app.letterstory.com/api/agent-site-mcp"
     }
   }
 }

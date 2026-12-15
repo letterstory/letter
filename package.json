@@ -63,7 +63,8 @@
     "build": "tsc -p tsconfig.json",
     "prepack": "npm run build",
     "test": "npm run build && LETTER_BRAND_FETCH=0 LETTER_PAGE_FETCH=0 node --test test/*.test.mjs",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "plugin:codex-zip": "node scripts/codex-plugin-zip.mjs"
   },
   "engines": {
     "node": ">=20"
