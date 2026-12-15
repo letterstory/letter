@@ -137,9 +137,12 @@ export const DEFAULT_PASSTHROUGH_PREFIXES = [
   "/.well-known/acme-challenge",
 ];
 
+export const AGENT_SITE_LABELS = ["letter", "agents"] as const;
+export const AGENT_SITE_LABEL = AGENT_SITE_LABELS[0];
+
 export function defaultAgentHost(siteUrl: string): string {
   const host = new URL(siteUrl).hostname.replace(/^www\./, "");
-  return `letter.${host}`;
+  return `${AGENT_SITE_LABEL}.${host}`;
 }
 
 export function defineConfig(config: AgentSiteConfig): AgentSiteConfig {

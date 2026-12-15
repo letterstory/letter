@@ -11,6 +11,7 @@ const DISCOVERY_CONTENT_TYPES: Record<string, string> = {
   "/mcp/server-card": "application/mcp-server-card+json; charset=utf-8",
   "/.well-known/ai-catalog.json": "application/ai-catalog+json; charset=utf-8",
   "/.well-known/poppy.json": "application/json; charset=utf-8",
+  "/sitemap.xml": "application/xml; charset=utf-8",
 };
 
 export interface RuntimeHandlerOptions {

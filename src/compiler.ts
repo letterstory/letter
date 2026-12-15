@@ -82,6 +82,7 @@ const DISCOVERY_PATHS = [
   "mcp/server-card",
   ".well-known/ai-catalog.json",
   ".well-known/poppy.json",
+  "sitemap.xml",
 ];
 
 /** A page's twin path; a page whose twin would be a discovery file's (/agents → /agents.md) takes /agents/index.md. */
@@ -258,6 +259,15 @@ function buildDiscoveryFiles(
     2,
   );
 
+  const escapeXml = (s: string) =>
+    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+  const sitemapRoutes = ["/", ...pages.map((p) => p.route).filter((r) => r !== "/")];
+  const sitemapXml =
+    '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+    sitemapRoutes.map((route) => `<url><loc>${escapeXml(`${agentOrigin}${route}`)}</loc></url>`).join("\n") +
+    "\n</urlset>\n";
+
   return {
     "llms.txt": llmsTxt,
     "agents.md": agentsMd,
@@ -266,6 +276,7 @@ function buildDiscoveryFiles(
     "mcp/server-card": serverCard,
     ".well-known/ai-catalog.json": aiCatalog,
     ".well-known/poppy.json": poppyJson,
+    "sitemap.xml": sitemapXml,
   };
 }
 
