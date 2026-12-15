@@ -635,14 +635,27 @@ test("a repo with no public pages builds from the live site; offline or a placeh
     });
     assert.equal(placeholder.manifest.source, "repo");
 
-    const down = await compileAgentSite({
+    const down = async () => new Response("", { status: 404 });
+    await assert.rejects(
+      compileAgentSite({
+        config: resolveConfig({ name: "Acme", siteUrl: "https://acme.com", source: "repo" }),
+        rootDir: dir,
+        writeToDisk: false,
+        fetchImpl: down,
+      }),
+      /Failed to crawl/,
+    );
+
+    await mkdir(path.join(dir, "agent-site"), { recursive: true });
+    await writeFile(path.join(dir, "agent-site", "pricing.md"), "---\nroute: /pricing\n---\n# Pricing\n\nFree.\n", "utf8");
+    const curated = await compileAgentSite({
       config: resolveConfig({ name: "Acme", siteUrl: "https://acme.com", source: "repo" }),
       rootDir: dir,
       writeToDisk: false,
-      fetchImpl: async () => new Response("", { status: 404 }),
+      fetchImpl: down,
     });
-    assert.equal(down.manifest.source, "repo");
-    assert.equal(down.manifest.pages.length, 0);
+    assert.equal(curated.manifest.source, "repo");
+    assert.ok(curated.manifest.pages.length > 0);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

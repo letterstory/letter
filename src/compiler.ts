@@ -475,6 +475,7 @@ export async function compileAgentSite(options: {
   let primaryDocs: SourceDocument[];
   let openApiTools: CustomActionConfig[] = [];
   let source = config.source;
+  const skipLive = options.offline || (!options.fetchImpl && process.env.LETTER_PAGE_FETCH === "0");
   if (config.source === "repo") {
     const dynamicRoutes: DynamicRoute[] = [];
     const repoDocs = await extractRepoSources({
@@ -492,7 +493,6 @@ export async function compileAgentSite(options: {
     const seenRoutes = new Set(repoDocs.map((d) => d.route));
     primaryDocs = [...repoDocs, ...openApiResult.docs.filter((d) => !seenRoutes.has(d.route))];
     // `[slug]` pages have no text in the repo: read them from the live site. LETTER_PAGE_FETCH=0 skips it (tests).
-    const skipLive = options.offline || (!options.fetchImpl && process.env.LETTER_PAGE_FETCH === "0");
     if (dynamicRoutes.length > 0 && !skipLive) {
       const live = await crawlDynamicRoutes({
         siteUrl: config.siteUrl,
@@ -502,15 +502,6 @@ export async function compileAgentSite(options: {
         fetchImpl: options.fetchImpl,
       }).catch(() => []);
       primaryDocs.push(...live);
-    }
-    // No public pages in the repo (a Shopify theme, a Worker, a login-only or browser-rendered app): read the live site.
-    if (primaryDocs.length === 0 && !skipLive && parsePublicOrigin(config.siteUrl)) {
-      primaryDocs = await crawlPublicSite({
-        siteUrl: config.siteUrl,
-        maxPages: config.maxPages,
-        fetchImpl: options.fetchImpl,
-      }).catch(() => []);
-      if (primaryDocs.length > 0) source = "crawl";
     }
     openApiTools = openApiResult.tools;
   } else {
@@ -531,6 +522,14 @@ export async function compileAgentSite(options: {
     overridesDir: config.overridesDir,
     siteUrl: config.siteUrl,
   });
+  // Nothing public in the repo and nothing curated (a Shopify theme, a Worker, a login-only or browser-rendered app):
+  // read the live site. A crawl that fails fails the build, as in crawl mode, rather than shipping an empty site.
+  if (source === "repo" && primaryDocs.length === 0 && overrides.length === 0 && !skipLive && parsePublicOrigin(config.siteUrl)) {
+    primaryDocs = dropRepeatedChrome(
+      await crawlPublicSite({ siteUrl: config.siteUrl, maxPages: config.maxPages, fetchImpl: options.fetchImpl }),
+    );
+    source = "crawl";
+  }
 
   const evidenceDocs: SourceDocument[] =
     config.evidence && !options.offline
