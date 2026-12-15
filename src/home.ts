@@ -22,8 +22,8 @@ export type AgentSiteView = "bot" | "human";
 
 /** Where each format links to the other: one plain link on the bot page, and back from the human page's footer. */
 export const VIEW_LINKS = {
-  human: { href: "/?view=human", text: "View the designed page" },
-  bot: { href: "/?view=bot", text: "View the page for agents" },
+  human: { href: "/?view=human", text: "View the human-optimized page" },
+  bot: { href: "/?view=bot", text: "View the agent-optimized page" },
 } as const;
 
 /** The format asked for: `?view=bot` or `?view=human`, else the address's default (human only on a preview). */
