@@ -20,6 +20,12 @@ export const DESIGNED_PAGE = "preview.html";
 
 export type AgentSiteView = "bot" | "human";
 
+/** Where each format links to the other: one plain link on the bot page, and back from the human page's footer. */
+export const VIEW_LINKS = {
+  human: { href: "/?view=human", text: "View the designed page" },
+  bot: { href: "/?view=bot", text: "View the page for agents" },
+} as const;
+
 /** The format asked for: `?view=bot` or `?view=human`, else the address's default (human only on a preview). */
 export function viewOf(input: { preview: boolean; url: string | URL }): AgentSiteView {
   const asked = new URL(input.url).searchParams.get("view");
