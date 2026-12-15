@@ -728,3 +728,13 @@ test("protocol & security contract: /healthz, GET /mcp 405, POST /ask Markdown, 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("codex plugin MCP files stay readable by the Codex CLI (no extensions on server entries)", async () => {
+  for (const file of ["plugins/codex/mcp.json", "plugins/codex/.mcp.json"]) {
+    const doc = JSON.parse(await readFile(path.join(REPO_ROOT, file), "utf8"));
+    for (const [name, server] of Object.entries(doc.mcpServers)) {
+      assert.equal(server.extensions, undefined, `${file} ${name}: the Codex CLI refuses "extensions"; scripts/codex-plugin-zip.mjs adds it for the upload`);
+      assert.match(server.url, /^https:\/\//);
+    }
+  }
+});
