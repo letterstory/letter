@@ -37,8 +37,10 @@ const STOP_WORDS = new Set([
 
 function tokenize(text: string): string[] {
   return text
+    .normalize("NFC")
     .toLowerCase()
-    .replace(/[^a-z0-9\s.-]/g, " ")
+    .replace(/\p{M}+/gu, "")
+    .replace(/[^\p{L}\p{N}\s.-]/gu, " ")
     .split(/\s+/)
     .map((w) => w.replace(/^[.-]+|[.-]+$/g, ""))
     .filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
@@ -54,7 +56,7 @@ const TERM_OF = new Map(SAME_TERM.flatMap((group) => group.map((w) => [w, group[
  * stays whole, so "internationalization" never meets "internal".
  */
 function stem(word: string): string {
-  if (/\d/.test(word) || word.length <= 4) return word;
+  if (/\d/.test(word) || /[^a-z.-]/.test(word) || word.length <= 4) return word;
   const cut = (s: string) => (s.length > 9 ? s : s.slice(0, 7));
   for (const suffix of ["ations", "ation", "ances", "ance", "ants", "ant", "ents", "ent", "ings", "ing", "ated", "ates", "ate", "ies", "ed", "es", "s"]) {
     if (word.endsWith(suffix) && word.length - suffix.length >= 4) return cut(word.slice(0, -suffix.length));
