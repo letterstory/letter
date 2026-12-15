@@ -574,7 +574,7 @@ test("buildPageBundle: twins, passages and the page from pages a host holds, lea
       doc("/", "# Acme\n\nAcme makes widgets for teams.", { markdownPath: "pages/home.md" }),
       doc("/about", "# About\n\nAcme was founded in 2020 by two engineers."),
       doc("/how-much", "# Clash\n\nThis twin would shadow the host's own."),
-      doc("/agents", "# Agents\n\nThe discovery file is served at /agents.md first."),
+      doc("/agents", "# Agents\n\nThe discovery file is served at /agents.md first, so this twin moves to /agents/index.md."),
     ],
     examples: [{ question: "Do you ship?", answer: { outcome: "answered", text: "Yes.", citations: [] } }],
     discovery: ["llms.txt", "agents.md"],
@@ -582,12 +582,22 @@ test("buildPageBundle: twins, passages and the page from pages a host holds, lea
     claimable: false,
     taken: new Set(["how-much.md", "index.md"]),
   });
-  assert.deepEqual(Object.keys(files).sort(), ["index.html", "index/passages.json", "pages/about.md", "pages/home.md"]);
-  assert.deepEqual([...new Set(passages.map((p) => p.route))], ["/", "/about"]);
+  assert.deepEqual(Object.keys(files).sort(), [
+    "index.html",
+    "index/passages.json",
+    "pages/about.md",
+    "pages/agents/index.md",
+    "pages/home.md",
+  ]);
+  assert.deepEqual([...new Set(passages.map((p) => p.route))], ["/", "/about", "/agents"]);
   const html = files["index.html"];
   assert.doesNotMatch(html, /id="claim"/);
   assert.match(html, /<a href="\/how-much">How much\?<\/a>/);
   const data = JSON.parse(html.match(/<script type="application\/json" id="data">([\s\S]*?)<\/script>/)[1]);
-  assert.deepEqual(data.pages.map((p) => [p.r, p.md]), [["/", "/home.md"], ["/about", "/about.md"]]);
+  assert.deepEqual(data.pages.map((p) => [p.r, p.md]), [
+    ["/", "/home.md"],
+    ["/about", "/about.md"],
+    ["/agents", "/agents/index.md"],
+  ]);
   assert.equal(data.examples[0].answer.text, "Yes.");
 });

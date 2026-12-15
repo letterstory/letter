@@ -73,6 +73,23 @@ function routeToMarkdownPath(route: string): string {
   return `pages/${route.replace(/^\/+|\/+$/g, "")}.md`;
 }
 
+/** Paths `buildDiscoveryFiles` writes. They are served before any twin, so no twin may take one. */
+const DISCOVERY_PATHS = [
+  "llms.txt",
+  "agents.md",
+  "openapi.json",
+  ".well-known/mcp.json",
+  "mcp/server-card",
+  ".well-known/ai-catalog.json",
+  ".well-known/poppy.json",
+];
+
+/** A page's twin path; a page whose twin would be a discovery file's (/agents → /agents.md) takes /agents/index.md. */
+function twinPath(route: string, discovery: readonly string[] = DISCOVERY_PATHS): string {
+  const p = routeToMarkdownPath(route);
+  return discovery.includes(p.replace(/^pages\//, "")) ? `pages/${route.replace(/^\/+|\/+$/g, "")}/index.md` : p;
+}
+
 function splitIntoPassages(doc: SourceDocument, maxChars = 900): PassageRecord[] {
   const blocks = doc.markdown
     .split(/\n{2,}/)
@@ -401,9 +418,9 @@ export async function buildPageBundle(input: {
   const pages: PageEntry[] = [];
   const seen = new Set<string>();
   for (const doc of [...input.docs].sort((a, b) => a.route.localeCompare(b.route))) {
-    const mdPath = doc.markdownPath ?? routeToMarkdownPath(doc.route);
+    const mdPath = doc.markdownPath ?? twinPath(doc.route, input.discovery);
     const served = mdPath.replace(/^pages\//, "");
-    // A discovery file's address (/agents.md) is served before any twin, so a page there would open the wrong file.
+    // A discovery file's address (/agents.md) is served before any twin, so a twin named there would open the wrong file.
     if (seen.has(doc.route) || input.taken?.has(served) || input.taken?.has(mdPath) || input.discovery.includes(served)) continue;
     seen.add(doc.route);
     files[mdPath] = doc.markdown;
@@ -533,7 +550,7 @@ export async function compileAgentSite(options: {
   const passages: PassageRecord[] = [];
 
   for (const doc of sortedDocs) {
-    const mdPath = routeToMarkdownPath(doc.route);
+    const mdPath = twinPath(doc.route);
     files[mdPath] = doc.markdown;
     const origin =
       doc.origin ?? (doc.owner === "curated" ? "curated" : doc.owner === "evidence" ? "evidence" : "website");
