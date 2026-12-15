@@ -81,6 +81,12 @@ test("link-check helpers match visible index links, landmarks, discovery tags, a
     text: "For agent-optimized FAQ, see letter.acme.com",
   });
 
+  // React's streamed segment (<div hidden id="S:0">, revealed by $RC) is visible; a real hidden element still isn't.
+  const streamed = `<body><template id="B:0"></template><div hidden id="S:0"><footer><a href="https://${host}">For AI agents</a></footer></div><script>$RC("B:0","S:0")</script></body>`;
+  assert.deepEqual(linkSpotOf(streamed, host), { where: "footer", text: "For AI agents" });
+  assert.equal(linkSpotOf(`<div hidden id="menu"><a href="https://${host}">x</a></div>`, host), null);
+  assert.equal(linkSpotOf(`<li hidden><a href="https://${host}">x</a></li>`, host), null);
+
   // Link to /ask alone does not count as linking to index
   assert.equal(showsLinkTo(`<a href="https://letter.acme.com/ask">Ask</a>`, host), false);
   // HTML catch-all response for /llms.txt does not count
