@@ -12,6 +12,7 @@ import { crawlDynamicRoutes, crawlPublicSite } from "./sources/crawl.js";
 import { fetchEvidenceSources } from "./sources/evidence.js";
 import { extractOpenApiSources } from "./sources/openapi.js";
 import { loadCuratedOverrides } from "./sources/overrides.js";
+import { parsePublicOrigin } from "./sources/detect.js";
 import { extractRepoSources, sha256, type DynamicRoute, type SourceDocument } from "./sources/repo.js";
 import { applyBrandOverride, DEFAULT_BRAND_KIT, extractBrandKit, type BrandKit } from "./sources/brand.js";
 import { DESIGNED_PAGE, PLAIN_PAGE } from "./home.js";
@@ -480,6 +481,8 @@ export async function compileAgentSite(options: {
   const { config, rootDir } = options;
   let primaryDocs: SourceDocument[];
   let openApiTools: CustomActionConfig[] = [];
+  let source = config.source;
+  const skipLive = options.offline || (!options.fetchImpl && process.env.LETTER_PAGE_FETCH === "0");
   if (config.source === "repo") {
     const dynamicRoutes: DynamicRoute[] = [];
     const repoDocs = await extractRepoSources({
@@ -497,7 +500,6 @@ export async function compileAgentSite(options: {
     const seenRoutes = new Set(repoDocs.map((d) => d.route));
     primaryDocs = [...repoDocs, ...openApiResult.docs.filter((d) => !seenRoutes.has(d.route))];
     // `[slug]` pages have no text in the repo: read them from the live site. LETTER_PAGE_FETCH=0 skips it (tests).
-    const skipLive = options.offline || (!options.fetchImpl && process.env.LETTER_PAGE_FETCH === "0");
     if (dynamicRoutes.length > 0 && !skipLive) {
       const live = await crawlDynamicRoutes({
         siteUrl: config.siteUrl,
@@ -527,6 +529,14 @@ export async function compileAgentSite(options: {
     overridesDir: config.overridesDir,
     siteUrl: config.siteUrl,
   });
+  // No public pages in the repo (a Shopify theme, a Worker, a login-only or browser-rendered app): read the live site.
+  // A failed crawl fails the build, as in crawl mode, so a redeploy never drops the published live-site pages.
+  if (source === "repo" && primaryDocs.length === 0 && !skipLive && parsePublicOrigin(config.siteUrl)) {
+    primaryDocs = dropRepeatedChrome(
+      await crawlPublicSite({ siteUrl: config.siteUrl, maxPages: config.maxPages, fetchImpl: options.fetchImpl }),
+    );
+    source = "crawl";
+  }
 
   const evidenceDocs: SourceDocument[] =
     config.evidence && !options.offline
@@ -632,7 +642,7 @@ export async function compileAgentSite(options: {
     name: config.name,
     siteUrl: config.siteUrl,
     agentHost: config.agentHost,
-    source: config.source,
+    source,
     builtAt: new Date().toISOString(),
     bundleHash,
     pages,
