@@ -5,6 +5,7 @@
  * so the token is never in the page source. A site that is already someone's (`claimable: false`) has no banner at all.
  */
 import { contrast, parseColor, type BrandKit } from "./sources/brand.js";
+import { VIEW_LINKS } from "./home.js";
 
 export interface PageEntry {
   route: string;
@@ -362,7 +363,7 @@ ${claimable ? `<div class="claim" id="claim" role="region" aria-label="Claim thi
   ${answers}
 </main>
 
-<footer><div class="wrap"><span>The Agent Site for ${escapeHtml(host)}.</span><a href="https://github.com/letterstory/letter">Built with Letter</a><a href="https://letter.dev/agentsite">Make one for your site</a></div></footer>
+<footer><div class="wrap"><span>The Agent Site for ${escapeHtml(host)}.</span><a href="https://github.com/letterstory/letter">Built with Letter</a><a href="https://letter.dev/agentsite">Make one for your site</a><a href="${VIEW_LINKS.bot.href}" rel="alternate">${VIEW_LINKS.bot.text}</a></div></footer>
 
 <dialog id="dlg" aria-labelledby="dT"><div class="dh"><h3 id="dT"></h3><a id="dU" href="#">Open page</a><button class="btn" id="dX" type="button">Close</button></div><div class="db"><pre id="dB"></pre></div></dialog>
 
@@ -589,6 +590,7 @@ export function buildPlainPage(input: Omit<AgentSitePageInput, "kit" | "claimabl
     "</head>\n<body>",
     `<h1>Ask about ${name}</h1>`,
     `<p><a href="/ask?q=${ask}">Ask a question</a>. Send a GET request to /ask on this site with your own question in the URL-encoded q parameter, or connect an MCP client to /mcp. Answers quote ${host}'s own pages, with sources.</p>`,
+    `<p><a href="${VIEW_LINKS.human.href}" rel="alternate">${VIEW_LINKS.human.text}</a></p>`,
     examples.length ? `<h2>Questions</h2>\n${examples.join("\n")}` : "",
     answers.length ? `<h2>Answers</h2>\n<p>${answers.join("<br>\n")}</p>` : "",
     pages.length ? `<h2>Pages</h2>\n<p>Each page of ${host} as Markdown.</p>\n<ul>\n${pages.join("\n")}\n</ul>` : "",
