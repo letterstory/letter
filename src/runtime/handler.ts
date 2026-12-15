@@ -21,8 +21,8 @@ export interface RuntimeHandlerOptions {
   synthesizer?: AskSynthesizer;
   actionHandlers?: Record<string, (args: Record<string, unknown>) => Promise<unknown>>;
   /**
-   * Serve this site as its preview (`letter dev`): a browser gets the designed page. Off for a self-hosted site, which
-   * serves the plain page to everyone (home.ts).
+   * Serve this site as its preview (`letter dev`): the human format by default. Off for a self-hosted site, which
+   * defaults to the bot format (home.ts). `?view=bot` and `?view=human` pick either one.
    */
   preview?: boolean;
 }
@@ -215,9 +215,9 @@ export function createAgentSiteHandler(options: RuntimeHandlerOptions): (request
       });
     }
 
-    // 6. The page on / (plain, or designed on the preview: home.ts), and the designed page on any page's route for a
-    // browser on the preview (it opens that page's panel). Elsewhere a page's route is its Markdown twin (7).
-    const page = homePage({ preview, accept: request.headers.get("accept"), url });
+    // 6. The format on / (home.ts), and the human format on any page's route when it is the one asked for (it opens
+    // that page's panel). Otherwise a page's route is its Markdown twin (7).
+    const page = homePage({ preview, url });
     const file = bundle.files[page] !== undefined ? page : PLAIN_PAGE;
     if ((pathname === "/" || (entry && page === DESIGNED_PAGE)) && bundle.files[file] !== undefined) {
       emitRead(200, "html");

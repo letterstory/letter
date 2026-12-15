@@ -18,7 +18,7 @@ export {
   type InferenceProviderName,
 } from "./config.js";
 
-export { homePage, acceptsHtml, PLAIN_PAGE, DESIGNED_PAGE } from "./home.js";
+export { homePage, viewOf, acceptsHtml, PLAIN_PAGE, DESIGNED_PAGE, type AgentSiteView } from "./home.js";
 export {
   compileAgentSite,
   buildPageBundle,
