@@ -53,7 +53,7 @@ Claim it to keep it, then point `letter.acme.com` at it with one CNAME.
 
 | Address | What it is |
 |---|---|
-| `/ask?q=…` | Answers a question by quoting your pages, with a link to each source. No AI key needed. |
+| `/ask?q=…` | Answers a question by quoting your pages, with a link to each source. No AI key needed: hosted on Letter, 10,000 questions a month are free, or set your own key and every question runs on it. |
 | `/mcp` | An MCP server (Streamable HTTP) with an `ask` tool. |
 | `/pricing.md` | Every page as clean Markdown, without the nav, scripts and styling. |
 | `/llms.txt` | The index agents read first. |
@@ -114,6 +114,8 @@ npx @letterstory/letter build && npx @letterstory/letter check && npx @lettersto
 
 Set `LETTER_API_KEY` in your CI secrets.
 
+`deploy` never uploads a model key from your environment. If it finds `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY` and your org has no key for that provider, it prints the `letter keys set` line to run; pass `--use-env-key` to set it.
+
 ## Host it yourself
 
 ```bash
@@ -141,6 +143,7 @@ Adapters ship in the package: `@letterstory/letter/node`, `/worker`, `/vercel` a
 | `letter deploy [--target …]` | Deploys to Letter, or builds for Node, Docker, Cloudflare or Vercel. |
 | `letter connect [host]` | Connects your own domain and checks its DNS and certificate. |
 | `letter login` | Signs in (browser, `--device` or `--key`). |
+| `letter keys` | Which model key your hosted Agent Site answers on. `letter keys set openai` (or `anthropic`, `openrouter`) reads the key from stdin or a prompt, or `--key`; `letter keys remove <provider>` takes it off. |
 
 ## Configuration
 
