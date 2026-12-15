@@ -998,6 +998,14 @@ test("letter keys: status, set (flag and stdin), remove, all on the org's model-
     assert.equal(calls.length, sent);
     providers = providers.filter((p) => p !== "openrouter");
 
+    // Typesafe: its own env var, the same request.
+    assert.equal(
+      await runCli(["keys", "set", "typesafe", "--from-env"], process.cwd(), { ...io, env: { TYPESAFE_API_KEY: "ts-env-123" } }),
+      0,
+    );
+    assert.deepEqual(JSON.parse(calls.at(-1).body), { provider: "typesafe", key: "ts-env-123" });
+    providers = providers.filter((p) => p !== "typesafe");
+
     // Letter's own gateway and unknown providers are refused locally.
     const before = calls.length;
     assert.equal(await runCli(["keys", "set", "concentrate", "--key", "ck-123456789"], process.cwd(), io), 1);
