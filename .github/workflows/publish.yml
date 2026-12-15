@@ -1,6 +1,11 @@
 name: Publish Package
 
-# Publishes @letterstory/letter via npm Trusted Publishing (OIDC).
+# Publishes @letterstory/letter via npm Trusted Publishing (OIDC) whenever a
+# shipped file changes on main. PRs don't bump the version: the workflow
+# publishes the higher of npm's latest + one patch and package.json's version,
+# so a minor or major release is still a hand edit and two PRs never race for
+# the same number. The chosen version goes into the tarball only, never
+# committed back, so package.json's version is a floor.
 # One-time setup on npmjs.com:
 #   Package -> Settings -> Trusted Publisher -> GitHub Actions:
 #     Organization: letterstory
@@ -12,6 +17,7 @@ on:
     branches: [main]
     paths:
       - "package.json"
+      - "package-lock.json"
       - "tsconfig.json"
       - "README.md"
       - "bin/**"
@@ -48,13 +54,33 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
-      - name: Publish @letterstory/letter if version is unpublished
+      - name: Publish @letterstory/letter if shipped files changed
         run: |
           set -euo pipefail
           name="$(node -p "require('./package.json').name")"
-          version="$(node -p "require('./package.json').version")"
-          if npm view "${name}@${version}" version >/dev/null 2>&1; then
-            echo "${name}@${version} is already published."
-          else
-            npm publish --access public
+          floor="$(node -p "require('./package.json').version")"
+          published="$(npm view "$name" version 2>/dev/null || echo 0.0.0)"
+          last_head="$(npm view "$name@$published" gitHead 2>/dev/null || true)"
+          echo "name=$name floor=$floor published=$published last_head=${last_head:-none}"
+
+          pathspecs=(package.json package-lock.json tsconfig.json README.md bin lib src)
+          # No recorded commit, or one this checkout lacks: publish rather than let npm fall behind.
+          if [ -n "$last_head" ] && git cat-file -e "$last_head^{commit}" 2>/dev/null; then
+            if git diff --quiet "$last_head" HEAD -- "${pathspecs[@]}"; then
+              echo "Nothing shipped changed since $name@$published ($last_head)."
+              exit 0
+            fi
+            git diff --name-only "$last_head" HEAD -- "${pathspecs[@]}" | sed 's/^/  /'
           fi
+
+          next="$(FLOOR="$floor" PUBLISHED="$published" node -e '
+            const p = (v) => v.split(".").map((n) => parseInt(n, 10));
+            const cmp = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+            const pub = p(process.env.PUBLISHED);
+            const bumped = [pub[0], pub[1], pub[2] + 1];
+            const floor = p(process.env.FLOOR);
+            process.stdout.write((cmp(floor, bumped) > 0 ? floor : bumped).join("."));
+          ')"
+          npm version --no-git-tag-version --allow-same-version "$next" >/dev/null
+          npm publish --access public
+          echo "Published $name@$next"
