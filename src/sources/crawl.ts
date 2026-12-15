@@ -332,10 +332,12 @@ function isWwwTwin(a: string, b: string): boolean {
   return x === `www.${y}` || y === `www.${x}`;
 }
 
-/** The page asks not to be indexed (`X-Robots-Tag` or `<meta name="robots">`). */
+/** The page asks not to be indexed (`X-Robots-Tag`, or `<meta name="robots">` in its live `<head>`). */
 function isNoindex(res: Response, raw: string): boolean {
   if (/noindex/i.test(res.headers.get("x-robots-tag") ?? "")) return true;
-  const robots = raw.match(/<meta\b[^>]*\bname=["']robots["'][^>]*>/i)?.[0];
+  if (!(res.headers.get("content-type") ?? "").includes("text/html")) return false;
+  const head = raw.replace(/<!--[\s\S]*?-->/g, "").split(/<\/head>/i)[0];
+  const robots = head.match(/<meta\b[^>]*\bname=["']robots["'][^>]*>/i)?.[0];
   return Boolean(robots && /noindex/i.test(robots));
 }
 

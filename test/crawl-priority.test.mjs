@@ -43,6 +43,7 @@ test("a noindex page isn't crawled into the site, but its links are followed", a
     const u = new URL(url);
     if (u.pathname === "/sitemap.xml") return new Response("", { status: 404 });
     if (u.pathname === "/") return new Response(page("Home", '<meta name="robots" content="noindex, follow">'), { status: 200, headers: { "content-type": "text/html" } });
+    if (u.pathname === "/pricing") return new Response(page("Pricing", '<!-- <meta name="robots" content="noindex"> -->'), { status: 200, headers: { "content-type": "text/html" } });
     if (u.pathname === "/app") return new Response(page("App"), { status: 200, headers: { "content-type": "text/html", "x-robots-tag": "noindex" } });
     return new Response(page(u.pathname), { status: 200, headers: { "content-type": "text/html" } });
   };
