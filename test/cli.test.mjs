@@ -920,6 +920,8 @@ test("letter keys: status, set (flag and stdin), remove, all on the org's model-
   console.error = (...args) => errors.push(args.join(" "));
   const calls = [];
   let providers = [];
+  const failing = {};
+  const keys = () => providers.map((provider) => ({ provider, error: failing[provider] ?? null }));
   const fetchImpl = async (url, init = {}) => {
     const u = new URL(String(url));
     calls.push({ method: init.method, path: u.pathname, search: u.search, auth: init.headers?.authorization, body: init.body });
@@ -928,13 +930,13 @@ test("letter keys: status, set (flag and stdin), remove, all on the org's model-
       const body = JSON.parse(init.body);
       if (body.key === "sk-bad-key-123") return Response.json({ error: "OpenAI didn't accept that key." }, { status: 422 });
       providers = [...new Set([...providers, body.provider])];
-      return Response.json({ provider: body.provider, providers });
+      return Response.json({ provider: body.provider, keys: keys() });
     }
     if (init.method === "DELETE") {
       providers = providers.filter((p) => p !== u.searchParams.get("provider"));
-      return Response.json({ removed: u.searchParams.get("provider"), providers });
+      return Response.json({ removed: u.searchParams.get("provider"), keys: keys() });
     }
-    return Response.json({ providers });
+    return Response.json({ keys: keys() });
   };
   const io = { configDir, fetchImpl };
   try {
@@ -959,7 +961,19 @@ test("letter keys: status, set (flag and stdin), remove, all on the org's model-
     assert.deepEqual(JSON.parse(calls.at(-1).body), { provider: "anthropic", key: "sk-ant-from-stdin" });
 
     assert.equal(await runCli(["keys"], process.cwd(), io), 0);
-    assert.match(logs.at(-1), /Model keys: openai, anthropic/);
+    assert.equal(logs.at(-1), "Model keys:\n  openai\n  anthropic");
+
+    // A failing key: the app's line goes under its provider.
+    failing.anthropic = {
+      message: "Anthropic rejected your key. Add a new one. Letter is answering for now.",
+      at: "2026-12-15T10:00:00.000Z",
+    };
+    assert.equal(await runCli(["keys"], process.cwd(), io), 0);
+    assert.equal(
+      logs.at(-1),
+      "Model keys:\n  openai\n  anthropic\n    Anthropic rejected your key. Add a new one. Letter is answering for now.",
+    );
+    delete failing.anthropic;
 
     // A key the provider refuses: the app's sentence, exit 1.
     assert.equal(await runCli(["keys", "set", "openai", "--key", "sk-bad-key-123"], process.cwd(), io), 1);
@@ -1008,15 +1022,22 @@ test("letter deploy never uploads an env model key unless --use-env-key", async 
   const origLog = console.log;
   console.log = (...args) => logs.push(args.join(" "));
   const puts = [];
+  let openaiError = null;
   const fetchImpl = async (url, init = {}) => {
     const u = new URL(String(url));
     if (u.pathname === "/api/agent-sites/deploy") return Response.json({ url: "https://letter.acme.com" });
     if (u.pathname === "/api/settings/model-key") {
       if (init.method === "PUT") {
         puts.push(JSON.parse(init.body));
-        return Response.json({ provider: "anthropic", providers: ["openai", "anthropic"] });
+        return Response.json({
+          provider: "anthropic",
+          keys: [
+            { provider: "openai", error: openaiError },
+            { provider: "anthropic", error: null },
+          ],
+        });
       }
-      return Response.json({ providers: ["openai"] });
+      return Response.json({ keys: [{ provider: "openai", error: openaiError }] });
     }
     throw new Error(`unexpected ${u.pathname}`);
   };
@@ -1039,6 +1060,16 @@ test("letter deploy never uploads an env model key unless --use-env-key", async 
     assert.equal(await runCli(["deploy", "--use-env-key"], dir, io), 0);
     assert.deepEqual(puts, [{ provider: "anthropic", key: "sk-ant-env" }]);
     assert.match(logs.join("\n"), /Set your anthropic key from ANTHROPIC_API_KEY\./);
+    assert.doesNotMatch(logs.join("\n"), /failing/, "a healthy key says nothing");
+
+    // A failing key: one line with the app's words and what to run.
+    logs.length = 0;
+    openaiError = { message: "Your OpenAI key is out of credit. Letter is answering for now.", at: "2026-12-15T10:00:00.000Z" };
+    assert.equal(await runCli(["deploy"], dir, { ...io, env: {} }), 0);
+    assert.deepEqual(
+      logs.filter((l) => /failing/.test(l)),
+      ["Your OpenAI key is failing: Your OpenAI key is out of credit. Letter is answering for now. Run `letter keys set openai`."],
+    );
   } finally {
     console.log = origLog;
     await rm(dir, { recursive: true, force: true });
