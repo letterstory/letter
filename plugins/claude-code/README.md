@@ -40,6 +40,16 @@ Or pass a live URL when there is no repository:
 
 By default, the skill runs Level 1 (hosted Agent Site: `init -> build -> test -> check -> deploy`) without changing your app's routing or middleware. Ask explicitly for Level 2 (first-party Next.js middleware via `createNextAgentSiteProxy`) or Level 3 (CI/CD auto-deploy).
 
+## Data sent off your machine
+
+The plugin declares no connectors. These commands contact Letter's servers:
+
+- `init` and crawl mode fetch your live site's public pages.
+- `deploy` uploads the built Agent Site (public page text, Markdown twins, discovery files) to Letter hosting (`preview-<id>.letteraq.com`, then `<slug>.agents.letter.dev` once claimed).
+- `/ask` and `/mcp` on the hosted site answer agent questions from those pages.
+
+Only public pages are sent; `noindex` pages and private routes (`/api`, `/auth`, `/dashboard`, `/admin`, `/login`, `/oauth`, `/invite`) are skipped. No personal data is read or stored. An unclaimed preview is deleted after 72 hours; a claimed site stays hosted until you delete it. Self-hosting (`deploy --target docker|node|worker|vercel`) sends nothing to Letter.
+
 ## Requirements
 
 - Node.js 20+ (runs `npx @letterstory/letter`)
