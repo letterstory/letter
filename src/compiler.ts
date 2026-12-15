@@ -509,8 +509,8 @@ export async function compileAgentSite(options: {
         siteUrl: config.siteUrl,
         maxPages: config.maxPages,
         fetchImpl: options.fetchImpl,
-      });
-      source = "crawl";
+      }).catch(() => []);
+      if (primaryDocs.length > 0) source = "crawl";
     }
     openApiTools = openApiResult.tools;
   } else {

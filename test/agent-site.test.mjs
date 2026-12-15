@@ -634,6 +634,15 @@ test("a repo with no public pages builds from the live site; offline or a placeh
       fetchImpl,
     });
     assert.equal(placeholder.manifest.source, "repo");
+
+    const down = await compileAgentSite({
+      config: resolveConfig({ name: "Acme", siteUrl: "https://acme.com", source: "repo" }),
+      rootDir: dir,
+      writeToDisk: false,
+      fetchImpl: async () => new Response("", { status: 404 }),
+    });
+    assert.equal(down.manifest.source, "repo");
+    assert.equal(down.manifest.pages.length, 0);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
