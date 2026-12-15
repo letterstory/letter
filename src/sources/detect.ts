@@ -48,7 +48,7 @@ const IGNORED_DIRS = new Set([
 ]);
 
 const NON_PUBLIC_APP_PATTERNS = [
-  /(?:^|[-_/])(cli|backend|server|api|worker|workers|admin|studio|desktop|cms|workbench|scheduler|container|e2e|storybook|test|tests|sdk|sdks|gateway|login|auth|pipeline|pipelines|migrations|monitor|functions|tools|scripts|agent-runner|embeddings|clustering|inference|collector|compliance|database|dev-tools|demo|demos|example|examples|sample|samples|playground)(?:$|[-_/])/i,
+  /(?:^|[-_/])(cli|backend|server|api|worker|workers|admin|internal|backoffice|staff|ops|studio|desktop|cms|workbench|scheduler|container|e2e|storybook|test|tests|sdk|sdks|gateway|login|auth|pipeline|pipelines|migrations|monitor|functions|tools|scripts|agent-runner|embeddings|clustering|inference|collector|compliance|database|dev-tools|demo|demos|example|examples|sample|samples|playground)(?:$|[-_/])/i,
 ];
 
 const PUBLIC_SITE_BOOST_PATTERNS = [
@@ -112,8 +112,10 @@ async function dirContainsMatchingFile(
   maxDepth = 4,
   depth = 0,
   skipTopLevelDirs?: Set<string>,
+  stopAtPackageJson = false,
 ): Promise<boolean> {
   if (depth > maxDepth) return false;
+  if (stopAtPackageJson && depth > 0 && (await isFile(path.join(dir, "package.json")))) return false;
   let entries;
   try {
     entries = await readdir(dir, { withFileTypes: true });
@@ -125,7 +127,9 @@ async function dirContainsMatchingFile(
     if (depth === 0 && skipTopLevelDirs?.has(entry.name.toLowerCase())) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (await dirContainsMatchingFile(full, pattern, maxDepth, depth + 1, skipTopLevelDirs)) return true;
+      if (await dirContainsMatchingFile(full, pattern, maxDepth, depth + 1, skipTopLevelDirs, stopAtPackageJson)) {
+        return true;
+      }
     } else if (pattern.test(entry.name)) {
       return true;
     }
@@ -220,10 +224,12 @@ async function inspectAppDir(rootDir: string, appAbsDir: string): Promise<Detect
   }
 
   // 3. Next.js App Router: app/ or src/app/ containing page.{tsx,jsx,mdx}
+  // Skip `app/` when it has its own package.json (it's a sub-app or nested workspace, not an App Router dir).
   const nextAppDirs: string[] = [];
   for (const appSub of ["app", "src/app"]) {
     const full = path.join(appAbsDir, appSub);
-    if ((await isDir(full)) && (await dirContainsMatchingFile(full, NEXT_APP_PAGE_RE, 4))) {
+    if (appSub === "app" && (await isFile(path.join(full, "package.json")))) continue;
+    if ((await isDir(full)) && (await dirContainsMatchingFile(full, NEXT_APP_PAGE_RE, 4, 0, undefined, true))) {
       nextAppDirs.push(joinRel(appSub));
     }
   }
@@ -261,9 +267,12 @@ async function inspectAppDir(rootDir: string, appAbsDir: string): Promise<Detect
     };
   }
 
-  // 5. Vite / React SPA: src/App.{tsx,jsx} (with vite.config.* or index.html or react dep)
+  // 5. Vite / React SPA: src/App.{tsx,jsx} or root App.{tsx,jsx} (with vite.config.* or index.html or react dep)
   const hasAppTsx =
-    (await isFile(path.join(appAbsDir, "src", "App.tsx"))) || (await isFile(path.join(appAbsDir, "src", "App.jsx")));
+    (await isFile(path.join(appAbsDir, "src", "App.tsx"))) ||
+    (await isFile(path.join(appAbsDir, "src", "App.jsx"))) ||
+    (await isFile(path.join(appAbsDir, "App.tsx"))) ||
+    (await isFile(path.join(appAbsDir, "App.jsx")));
   if (
     hasAppTsx &&
     (Boolean(deps.vite) ||
@@ -521,12 +530,44 @@ export async function detectRepoStructure(
     if (app) detectedApps.push(app);
   }
 
-  // Never auto-select internal/private apps (e.g. apps/admin, apps/api, demos/*) as the primary public site.
+  // Never auto-select internal/private apps (e.g. apps/admin, apps/internal, apps/api, demos/*) as the primary public site.
   const publicApps = detectedApps.filter((app) => !isNonPublicApp(app.appRoot));
   if (publicApps.length > 0) {
     publicApps.sort((a, b) => b.score - a.score || a.appRoot.localeCompare(b.appRoot));
     const primary = publicApps[0];
     return { primary, all: publicApps, contentDirs: primary.contentDirs };
+  }
+
+  // 2b. Fallback: scan arbitrary top-level subdirectories (e.g. `my-landing-page/`, `publicar/`, `app/web/`)
+  // when root, workspaces, and common subdirs yielded no public web app.
+  const extraSubdirApps: DetectedApp[] = [];
+  const topEntries = await readdir(absRoot, { withFileTypes: true }).catch(() => []);
+  const extraCandidates = new Set<string>();
+  for (const entry of topEntries) {
+    if (!entry.isDirectory() || IGNORED_DIRS.has(entry.name) || entry.name.startsWith(".")) continue;
+    if (entry.name === "docs" || entry.name === "content") continue;
+    if (isNonPublicSegment(entry.name)) continue;
+    const child = path.join(absRoot, entry.name);
+    if (!candidateAbsDirs.has(child)) extraCandidates.add(child);
+    if (entry.name === "app") {
+      const appChildren = await readdir(child, { withFileTypes: true }).catch(() => []);
+      for (const sub of appChildren) {
+        if (!sub.isDirectory() || IGNORED_DIRS.has(sub.name) || sub.name.startsWith(".")) continue;
+        if (isNonPublicSegment(sub.name)) continue;
+        const grandChild = path.join(child, sub.name);
+        if (!candidateAbsDirs.has(grandChild)) extraCandidates.add(grandChild);
+      }
+    }
+  }
+  for (const cand of [...extraCandidates].sort()) {
+    if (!isInsideRoot(cand, absRoot, realRoot)) continue;
+    const app = await inspectAppDir(absRoot, cand);
+    if (app && !isNonPublicApp(app.appRoot)) extraSubdirApps.push(app);
+  }
+  if (extraSubdirApps.length > 0) {
+    extraSubdirApps.sort((a, b) => b.score - a.score || a.appRoot.localeCompare(b.appRoot));
+    const primary = extraSubdirApps[0];
+    return { primary, all: extraSubdirApps, contentDirs: primary.contentDirs };
   }
 
   // 3. Fallback: pure docs/content repository (no web app found).

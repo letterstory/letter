@@ -1066,6 +1066,16 @@ export function extractNextJsxPage(source: string, options: ExtractJsxOptions = 
   const bodies = extractJsxBodiesFromModule(only ?? source);
   const renderedParts = bodies.map((b) => jsxFragmentToMarkdown(b, vars, options.resolveComponent, options.resolveValue)).filter(Boolean);
   let markdown = renderedParts.join("\n\n").trim();
+  if (!markdown && options.resolveComponent) {
+    // TanStack Router / file-route definitions: `createFileRoute("/")({ component: HomePage })`
+    const routeComp = /\bcreate(?:File|LazyFile)?Route\b[\s\S]{0,400}\bcomponent\s*:\s*([A-Z][A-Za-z0-9_$]*)/.exec(
+      only ?? source,
+    );
+    if (routeComp) {
+      const resolved = options.resolveComponent(routeComp[1]);
+      if (resolved && resolved !== ACTION_COMPONENT) markdown = resolved;
+    }
+  }
   // A component that renders a link or a button (a fragment around one counts) is an action, not content, when
   // what it wraps is a short label. A clickable card (a heading and a description inside a link) is content.
   const action = Boolean(

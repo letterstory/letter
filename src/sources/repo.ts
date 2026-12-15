@@ -117,6 +117,61 @@ interface TsconfigPaths {
   entries: Array<{ prefix: string; suffix: string; hasStar: boolean; targets: string[] }>;
 }
 
+function extractImportTargetStrings(value: unknown, out: string[]): void {
+  if (typeof value === "string") {
+    if (value.startsWith("./") || value.startsWith("../")) out.push(value);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) extractImportTargetStrings(item, out);
+    return;
+  }
+  if (value && typeof value === "object") {
+    const rec = value as Record<string, unknown>;
+    const keys = new Set(["svelte", "import", "browser", "default", ...Object.keys(rec)]);
+    for (const key of keys) {
+      if (key in rec) extractImportTargetStrings(rec[key], out);
+    }
+  }
+}
+
+function loadPackageImports(appRoot: string, cache: Map<string, TsconfigPaths | null>): TsconfigPaths | null {
+  const key = `pkg:${appRoot}`;
+  if (cache.has(key)) return cache.get(key) ?? null;
+  const pkgPath = path.join(appRoot, "package.json");
+  if (!existsSync(pkgPath)) {
+    cache.set(key, null);
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(pkgPath, "utf8")) as { imports?: Record<string, unknown> };
+    const imports = parsed.imports;
+    if (!imports || typeof imports !== "object") {
+      cache.set(key, null);
+      return null;
+    }
+    const entries: TsconfigPaths["entries"] = [];
+    for (const [pattern, rawTarget] of Object.entries(imports)) {
+      if (!pattern.startsWith("#")) continue;
+      const targets: string[] = [];
+      extractImportTargetStrings(rawTarget, targets);
+      const uniqueTargets = [...new Set(targets)];
+      if (uniqueTargets.length === 0) continue;
+      const starIdx = pattern.indexOf("*");
+      const hasStar = starIdx !== -1;
+      const prefix = hasStar ? pattern.slice(0, starIdx) : pattern;
+      const suffix = hasStar ? pattern.slice(starIdx + 1) : "";
+      entries.push({ prefix, suffix, hasStar, targets: uniqueTargets });
+    }
+    const result = entries.length > 0 ? { baseDir: appRoot, entries } : null;
+    cache.set(key, result);
+    return result;
+  } catch {
+    cache.set(key, null);
+    return null;
+  }
+}
+
 function loadTsconfigPaths(appRoot: string, cache: Map<string, TsconfigPaths | null>): TsconfigPaths | null {
   if (cache.has(appRoot)) return cache.get(appRoot) ?? null;
   const tsconfigPath = path.join(appRoot, "tsconfig.json");
@@ -191,6 +246,27 @@ function resolveLocalModuleFile(
           for (const target of entry.targets) {
             const resolvedTarget = target.includes("*") ? target.replace("*", matched) : target;
             candidates.push(path.resolve(tsPaths.baseDir, resolvedTarget));
+          }
+        }
+      }
+    }
+    if (specifier.startsWith("#")) {
+      const pkgImports = loadPackageImports(absAppRoot, tsconfigCache);
+      if (pkgImports) {
+        for (const entry of pkgImports.entries) {
+          const matches = entry.hasStar
+            ? specifier.length >= entry.prefix.length + entry.suffix.length &&
+              specifier.startsWith(entry.prefix) &&
+              specifier.endsWith(entry.suffix)
+            : specifier === entry.prefix;
+          if (matches) {
+            const matched = entry.hasStar
+              ? specifier.slice(entry.prefix.length, specifier.length - entry.suffix.length)
+              : "";
+            for (const target of entry.targets) {
+              const resolvedTarget = target.includes("*") ? target.replace("*", matched) : target;
+              candidates.push(path.resolve(pkgImports.baseDir, resolvedTarget));
+            }
           }
         }
       }
@@ -428,10 +504,19 @@ async function hasMatchingFile(dir: string, pattern: RegExp, maxDepth = 3, depth
   return false;
 }
 
+function hasViteAppEntry(absDir: string): boolean {
+  return (
+    existsSync(path.join(absDir, "src", "App.tsx")) ||
+    existsSync(path.join(absDir, "src", "App.jsx")) ||
+    existsSync(path.join(absDir, "App.tsx")) ||
+    existsSync(path.join(absDir, "App.jsx"))
+  );
+}
+
 async function classifyDir(relDir: string, absDir: string): Promise<DirKind> {
   const normalized = relDir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
   if (normalized === "" || normalized === ".") {
-    if (existsSync(path.join(absDir, "src", "App.tsx")) || existsSync(path.join(absDir, "src", "App.jsx"))) {
+    if (hasViteAppEntry(absDir)) {
       return "vite-spa";
     }
     return "static-html";
@@ -448,7 +533,7 @@ async function classifyDir(relDir: string, absDir: string): Promise<DirKind> {
     return "remix-routes";
   }
 
-  if (existsSync(path.join(absDir, "src", "App.tsx")) || existsSync(path.join(absDir, "src", "App.jsx"))) {
+  if (hasViteAppEntry(absDir)) {
     if (last !== "app" || !(await hasMatchingFile(absDir, /^page\.(tsx|jsx|mdx|ts|js)$/, 3))) {
       return "vite-spa";
     }
@@ -494,8 +579,18 @@ function deriveDirPrefix(relDir: string, kind: DirKind): string {
   return normalized;
 }
 
+const LOCALE_SEGMENT_RE = /^\[(locale|lang|language)\]$/i;
+
 function hasDynamicSegment(segments: string[]): boolean {
   return segments.some((seg) => /^\[.*\]$/.test(seg));
+}
+
+/** Strips a leading i18n locale param (`[locale]`, `[lang]`, `[language]`) when the rest of the route is static. */
+function stripLeadingLocaleSegment(routeSegments: string[]): string[] | null {
+  if (routeSegments.length === 0 || !LOCALE_SEGMENT_RE.test(routeSegments[0])) return null;
+  const rest = routeSegments.slice(1);
+  if (hasDynamicSegment(rest)) return null;
+  return rest;
 }
 
 /** A route with `[param]` segments: the pattern, the file that renders it, and any paths the repo lists for it. */
@@ -634,9 +729,13 @@ function filePathToRoute(relFromDir: string, dirPrefix: string, kind: DirKind, a
     const dirSegments = rawSegments.slice(0, -1);
     if (dirSegments.some((seg) => seg.startsWith("_") || INTERCEPTING_SEGMENT.test(seg))) return null;
     if (dirSegments.some((seg) => PRIVATE_ROUTE_GROUPS.has(seg.toLowerCase()))) return null;
-    if (!allowDynamic && hasDynamicSegment(dirSegments)) return null;
     // Route groups `(marketing)` and parallel-route slots `@modal` don't appear in the URL.
     const routeSegments = dirSegments.filter((seg) => !/^\([^)]+\)$/.test(seg) && !seg.startsWith("@"));
+    if (!allowDynamic && hasDynamicSegment(routeSegments)) {
+      const unlocalized = stripLeadingLocaleSegment(routeSegments);
+      if (!unlocalized) return null;
+      return unlocalized.length ? `/${unlocalized.join("/")}` : "/";
+    }
     return routeSegments.length ? `/${routeSegments.join("/")}` : "/";
   }
 
@@ -646,8 +745,12 @@ function filePathToRoute(relFromDir: string, dirPrefix: string, kind: DirKind, a
     const dirSegments = rawSegments.slice(0, -1);
     if (dirSegments.some((seg) => seg.startsWith("_"))) return null;
     if (dirSegments.some((seg) => PRIVATE_ROUTE_GROUPS.has(seg.toLowerCase()))) return null;
-    if (!allowDynamic && hasDynamicSegment(dirSegments)) return null;
     const routeSegments = dirSegments.filter((seg) => !/^\([^)]+\)$/.test(seg));
+    if (!allowDynamic && hasDynamicSegment(routeSegments)) {
+      const unlocalized = stripLeadingLocaleSegment(routeSegments);
+      if (!unlocalized) return null;
+      return unlocalized.length ? `/${unlocalized.join("/")}` : "/";
+    }
     return routeSegments.length ? `/${routeSegments.join("/")}` : "/";
   }
 
@@ -694,7 +797,12 @@ function filePathToRoute(relFromDir: string, dirPrefix: string, kind: DirKind, a
 
 async function walkFiles(dir: string, kind: DirKind, out: string[], depth = 0): Promise<void> {
   if (kind === "vite-spa") {
-    for (const candidate of [path.join(dir, "src", "App.tsx"), path.join(dir, "src", "App.jsx")]) {
+    for (const candidate of [
+      path.join(dir, "src", "App.tsx"),
+      path.join(dir, "src", "App.jsx"),
+      path.join(dir, "App.tsx"),
+      path.join(dir, "App.jsx"),
+    ]) {
       if (existsSync(candidate)) {
         out.push(candidate);
         break;
@@ -788,7 +896,12 @@ export async function extractRepoSources(options: {
     const dirPrefix = deriveDirPrefix(relDir, kind);
     const files: string[] = [];
     await walkFiles(absDir, kind, files);
-    files.sort();
+    // Process concrete non-localized routes before `[locale]`/`[lang]` routes so static pages win on collision.
+    files.sort((a, b) => {
+      const aLoc = /(?:^|[/\\])\[(locale|lang|language)\](?:[/\\]|$)/i.test(path.relative(absDir, a)) ? 1 : 0;
+      const bLoc = /(?:^|[/\\])\[(locale|lang|language)\](?:[/\\]|$)/i.test(path.relative(absDir, b)) ? 1 : 0;
+      return aLoc - bLoc || a.localeCompare(b);
+    });
 
     // For Vite SPAs, read index.html <title>/<meta description> as fallback metadata.
     let viteIndexMeta: { title?: string; description?: string; noindex?: boolean } = {};
