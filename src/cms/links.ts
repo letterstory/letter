@@ -1,4 +1,4 @@
-import { isSafePublicUrl } from "../sources/crawl.js";
+import { isSafePublicUrl } from "../net.js";
 
 /** Where on a page a visible link sits: the nearest landmark around it, else the page's body. */
 export const LINK_SPOTS = ["footer", "nav", "header", "body"] as const;

@@ -172,3 +172,13 @@ test("compileAgentSite emits sitemap.xml and handler serves it as application/xm
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("@letterstory/letter/cms stays browser-safe with zero node:* imports", async () => {
+  const cmsDir = path.resolve("dist/cms");
+  const files = ["index.js", "adapters.js", "detect.js", "links.js"];
+  for (const f of files) {
+    const src = await readFile(path.join(cmsDir, f), "utf8");
+    assert.doesNotMatch(src, /from ["']node:/, `${f} must not import node:*`);
+    assert.doesNotMatch(src, /sources\/crawl\.js/, `${f} must not pull in server-only sources/crawl.js`);
+  }
+});
