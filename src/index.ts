@@ -2,6 +2,8 @@ export {
   defineConfig,
   resolveConfig,
   defaultAgentHost,
+  AGENT_SITE_LABELS,
+  AGENT_SITE_LABEL,
   DEFAULT_PASSTHROUGH_PREFIXES,
   DEFAULT_EVIDENCE_URL,
   DEFAULT_VISITOR_SCRIPT_URL,
@@ -37,6 +39,7 @@ export {
 export { extractRepoSources, sha256, staticParamPaths, type DynamicRoute, type SourceDocument } from "./sources/repo.js";
 export {
   detectRepoStructure,
+  inferRepoSiteUrl,
   type DetectedApp,
   type DetectedFramework,
   type RepoStructureDetection,
@@ -98,10 +101,19 @@ export {
   isCmsBuilderId,
   getCmsBuilderName,
   listCmsBuilders,
+  agentSiteEntryPoints,
   buildWordPressPluginPhp,
   buildCodingAgentLinkPrompt,
   getCmsInstallGuide,
   formatCmsInstallGuide,
+  LINK_SPOTS,
+  linksToIndex,
+  linksTo,
+  showsDiscoveryLinkTo,
+  linkSpotOf,
+  showsLinkTo,
+  checkSiteLinks,
+  type AgentSiteEntryPoints,
   type SiteBuilderId,
   type SiteFrameworkId,
   type SitePlatformId,
@@ -111,6 +123,8 @@ export {
   type CmsBuilderId,
   type CmsInstallStep,
   type CmsInstallGuide,
+  type LinkSpot,
+  type SiteLinkCheckResult,
 } from "./cms/index.js";
 
 export {

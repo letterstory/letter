@@ -553,3 +553,78 @@ export async function detectRepoStructure(
     contentDirs: ["docs", "content", "src/content", "pages", "src/pages", "app", "src/app"],
   };
 }
+
+const PLACEHOLDER_HOSTS = new Set(["example.com", "www.example.com", "localhost", "127.0.0.1", "0.0.0.0"]);
+const NON_SITE_HOMEPAGE_HOSTS = new Set(["github.com", "gitlab.com", "bitbucket.org", "npmjs.com", "www.npmjs.com"]);
+
+function parsePublicOrigin(raw: string, rejectRepoHosts = false): string | null {
+  try {
+    const u = new URL(raw.trim());
+    if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+    const host = u.hostname.toLowerCase();
+    if (!host || !host.includes(".") || PLACEHOLDER_HOSTS.has(host) || host.endsWith(".local")) return null;
+    if (rejectRepoHosts && NON_SITE_HOMEPAGE_HOSTS.has(host)) return null;
+    return u.origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Best-effort inference of a repository's production site URL from framework/package metadata:
+ * Next.js `metadataBase` in layout, Astro `site` in `astro.config.*`, or `package.json` `homepage`.
+ * Skips placeholder hosts (`example.com`, `localhost`) and git-host URLs (`github.com`).
+ */
+export async function inferRepoSiteUrl(repoRoot: string, appRoot?: string): Promise<string | null> {
+  const absRoot = path.resolve(repoRoot);
+  const dirs = appRoot && appRoot !== "." ? [path.resolve(absRoot, appRoot), absRoot] : [absRoot];
+
+  for (const dir of dirs) {
+    for (const rel of [
+      "app/layout.tsx",
+      "app/layout.ts",
+      "app/layout.jsx",
+      "app/layout.js",
+      "src/app/layout.tsx",
+      "src/app/layout.ts",
+      "src/app/layout.jsx",
+      "src/app/layout.js",
+    ]) {
+      try {
+        const text = await readFile(path.join(dir, rel), "utf8");
+        const m = text.match(/metadataBase\s*:\s*new\s+URL\(\s*["'`](https?:\/\/[^"'`]+)["'`]\s*\)/);
+        if (m) {
+          const origin = parsePublicOrigin(m[1]);
+          if (origin) return origin;
+        }
+      } catch {
+        // file absent
+      }
+    }
+
+    for (const rel of ["astro.config.mjs", "astro.config.ts", "astro.config.js", "astro.config.cjs"]) {
+      try {
+        const text = await readFile(path.join(dir, rel), "utf8");
+        const m = text.match(/\bsite\s*:\s*["'`](https?:\/\/[^"'`]+)["'`]/);
+        if (m) {
+          const origin = parsePublicOrigin(m[1]);
+          if (origin) return origin;
+        }
+      } catch {
+        // file absent
+      }
+    }
+
+    try {
+      const pkg = JSON.parse(await readFile(path.join(dir, "package.json"), "utf8")) as { homepage?: unknown };
+      if (typeof pkg.homepage === "string") {
+        const origin = parsePublicOrigin(pkg.homepage, true);
+        if (origin) return origin;
+      }
+    } catch {
+      // file absent or invalid JSON
+    }
+  }
+
+  return null;
+}

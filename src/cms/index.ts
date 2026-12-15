@@ -18,11 +18,25 @@ export {
   isCmsBuilderId,
   getCmsBuilderName,
   listCmsBuilders,
+  agentSiteEntryPoints,
   buildWordPressPluginPhp,
   buildCodingAgentLinkPrompt,
   getCmsInstallGuide,
   formatCmsInstallGuide,
+  type AgentSiteEntryPoints,
   type CmsBuilderId,
   type CmsInstallStep,
   type CmsInstallGuide,
 } from "./adapters.js";
+
+export {
+  LINK_SPOTS,
+  linksToIndex,
+  linksTo,
+  showsDiscoveryLinkTo,
+  linkSpotOf,
+  showsLinkTo,
+  checkSiteLinks,
+  type LinkSpot,
+  type SiteLinkCheckResult,
+} from "./links.js";

@@ -54,7 +54,8 @@ test("compiles repo sources, detects stale curated overrides, and serves all pro
 
     const bundle = await compileAgentSite({ config, rootDir: dir, writeToDisk: true });
     assert.equal(bundle.drift.ok, true);
-    assert.equal(bundle.manifest.discovery.length, 7);
+    assert.equal(bundle.manifest.discovery.length, 8);
+    assert.ok(bundle.manifest.discovery.includes("sitemap.xml"));
 
     const store = createJsonlEventStore();
     const handler = createAgentSiteHandler({
