@@ -78,10 +78,18 @@ function parseAttributes(raw: string): Record<string, string> {
   return attribs;
 }
 
+/**
+ * React's streamed HTML sends late content inside `<div hidden id="S:0">` and a script (`$RC("B:0","S:0")`) moves it
+ * into the page straight away, so a visitor sees it: openecommerce.ai's whole footer, 2026-12-15.
+ */
+function streamedSegment(name: string, attribs: Record<string, string>): boolean {
+  return name === "div" && /^S:\d+$/.test(attribs.id ?? "");
+}
+
 function hides(name: string, attribs: Record<string, string>): boolean {
   return (
     UNSEEN_TAGS.has(name) ||
-    "hidden" in attribs ||
+    ("hidden" in attribs && !streamedSegment(name, attribs)) ||
     attribs["aria-hidden"] === "true" ||
     /(display\s*:\s*none|visibility\s*:\s*hidden)/i.test(attribs.style ?? "")
   );
