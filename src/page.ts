@@ -400,6 +400,18 @@ const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&":
 const http = (u) => { try { const x = new URL(u, location.href); return x.protocol === "https:" || x.protocol === "http:" ? x.href : ""; } catch (e) { return ""; } };
 const short = (t) => String(t || "").replace(/\s+[·|–—-]\s+[^·|–—-]*$/, "").trim() || String(t || "");
 const origin = /^https?:$/.test(location.protocol) ? location.origin : "https://" + D.agentHost;
+// One request per question or file, read by the page and by the Bot view alike.
+const raw = new Map();
+function fetchRaw(key, url, init) {
+  if (!raw.has(key)) {
+    raw.set(key, fetch(url, init).then(async (res) => ({ ok: res.ok, status: res.status, type: String((res.headers && res.headers.get("content-type")) || "").split(";")[0].trim(), text: await res.text() })));
+    raw.get(key).then((r) => { if (!r.ok) raw.delete(key); }, () => raw.delete(key));
+  }
+  return raw.get(key);
+}
+const askInit = (q) => ({ method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ question: q, query: { text: q } }) });
+const mdInit = { headers: { accept: "text/markdown" } };
+let view = "human", asked = null, last = "", syncBot = () => {}, afterLoad = () => {};
 
 function render(q, r) {
   const text = r && typeof r.text === "string" && r.text.trim() ? r.text.trim() : "";
@@ -443,13 +455,14 @@ function normalize(j) {
 }
 let pending = 0;
 async function ask(q) {
+  asked = q; last = "ask"; syncBot(true);
+  const n = ++pending;
   const ex = D.examples.find((e) => e.question === q);
   if (ex) return render(q, ex.answer);
-  const n = ++pending;
   $("out").innerHTML = '<div class="ans"><div><p class="q">' + esc(q) + '</p><p class="meta">Reading ' + esc(D.host) + "…</p></div></div>";
   try {
-    const res = await fetch("/ask", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ question: q, query: { text: q } }) });
-    const j = normalize(await res.json());
+    const res = await fetchRaw("ask:" + q, "/ask", askInit(q));
+    let j = null; try { j = normalize(JSON.parse(res.text)); } catch (e) {}
     if (n !== pending) return;
     if (!res.ok || !j) return fail(q);
     render(q, j);
@@ -480,27 +493,38 @@ $("copy").addEventListener("click", async () => {
 });
 
 // Side panel: a page's Markdown, fetched from its .md twin.
-let opened = null;
+let opened = null, modal = false, keep = 0;
+// Modal for a person; beside the Bot view (Cyborg, Bot) it opens without a backdrop so the switch stays usable.
+function showPanel() {
+  const m = view === "human";
+  if ($("dlg").open && modal === m) return;
+  if ($("dlg").open) { keep++; $("dlg").close(); }
+  modal = m;
+  if (m) $("dlg").showModal(); else { $("dlg").show(); if (view === "cyborg") $("dX").focus(); }
+}
 async function openPage(p, push) {
-  opened = p;
+  opened = p; last = "page";
   $("dT").textContent = short(p.t);
   const u = http(p.u); $("dU").href = u || "#"; $("dU").hidden = !u;
   $("dB").textContent = "Loading…";
-  if (!$("dlg").open) $("dlg").showModal();
-  if (push && /^https?:$/.test(location.protocol) && location.pathname !== p.r) { try { history.pushState({ r: p.r }, "", p.r + location.hash); } catch (e) {} }
+  showPanel();
+  if (push && /^https?:$/.test(location.protocol) && location.pathname !== p.r) { try { history.pushState({ r: p.r }, "", p.r + location.search + location.hash); } catch (e) {} }
+  syncBot();
   try {
-    const res = await fetch(p.md, { headers: { accept: "text/markdown" } });
-    const text = await res.text();
-    if (opened === p) $("dB").textContent = res.ok ? text : "This page couldn't be loaded.";
+    const res = await fetchRaw(p.md, p.md, mdInit);
+    if (opened === p) $("dB").textContent = res.ok ? res.text : "This page couldn't be loaded.";
   } catch (e) { if (opened === p) $("dB").textContent = "This page couldn't be loaded."; }
 }
 let fromHistory = false;
 function closePage() { if ($("dlg").open) $("dlg").close(); }
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("dlg").open && !modal && !(e.target && e.target.tagName === "INPUT")) closePage(); });
 $("dlg").addEventListener("close", () => {
+  if (keep) { keep--; return; }
   opened = null;
+  syncBot();
   // Closing by Back already moved the URL; closing by hand returns it to /.
   if (fromHistory) { fromHistory = false; return; }
-  if (/^https?:$/.test(location.protocol) && location.pathname !== "/") { try { history.pushState({}, "", "/" + location.hash); } catch (e) {} }
+  if (/^https?:$/.test(location.protocol) && location.pathname !== "/") { try { history.pushState({}, "", "/" + location.search + location.hash); } catch (e) {} }
 });
 $("pages").addEventListener("click", (e) => { const b = e.target.closest(".pg"); if (b) openPage(D.pages[+b.dataset.i], true); });
 $("dX").addEventListener("click", closePage);
@@ -514,6 +538,79 @@ function fromPath() {
   else if ($("dlg").open) { fromHistory = true; closePage(); }
 }
 window.addEventListener("popstate", fromPath);
+
+// Human · Cyborg · Bot: the page, what an agent fetches for what is on screen, or both. Added here, so the HTML an
+// agent reads has none of it. The view is ?view=, never the hash (the claim token) or storage.
+(function () {
+  const VIEWS = ["human", "cyborg", "bot"];
+  const st = document.createElement("style");
+  st.textContent = 'header .wrap{flex-wrap:wrap}.view{display:flex;border:1px solid var(--line);border-radius:999px;padding:2px;font-size:13px;flex:none}.view label{position:relative;border-radius:999px;padding:4px 11px;min-height:30px;display:flex;align-items:center;cursor:pointer;color:var(--mute)}.view input{position:absolute;opacity:0;width:1px;height:1px;margin:0}.view label:has(:checked){background:var(--btn);color:var(--btn-ink)}.view label:has(:focus-visible){outline:2px solid var(--acc);outline-offset:1px}@media(prefers-reduced-motion:no-preference){.view label{transition:background-color .15s,color .15s}}@media(max-width:640px){.view{order:3;flex:1 0 100%}.view label{flex:1;justify-content:center;min-height:36px}}#bot{display:none;background:var(--soft);font:13px/1.6 var(--mono)}#bot .req{margin:0;padding:10px 16px;border-bottom:1px solid var(--line);color:var(--mute);position:sticky;top:0;background:var(--soft);overflow-wrap:anywhere;white-space:pre-wrap}#bot .req b{color:var(--ink);font-weight:400}#bot pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:14px 16px 40px;font-size:13px;line-height:1.6}#bot pre a{color:var(--acc)}[data-view=bot] #human{display:none}[data-view] .claim{position:static}[data-view=bot] #bot{display:block;min-height:calc(100vh - var(--hh,0px))}[data-view=bot] #bot .req{top:var(--hh,0)}[data-view=bot] #bot>*{max-width:1180px;margin-inline:auto;padding-inline:max(16px,4vw)}[data-view=bot] dialog{display:none}[data-view=cyborg] #bot{display:block;position:sticky;bottom:0;height:45vh;overflow:auto;border-top:1px solid var(--line)}[data-view=cyborg] dialog{position:fixed;inset:var(--hh,0) auto 45vh 0;margin:0;width:100%;height:auto;overflow:auto;z-index:4}@media(min-width:761px){[data-view=cyborg] header,[data-view=bot] header{position:sticky;top:0;z-index:6;background:var(--bg)}[data-view=cyborg] .split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}[data-view=cyborg] #bot{top:var(--hh,0);height:calc(100vh - var(--hh,0px));border-top:0;border-left:1px solid var(--line)}[data-view=cyborg] dialog{bottom:0;width:50%}}';
+  document.head.append(st);
+  const want = new URLSearchParams(location.search).get("view");
+  view = VIEWS.indexOf(want) > 0 ? want : "human";
+  const sw = document.createElement("div");
+  sw.className = "view"; sw.setAttribute("role", "radiogroup"); sw.setAttribute("aria-label", "View");
+  sw.innerHTML = VIEWS.map((v) => '<label><input type="radio" name="view" value="' + v + '"' + (v === view ? " checked" : "") + ">" + v[0].toUpperCase() + v.slice(1) + "</label>").join("");
+  document.querySelector("header .tag").after(sw);
+  const split = document.createElement("div"), human = document.createElement("div"), bot = document.createElement("aside");
+  split.className = "split"; human.id = "human"; bot.id = "bot"; bot.setAttribute("aria-label", "Bot");
+  bot.innerHTML = '<p class="req" id="botReq"></p><pre id="botBody"></pre>';
+  const main = document.querySelector("main");
+  main.before(split); human.append(main, document.querySelector("footer")); split.append(human, bot);
+  let shown = "";
+  // Page URLs in what the agent read open that page, so a visitor can move around the Bot view too.
+  const mdLink = (u) => { let x; try { x = new URL(u, location.href); } catch (e) { return -1; } if (x.host !== location.host && x.host !== D.agentHost) return -1; return D.pages.findIndex((p) => p.md === x.pathname); };
+  const linkify = (t) => esc(t).replace(/https?:\/\/[^\s<>"'()\[\]&]+/g, (m) => { const i = mdLink(m.replace(/&amp;/g, "&")); return i < 0 ? m : '<a href="' + esc(D.pages[i].md) + '" data-i="' + i + '">' + m + "</a>"; });
+  syncBot = async (again) => {
+    if (view === "human") { shown = ""; return; }
+    const t = opened && (last === "page" || asked == null) ? ["GET", opened.md, opened.md, mdInit] : asked != null ? ["POST", "/ask", "ask:" + asked, askInit(asked)] : ["GET", "/llms.txt", "/llms.txt", undefined];
+    const key = t[2];
+    if (key === shown && !again) return;
+    shown = key;
+    const line = "<b>" + t[0] + " " + esc(t[1]) + "</b>" + (t[0] === "POST" ? "\n" + esc(t[3].body) : "");
+    $("botReq").innerHTML = line; $("botBody").textContent = "";
+    try {
+      const r = await fetchRaw(key, key === "/llms.txt" ? "/llms.txt" : t[1], t[3]);
+      if (shown !== key) return;
+      let text = r.text;
+      if (/json/.test(r.type)) { try { text = JSON.stringify(JSON.parse(text), null, 2); } catch (e) {} }
+      $("botReq").innerHTML = line.replace("</b>", () => "</b>  " + esc(r.type || "") + (r.ok ? "" : "  " + r.status));
+      $("botBody").innerHTML = linkify(text);
+    } catch (e) { if (shown === key) $("botBody").textContent = "Couldn't reach this site."; }
+  };
+  $("botBody").addEventListener("click", (e) => { const a = e.target.closest && e.target.closest("a[data-i]"); if (a) { e.preventDefault(); openPage(D.pages[+a.dataset.i], true); } });
+  // Where the header ends, so the panel and the Bot view sit under it and the switch stays in reach.
+  const header = document.querySelector("header");
+  const place = () => { if (view !== "human") document.body.style.setProperty("--hh", Math.max(0, Math.round(header.getBoundingClientRect().bottom)) + "px"); };
+  window.addEventListener("scroll", place, { passive: true });
+  window.addEventListener("resize", place);
+  function setView(v, quiet) {
+    view = v;
+    if (v === "human") document.body.removeAttribute("data-view"); else document.body.setAttribute("data-view", v);
+    place();
+    if ($("dlg").open) showPanel();
+    if (!quiet) syncBot();
+  }
+  // Back and Forward carry the view their entry was made with.
+  window.addEventListener("popstate", () => {
+    const v = new URLSearchParams(location.search).get("view");
+    const w = VIEWS.indexOf(v) > 0 ? v : "human";
+    if (w === view) return;
+    sw.querySelector('input[value="' + w + '"]').checked = true;
+    setView(w);
+  });
+  // After the claim banner and a deep link's panel, which change where the header ends and what is on screen.
+  afterLoad = () => { place(); syncBot(); };
+  sw.addEventListener("change", (e) => {
+    const v = e.target.value;
+    if (VIEWS.indexOf(v) < 0) return;
+    setView(v);
+    const u = new URL(location.href);
+    if (v === "human") u.searchParams.delete("view"); else u.searchParams.set("view", v);
+    try { history.replaceState(history.state, "", u.pathname + u.search + u.hash); } catch (e) {}
+  });
+  setView(view, true);
+})();
 fromPath();
 
 // Claim banner: only on a claimable page, and only while the URL hash carries the claim token, so the token is never in the page or in storage.
@@ -539,4 +636,5 @@ fromPath();
   };
   tick(); setInterval(tick, 1000);
 })();
+afterLoad();
 }`;

@@ -342,10 +342,11 @@ test("page: keeps the WebMCP ask tool and the visitor script, and never carries 
   assert.match(html, /location\.hash/);
 });
 
-test("page: a page's route opens its panel, fed by the .md twin", () => {
-  const html = pageWith();
-  assert.match(html, /location\.pathname/);
-  assert.match(html, /fetch\(p\.md/);
+test("page: a page's route opens its panel, fed by the .md twin", async () => {
+  const page = await runPage(pageWith(), { pathname: "/about", respond: agentReplies });
+  assert.equal(page.el("dlg").modal, true);
+  assert.equal(page.el("dB").textContent, "# About\n\nAcme makes widgets.");
+  assert.deepEqual(page.fetches.map((f) => [f.url, f.init.headers.accept]), [["/about.md", "text/markdown"]]);
 });
 
 test("compile writes brand.json and themes index.html, with brand: from the config winning", async () => {
@@ -457,41 +458,166 @@ test("page: an owned site (claimable: false) has no claim banner", () => {
   assert.match(pageWith(), /<div class="claim" id="claim"/);
 });
 
-/** Runs the page's script against a stub DOM and a stubbed fetch, and returns the answer area after `q` is asked. */
-async function askOnPage(html, q, reply) {
+/** A stub of just the DOM the page's script uses. Elements are made on first lookup by id. */
+function stubDom() {
   const els = new Map();
   const handlers = {};
-  const el = (id) => {
-    if (!els.has(id))
-      els.set(id, { id, innerHTML: "", textContent: "", value: "", hidden: false, open: false, dataset: {}, href: "", showModal() {}, close() {}, addEventListener: (t, fn) => (handlers[`${id}:${t}`] = fn) });
-    return els.get(id);
+  const node = (id = "") => {
+    const n = {
+      id, innerHTML: "", textContent: "", value: "", hidden: false, open: false, modal: false, dataset: {}, attrs: {}, href: "", className: "", children: [], parent: null,
+      showModal() { n.open = true; n.modal = true; }, show() { n.open = true; n.modal = false; }, close() { if (!n.open) return; n.open = false; n.modal = false; queueMicrotask(() => handlers[`${n.id}:close`]?.()); }, focus() {}, querySelector: () => ({}),
+      setAttribute(k, v) { n.attrs[k] = String(v); }, removeAttribute(k) { delete n.attrs[k]; }, getAttribute: (k) => n.attrs[k], style: { setProperty() {} }, getBoundingClientRect: () => ({ bottom: 70 }),
+      addEventListener: (t, fn) => (handlers[`${n.id || n.className}:${t}`] = fn),
+      after(x) { n.next = x; }, before(x) { x.parent = n.parent; }, append(...xs) { for (const x of xs) { x.parent = n; n.children.push(x); if (x.id) els.set(x.id, x); } },
+    };
+    return n;
   };
-  el("data").textContent = html.match(/<script type="application\/json" id="data">([\s\S]*?)<\/script>/)[1];
+  const el = (id) => { if (!els.has(id)) els.set(id, node(id)); return els.get(id); };
+  const tags = { "header .tag": node(), header: node(), main: node(), footer: node() };
+  const body = node("body");
+  const document = {
+    body,
+    head: node(),
+    getElementById: (id) => (id === "claim" ? null : el(id)),
+    querySelector: (sel) => tags[sel],
+    createElement: () => node(),
+    addEventListener: (t, fn) => (handlers[`document:${t}`] = fn),
+  };
+  return { el, handlers, document, body, tags };
+}
+
+/** Runs the page's script in a VM against a stub DOM, with `fetch` answered by `respond(url, init)`. */
+async function runPage(html, { search = "", pathname = "/", respond = () => ({ body: "", type: "text/plain" }) } = {}) {
+  const dom = stubDom();
+  dom.el("data").textContent = html.match(/<script type="application\/json" id="data">([\s\S]*?)<\/script>/)[1];
   const script = html.match(/<script>\n(\{[\s\S]*?\n\})\n<\/script>/)[1];
-  let sent = null;
+  const fetches = [];
+  const urls = [];
+  const location = { protocol: "https:", origin: "https://letter.acme.com", host: "letter.acme.com", hostname: "letter.acme.com", pathname, search, hash: "#claim=abc", get href() { return "https://letter.acme.com" + this.pathname + this.search + this.hash; } };
   const sandbox = {
-    document: { getElementById: (id) => (id === "claim" ? null : el(id)) },
-    location: { protocol: "https:", origin: "https://letter.acme.com", pathname: "/", hash: "", href: "https://letter.acme.com/", hostname: "letter.acme.com" },
-    history: { pushState() {} },
+    document: dom.document,
+    location,
+    history: { state: null, pushState: (s, t, u) => urls.push(["push", u]), replaceState: (s, t, u) => urls.push(["replace", u]) },
     window: { addEventListener() {} },
     navigator: {},
     URL,
     URLSearchParams,
     setTimeout,
     setInterval,
+    queueMicrotask,
     fetch: async (url, init) => {
-      sent = JSON.parse(init.body);
-      return { ok: true, json: async () => reply };
+      fetches.push({ url, init });
+      const r = await respond(url, init);
+      return { ok: (r.status ?? 200) < 400, status: r.status ?? 200, headers: { get: () => r.type }, text: async () => r.body };
     },
   };
   const vm = await import("node:vm");
   vm.runInNewContext(script, sandbox);
-  el("q").value = q;
-  handlers["askForm:submit"]({ preventDefault() {} });
-  await new Promise((r) => setTimeout(r, 0));
-  await new Promise((r) => setTimeout(r, 0));
-  return { out: el("out").innerHTML, sent };
+  const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); };
+  await settle();
+  return { ...dom, fetches, urls, settle, location };
 }
+
+/** Runs the page's script against a stub DOM and a stubbed fetch, and returns the answer area after `q` is asked. */
+async function askOnPage(html, q, reply) {
+  let sent = null;
+  const page = await runPage(html, { respond: (url, init) => ((sent = JSON.parse(init.body)), { body: JSON.stringify(reply), type: "application/json" }) });
+  page.el("q").value = q;
+  page.handlers["askForm:submit"]({ preventDefault() {} });
+  await page.settle();
+  return { out: page.el("out").innerHTML, sent };
+}
+
+const llms = "# Acme\n\n- [About](https://letter.acme.com/about.md)\n- [Docs](https://acme.com/docs)\n";
+const agentReplies = (url, init) =>
+  url === "/llms.txt" ? { body: llms, type: "text/plain; charset=utf-8" }
+  : url === "/about.md" ? { body: "# About\n\nAcme makes widgets.", type: "text/markdown; charset=utf-8" }
+  : url === "/ask" ? { body: JSON.stringify({ outcome: "answered", answer: "Ten dollars [1].", citations: [{ n: 1, title: "Pricing", url: "https://acme.com/pricing", quote: "$10" }], q: JSON.parse(init.body).question }), type: "application/json" }
+  : { body: "nope", type: "text/plain", status: 404 };
+const pick = (page, v) => page.handlers["view:change"]({ target: { value: v } });
+
+test("view switch: the HTML an agent reads has none of it, and Human fetches nothing extra", async () => {
+  const html = pageWith();
+  const outside = html.replace(/<script[\s\S]*?<\/script>/g, "");
+  assert.doesNotMatch(outside, /Cyborg|radiogroup|id="bot"|#bot|\.view\{|data-view/);
+  const page = await runPage(html, { respond: agentReplies });
+  assert.equal(page.body.attrs["data-view"], undefined);
+  assert.deepEqual(page.fetches, []);
+  assert.deepEqual(page.urls, []);
+});
+
+test("view switch: a radio group with Human checked, or the view the URL names", async () => {
+  for (const [search, want] of [["", "human"], ["?view=bot", "bot"], ["?view=cyborg", "cyborg"], ["?view=robot", "human"], ["?view=human", "human"]]) {
+    const page = await runPage(pageWith(), { search, respond: agentReplies });
+    assert.equal(page.body.attrs["data-view"], want === "human" ? undefined : want, search);
+  }
+  const sw = (await runPage(pageWith(), { search: "?view=cyborg", respond: agentReplies })).tags["header .tag"].next;
+  assert.equal(sw.attrs.role, "radiogroup");
+  assert.equal(sw.attrs["aria-label"], "View");
+  assert.deepEqual([...sw.innerHTML.matchAll(/<label><input type="radio" name="view" value="(\w+)"( checked)?>(\w+)<\/label>/g)].map((m) => [m[1], Boolean(m[2]), m[3]]), [
+    ["human", false, "Human"],
+    ["cyborg", true, "Cyborg"],
+    ["bot", false, "Bot"],
+  ]);
+});
+
+test("view switch: Bot shows llms.txt, a page's .md twin and the raw /ask reply, each fetched from the site", async () => {
+  const page = await runPage(pageWith({ examples: [] }), { search: "?view=bot", respond: agentReplies });
+  assert.match(page.el("botReq").innerHTML, /<b>GET \/llms\.txt<\/b>  text\/plain/);
+  assert.match(page.el("botBody").innerHTML, /^# Acme/);
+  // A page URL in what the agent read opens that page.
+  assert.match(page.el("botBody").innerHTML, /<a href="\/about\.md" data-i="0">https:\/\/letter\.acme\.com\/about\.md<\/a>/);
+  assert.doesNotMatch(page.el("botBody").innerHTML, /href="https:\/\/acme\.com\/docs"/);
+  page.handlers["botBody:click"]({ preventDefault() {}, target: { closest: () => ({ dataset: { i: "0" } }) } });
+  await page.settle();
+  assert.match(page.el("botReq").innerHTML, /<b>GET \/about\.md<\/b>  text\/markdown/);
+  assert.equal(page.el("botBody").innerHTML, "# About\n\nAcme makes widgets.");
+  assert.equal(page.el("dB").textContent, "# About\n\nAcme makes widgets.");
+  assert.equal(page.el("dlg").modal, false);
+  assert.deepEqual(page.urls.at(-1), ["push", "/about?view=bot#claim=abc"]);
+  // Escape closes the panel and the Bot view returns home.
+  page.handlers["document:keydown"]({ key: "Escape" });
+  await page.settle();
+  assert.match(page.el("botReq").innerHTML, /GET \/llms\.txt/);
+  // Asking: one POST, shown raw (indented) in Bot.
+  page.el("q").value = "How much?";
+  page.handlers["askForm:submit"]({ preventDefault() {} });
+  await page.settle();
+  assert.match(page.el("botReq").innerHTML, /<b>POST \/ask<\/b>  application\/json\n\{&quot;question&quot;:&quot;How much\?&quot;/);
+  assert.match(page.el("botBody").innerHTML, /^\{\n  &quot;outcome&quot;: &quot;answered&quot;,/);
+  assert.match(page.el("out").innerHTML, /Ten dollars <sup>1<\/sup>/);
+  assert.equal(page.fetches.filter((f) => f.url === "/ask").length, 1);
+  assert.equal(page.fetches.filter((f) => f.url === "/llms.txt").length, 1);
+});
+
+test("view switch: an example question asked in Cyborg is a real /ask, never the copy in the page", async () => {
+  const page = await runPage(pageWith(), { search: "?view=cyborg", respond: agentReplies });
+  page.handlers["chips:click"]({ target: { closest: () => ({ dataset: { i: "0" } }) } });
+  await page.settle();
+  const ask = page.fetches.find((f) => f.url === "/ask");
+  assert.ok(ask);
+  assert.match(page.el("botBody").innerHTML, /Ten dollars/);
+  assert.match(page.el("out").innerHTML, /Quote &lt;\/script&gt;/);
+});
+
+test("view switch: choosing a view keeps the path and hash, and Human drops ?view", async () => {
+  const page = await runPage(pageWith(), { pathname: "/about", respond: agentReplies });
+  assert.equal(page.el("dlg").modal, true);
+  pick(page, "cyborg");
+  await page.settle();
+  assert.deepEqual(page.urls.at(-1), ["replace", "/about?view=cyborg#claim=abc"]);
+  assert.equal(page.body.attrs["data-view"], "cyborg");
+  // The panel reopens without a backdrop beside the Bot view, and stays open.
+  assert.equal(page.el("dlg").open, true);
+  assert.equal(page.el("dlg").modal, false);
+  assert.match(page.el("botReq").innerHTML, /GET \/about\.md/);
+  page.location.search = "?view=cyborg";
+  pick(page, "human");
+  await page.settle();
+  assert.deepEqual(page.urls.at(-1), ["replace", "/about#claim=abc"]);
+  assert.equal(page.el("dlg").modal, true);
+  assert.equal(page.fetches.filter((f) => f.url === "/about.md").length, 1);
+});
 
 test("page: Ask shows the app's written answer with its numbered sources", async () => {
   const html = pageWith({ examples: [] });
@@ -600,4 +726,33 @@ test("buildPageBundle: twins, passages and the page from pages a host holds, lea
     ["/agents", "/agents/index.md"],
   ]);
   assert.equal(data.examples[0].answer.text, "Yes.");
+});
+
+test("view switch: Bot follows the last thing done, and a failed fetch is tried again", async () => {
+  let fail = true;
+  const page = await runPage(pageWith({ examples: [] }), {
+    search: "?view=cyborg",
+    respond: (url, init) => (url === "/ask" && fail ? { body: "busy", type: "text/plain", status: 503 } : agentReplies(url, init)),
+  });
+  page.handlers["pages:click"]({ target: { closest: () => ({ dataset: { i: "0" } }) } });
+  await page.settle();
+  assert.match(page.el("botReq").innerHTML, /GET \/about\.md/);
+  // Asking with the panel open: Bot shows the answer, not the page.
+  page.el("q").value = "How much?";
+  page.handlers["askForm:submit"]({ preventDefault() {} });
+  await page.settle();
+  assert.match(page.el("botReq").innerHTML, /POST \/ask<\/b>  text\/plain  503/);
+  assert.match(page.el("out").innerHTML, /Couldn't reach this site/);
+  fail = false;
+  page.handlers["askForm:submit"]({ preventDefault() {} });
+  await page.settle();
+  assert.equal(page.fetches.filter((f) => f.url === "/ask").length, 2);
+  assert.match(page.el("botReq").innerHTML, /POST \/ask<\/b>  application\/json/);
+  assert.match(page.el("out").innerHTML, /Ten dollars/);
+});
+
+test("view switch: a deep link in Bot fetches only that page's twin", async () => {
+  const page = await runPage(pageWith(), { pathname: "/about", search: "?view=bot", respond: agentReplies });
+  assert.deepEqual(page.fetches.map((f) => f.url), ["/about.md"]);
+  assert.match(page.el("botReq").innerHTML, /GET \/about\.md/);
 });
