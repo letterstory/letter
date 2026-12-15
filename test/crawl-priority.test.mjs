@@ -37,6 +37,19 @@ test("a homepage that redirects to its own subdomain is crawled there; other hos
   await assert.rejects(crawlPublicSite({ siteUrl: "https://evil.com", maxPages: 5, fetchImpl }), /cross-host redirect/);
 });
 
+test("a noindex page isn't crawled into the site, but its links are followed", async () => {
+  const page = (title, head = "") => `<!doctype html><html><head><title>${title}</title>${head}</head><body><main><h1>${title}</h1><p>Text for this page, long enough to keep.</p><a href="/pricing">Pricing</a><a href="/app">App</a></main></body></html>`;
+  const fetchImpl = async (url) => {
+    const u = new URL(url);
+    if (u.pathname === "/sitemap.xml") return new Response("", { status: 404 });
+    if (u.pathname === "/") return new Response(page("Home", '<meta name="robots" content="noindex, follow">'), { status: 200, headers: { "content-type": "text/html" } });
+    if (u.pathname === "/app") return new Response(page("App"), { status: 200, headers: { "content-type": "text/html", "x-robots-tag": "noindex" } });
+    return new Response(page(u.pathname), { status: 200, headers: { "content-type": "text/html" } });
+  };
+  const docs = await crawlPublicSite({ siteUrl: "https://acme.com", maxPages: 5, fetchImpl });
+  assert.deepEqual(docs.map((d) => d.route), ["/pricing"]);
+});
+
 test("mock product surfaces and aria-hidden decoration are chrome", () => {
   assert.equal(isChromeElement("div", ' class="agent-app_chatPane__BXR_C" aria-label="Conversation"'), true);
   assert.equal(isChromeElement("div", ' class="hero-mockup"'), true);

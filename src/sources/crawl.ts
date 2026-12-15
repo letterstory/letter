@@ -332,6 +332,13 @@ function isWwwTwin(a: string, b: string): boolean {
   return x === `www.${y}` || y === `www.${x}`;
 }
 
+/** The page asks not to be indexed (`X-Robots-Tag` or `<meta name="robots">`). */
+function isNoindex(res: Response, raw: string): boolean {
+  if (/noindex/i.test(res.headers.get("x-robots-tag") ?? "")) return true;
+  const robots = raw.match(/<meta\b[^>]*\bname=["']robots["'][^>]*>/i)?.[0];
+  return Boolean(robots && /noindex/i.test(robots));
+}
+
 /** `shop.acme.com` under `acme.com` (or `www.acme.com`): a host the same owner controls. */
 function isSubdomainOf(host: string, parent: string): boolean {
   return host.toLowerCase().endsWith(`.${parent.toLowerCase().replace(/^www\./, "")}`);
@@ -473,18 +480,20 @@ export async function crawlPublicSite(options: {
     const route = requestUrl.pathname === "/" ? "/" : requestUrl.pathname.replace(/\/+$/, "");
     if (seenRoutes.has(route)) continue;
     seenRoutes.add(route);
-    const title = extractHtmlTitle(raw, route === "/" ? originUrl.hostname : route);
-    const markdown = contentType.includes("text/markdown") ? raw.trim() : htmlPageToMarkdown(raw, title);
-
-    docs.push({
-      route,
-      title,
-      markdown,
-      canonicalUrl: finalUrl,
-      sourceRef: finalUrl,
-      sourceHash: sha256(raw),
-      owner: "generated",
-    });
+    // A noindex page isn't published, but its links are still followed.
+    if (!isNoindex(res, raw)) {
+      const title = extractHtmlTitle(raw, route === "/" ? originUrl.hostname : route);
+      const markdown = contentType.includes("text/markdown") ? raw.trim() : htmlPageToMarkdown(raw, title);
+      docs.push({
+        route,
+        title,
+        markdown,
+        canonicalUrl: finalUrl,
+        sourceRef: finalUrl,
+        sourceHash: sha256(raw),
+        owner: "generated",
+      });
+    }
 
     if (contentType.includes("text/html")) {
       for (const link of extractInternalLinks(raw, resolvedUrl)) {
@@ -559,10 +568,8 @@ export async function crawlDynamicRoutes(options: {
     try {
       const { res, finalUrl } = await fetchPublicWithSafeRedirects(url, originUrl.hostname, fetchFn);
       if (!res.ok || !(res.headers.get("content-type") ?? "").includes("text/html")) continue;
-      if (/noindex/i.test(res.headers.get("x-robots-tag") ?? "")) continue;
       const raw = await res.text();
-      const robots = raw.match(/<meta\b[^>]*\bname=["']robots["'][^>]*>/i)?.[0];
-      if (robots && /noindex/i.test(robots)) continue;
+      if (isNoindex(res, raw)) continue;
       const route = routeOf(url);
       if (docs.some((d) => d.route === route)) continue;
       const title = extractHtmlTitle(raw, route);
