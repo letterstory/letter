@@ -66,6 +66,11 @@ jobs:
           pathspecs=(package.json package-lock.json tsconfig.json README.md bin lib src)
           # No recorded commit, or one this checkout lacks: publish rather than let npm fall behind.
           if [ -n "$last_head" ] && git cat-file -e "$last_head^{commit}" 2>/dev/null; then
+            # A rerun of an older commit must not republish older code as a newer version.
+            if ! git merge-base --is-ancestor "$last_head" HEAD; then
+              echo "HEAD does not contain $name@$published ($last_head); nothing to publish."
+              exit 0
+            fi
             if git diff --quiet "$last_head" HEAD -- "${pathspecs[@]}"; then
               echo "Nothing shipped changed since $name@$published ($last_head)."
               exit 0
