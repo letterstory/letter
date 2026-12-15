@@ -143,7 +143,7 @@ Adapters ship in the package: `@letterstory/letter/node`, `/worker`, `/vercel` a
 | `letter deploy [--target …]` | Deploys to Letter, or builds for Node, Docker, Cloudflare or Vercel. |
 | `letter connect [host]` | Connects your own domain and checks its DNS and certificate. |
 | `letter login` | Signs in (browser, `--device` or `--key`). |
-| `letter keys` | Which model key your hosted Agent Site answers on. `letter keys set openai` (or `anthropic`, `openrouter`) reads the key from stdin, a hidden prompt, `--from-env` (`OPENAI_API_KEY` etc.) or `--key`; `letter keys remove <provider>` takes it off. |
+| `letter keys` | Which model key your hosted Agent Site answers on. `letter keys set openai` (or `anthropic`, `openrouter`, `typesafe`: answers with quotes from your sources only) reads the key from stdin, a hidden prompt, `--from-env` (`OPENAI_API_KEY` etc.) or `--key`; `letter keys remove <provider>` takes it off. |
 
 ## Configuration
 
