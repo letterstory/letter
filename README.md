@@ -56,7 +56,7 @@ Claim it to keep it, then point `letter.acme.com` at it with one CNAME.
 | `/.well-known/mcp.json` · `/mcp/server-card` · `/.well-known/ai-catalog.json` · `/.well-known/poppy.json` | Where agents look to find your MCP server. |
 | WebMCP | The `ask` tool, registered for agents browsing the page. |
 
-People who open the Agent Site in a browser get a page where they can ask it questions and see what agents read.
+People who open the Agent Site in a browser get a page where they can ask it questions and see what agents read. A Human · Cyborg · Bot switch in its header shows the page, what an agent fetches for it (`llms.txt`, a page's `.md`, the raw `/ask` reply), or both side by side; link a view with `?view=cyborg` or `?view=bot`.
 
 ## Set it up from your coding agent
 
