@@ -909,3 +909,170 @@ test("CLI login pins default OAuth scopes for PKCE and device flows, with --scop
     await rm(configDir, { recursive: true, force: true });
   }
 });
+
+test("letter keys: status, set (flag and stdin), remove, all on the org's model-key route", async () => {
+  const configDir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-keys-"));
+  const logs = [];
+  const errors = [];
+  const origLog = console.log;
+  const origError = console.error;
+  console.log = (...args) => logs.push(args.join(" "));
+  console.error = (...args) => errors.push(args.join(" "));
+  const calls = [];
+  let providers = [];
+  const failing = {};
+  const keys = () => providers.map((provider) => ({ provider, error: failing[provider] ?? null }));
+  const fetchImpl = async (url, init = {}) => {
+    const u = new URL(String(url));
+    calls.push({ method: init.method, path: u.pathname, search: u.search, auth: init.headers?.authorization, body: init.body });
+    assert.equal(u.pathname, "/api/settings/model-key");
+    if (init.method === "PUT") {
+      const body = JSON.parse(init.body);
+      if (body.key === "sk-bad-key-123") return Response.json({ error: "OpenAI didn't accept that key." }, { status: 422 });
+      providers = [...new Set([...providers, body.provider])];
+      return Response.json({ provider: body.provider, keys: keys() });
+    }
+    if (init.method === "DELETE") {
+      providers = providers.filter((p) => p !== u.searchParams.get("provider"));
+      return Response.json({ removed: u.searchParams.get("provider"), keys: keys() });
+    }
+    return Response.json({ keys: keys() });
+  };
+  const io = { configDir, fetchImpl };
+  try {
+    // Not signed in: says so, calls nothing.
+    await assert.rejects(runCli(["keys"], process.cwd(), io), /letter login/);
+    assert.equal(calls.length, 0);
+
+    assert.equal(await runCli(["login", "--key", "ls_keys_123", "--url", "https://app.example.test"], process.cwd(), io), 0);
+
+    assert.equal(await runCli(["keys"], process.cwd(), io), 0);
+    assert.match(logs.at(-1), /No model key set/);
+
+    assert.equal(await runCli(["keys", "set", "openai", "--key", "sk-openai-123"], process.cwd(), io), 0);
+    assert.deepEqual(JSON.parse(calls.at(-1).body), { provider: "openai", key: "sk-openai-123" });
+    assert.equal(calls.at(-1).auth, "Bearer ls_keys_123");
+    assert.ok(!logs.join("\n").includes("sk-openai-123"), "the key is never printed");
+
+    // Piped stdin.
+    const { Readable } = await import("node:stream");
+    const stdin = Readable.from(["sk-ant-from-stdin\n"]);
+    assert.equal(await runCli(["keys", "set", "Anthropic"], process.cwd(), { ...io, stdin }), 0);
+    assert.deepEqual(JSON.parse(calls.at(-1).body), { provider: "anthropic", key: "sk-ant-from-stdin" });
+
+    assert.equal(await runCli(["keys"], process.cwd(), io), 0);
+    assert.equal(logs.at(-1), "Model keys:\n  openai\n  anthropic");
+
+    // A failing key: the app's line goes under its provider.
+    failing.anthropic = {
+      message: "Anthropic rejected your key. Add a new one. Letter is answering for now.",
+      at: "2026-12-15T10:00:00.000Z",
+    };
+    assert.equal(await runCli(["keys"], process.cwd(), io), 0);
+    assert.equal(
+      logs.at(-1),
+      "Model keys:\n  openai\n  anthropic\n    Anthropic rejected your key. Add a new one. Letter is answering for now.",
+    );
+    delete failing.anthropic;
+
+    // A key the provider refuses: the app's sentence, exit 1.
+    assert.equal(await runCli(["keys", "set", "openai", "--key", "sk-bad-key-123"], process.cwd(), io), 1);
+    assert.match(errors.at(-1), /OpenAI didn't accept that key\./);
+
+    // --from-env reads the provider's env var; a multi-line pipe and a pipe that never sends are refused, sending nothing.
+    assert.equal(
+      await runCli(["keys", "set", "openrouter", "--from-env"], process.cwd(), { ...io, env: { OPENROUTER_API_KEY: "sk-or-env-1" } }),
+      0,
+    );
+    assert.deepEqual(JSON.parse(calls.at(-1).body), { provider: "openrouter", key: "sk-or-env-1" });
+    const sent = calls.length;
+    await assert.rejects(
+      runCli(["keys", "set", "openai"], process.cwd(), { ...io, stdin: Readable.from(["A=1\nOPENAI_API_KEY=sk-x\n"]) }),
+      /one line/,
+    );
+    const { PassThrough } = await import("node:stream");
+    await assert.rejects(
+      runCli(["keys", "set", "openai"], process.cwd(), { ...io, stdin: new PassThrough(), stdinTimeoutMs: 50 }),
+      /No key arrived on stdin/,
+    );
+    assert.equal(calls.length, sent);
+    providers = providers.filter((p) => p !== "openrouter");
+
+    // Letter's own gateway and unknown providers are refused locally.
+    const before = calls.length;
+    assert.equal(await runCli(["keys", "set", "concentrate", "--key", "ck-123456789"], process.cwd(), io), 1);
+    assert.equal(await runCli(["keys", "remove", "nope"], process.cwd(), io), 1);
+    assert.equal(calls.length, before);
+
+    assert.equal(await runCli(["keys", "remove", "openai"], process.cwd(), io), 0);
+    assert.equal(calls.at(-1).method, "DELETE");
+    assert.equal(calls.at(-1).search, "?provider=openai");
+    assert.deepEqual(providers, ["anthropic"]);
+  } finally {
+    console.log = origLog;
+    console.error = origError;
+    await rm(configDir, { recursive: true, force: true });
+  }
+});
+
+test("letter deploy never uploads an env model key unless --use-env-key", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-envkey-"));
+  const configDir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-envkey-cfg-"));
+  const logs = [];
+  const origLog = console.log;
+  console.log = (...args) => logs.push(args.join(" "));
+  const puts = [];
+  let openaiError = null;
+  const fetchImpl = async (url, init = {}) => {
+    const u = new URL(String(url));
+    if (u.pathname === "/api/agent-sites/deploy") return Response.json({ url: "https://letter.acme.com" });
+    if (u.pathname === "/api/settings/model-key") {
+      if (init.method === "PUT") {
+        puts.push(JSON.parse(init.body));
+        return Response.json({
+          provider: "anthropic",
+          keys: [
+            { provider: "openai", error: openaiError },
+            { provider: "anthropic", error: null },
+          ],
+        });
+      }
+      return Response.json({ keys: [{ provider: "openai", error: openaiError }] });
+    }
+    throw new Error(`unexpected ${u.pathname}`);
+  };
+  const env = { ANTHROPIC_API_KEY: "sk-ant-env", OPENAI_API_KEY: "sk-openai-env" };
+  try {
+    await mkdir(path.join(dir, "docs"), { recursive: true });
+    await writeFile(path.join(dir, "docs", "index.md"), "# Acme\n\nDocs.\n", "utf8");
+    assert.equal(await runCli(["init", "--url", "https://acme.com", "--name", "Acme"], dir), 0);
+    const io = { configDir, fetchImpl, env, openBrowser: false };
+    assert.equal(await runCli(["login", "--key", "ls_env_123", "--url", "https://app.example.test"], dir, io), 0);
+
+    assert.equal(await runCli(["deploy"], dir, io), 0);
+    const out = logs.join("\n");
+    assert.match(out, /Found ANTHROPIC_API_KEY\. To answer on it: letter keys set anthropic --from-env/);
+    assert.doesNotMatch(out, /OPENAI_API_KEY/, "a provider the org already has a key for says nothing");
+    assert.doesNotMatch(out, /sk-ant-env/);
+    assert.equal(puts.length, 0);
+
+    logs.length = 0;
+    assert.equal(await runCli(["deploy", "--use-env-key"], dir, io), 0);
+    assert.deepEqual(puts, [{ provider: "anthropic", key: "sk-ant-env" }]);
+    assert.match(logs.join("\n"), /Set your anthropic key from ANTHROPIC_API_KEY\./);
+    assert.doesNotMatch(logs.join("\n"), /failing/, "a healthy key says nothing");
+
+    // A failing key: one line with the app's words and what to run.
+    logs.length = 0;
+    openaiError = { message: "Your OpenAI key is out of credit. Letter is answering for now.", at: "2026-12-15T10:00:00.000Z" };
+    assert.equal(await runCli(["deploy"], dir, { ...io, env: {} }), 0);
+    assert.deepEqual(
+      logs.filter((l) => /failing/.test(l)),
+      ["Your OpenAI key is failing: Your OpenAI key is out of credit. Letter is answering for now. Run `letter keys set openai`."],
+    );
+  } finally {
+    console.log = origLog;
+    await rm(dir, { recursive: true, force: true });
+    await rm(configDir, { recursive: true, force: true });
+  }
+});
