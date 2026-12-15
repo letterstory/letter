@@ -485,3 +485,21 @@ test("customer-QA regressions: nested app/ workspace, internal app exclusion, ro
   assert.deepEqual([...tanstackRoute.pagesByRoute.keys()], ["/"]);
   assert.match(tanstackRoute.pagesByRoute.get("/").markdown, /UWB beacons/);
 });
+
+test("ask tokenization: non-ASCII Unicode pages (Arabic, accented Latin) answer grounded questions", async () => {
+  const arabicSite = await runOneShotFixture(
+    {
+      "index.html": `<!doctype html><html lang="ar"><head><title>منصة القمر</title></head><body><main><h1>منصة القمر</h1><p>خدمة توصيل سريعة للطلبات داخل المدينة خلال ساعة واحدة.</p></main></body></html>`,
+    },
+    { question: "ما هي خدمة توصيل سريعة للطلبات؟" },
+  );
+  assert.deepEqual([...arabicSite.pagesByRoute.keys()], ["/"]);
+
+  const accentedSite = await runOneShotFixture(
+    {
+      "index.html": `<!doctype html><html lang="fr"><head><title>Éclair Réseau</title></head><body><main><h1>Éclair Réseau</h1><p>Hébergement souverain à Montréal avec chiffrement matériel.</p></main></body></html>`,
+    },
+    { question: "Où est situé l'hébergement souverain à Montréal?" },
+  );
+  assert.deepEqual([...accentedSite.pagesByRoute.keys()], ["/"]);
+});
