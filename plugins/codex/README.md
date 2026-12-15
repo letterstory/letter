@@ -9,6 +9,13 @@ Set up, verify, and deploy an Agent Site for any web repository or live URL usin
 - Streamable HTTP `/mcp` server with an `ask` tool (and optional read-only OpenAPI `GET` tools)
 - Discovery files (`/llms.txt`, `/agents.md`, `/openapi.json`, `/.well-known/mcp.json`)
 
+## Tools (no account needed)
+
+- `check_agent_readiness(url)`: a score, a tier and the fixes that help most.
+- `create_agent_site_preview(url)`: a 72-hour preview Agent Site built from the site's public pages, with a claim link to keep it.
+
+Served from `https://app.letterstory.com/api/agent-site-mcp`. Only public pages are read; nothing touches the site, its repo or its DNS.
+
 ## Install
 
 From the Codex CLI (recommended):

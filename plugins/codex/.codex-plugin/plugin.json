@@ -1,6 +1,6 @@
 {
   "name": "letter-agent-site",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Set up, verify, and deploy an Agent Site (Markdown twins, grounded /ask, Streamable HTTP /mcp, and llms.txt discovery) using @letterstory/letter.",
   "author": {
     "name": "Letterstory",
@@ -46,5 +46,6 @@
     "brandColor": "#FF4A1C",
     "composerIcon": "./assets/icon.png",
     "logo": "./assets/icon.png"
-  }
+  },
+  "mcpServers": "./.mcp.json"
 }
