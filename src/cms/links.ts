@@ -4,8 +4,27 @@ import { isSafePublicUrl } from "../net.js";
 export const LINK_SPOTS = ["footer", "nav", "header", "body"] as const;
 export type LinkSpot = { where: (typeof LINK_SPOTS)[number]; text: string };
 
+/**
+ * Which of the four entry points the setup prompt asks for (`agentSiteEntryPoints`) a site's home page and /llms.txt
+ * carry: the hidden first line, the visible footer link, the `<head>` tag and the llms.txt line.
+ */
+export type LinkPlacements = { line: boolean; link: boolean; head: boolean; llms: boolean };
+
+export const LINK_PLACEMENT_KEYS = ["line", "link", "llms", "head"] as const satisfies readonly (keyof LinkPlacements)[];
+
+/** The words for each placement, once, for the CLI, the Letter app and anything else that lists them. */
+export const LINK_PLACEMENTS: Record<keyof LinkPlacements, { label: string; hint: string }> = {
+  line: { label: "Agent note", hint: "Invisible first line on every page. Tells agents where to ask." },
+  link: { label: "Footer link", hint: "Visible link to your Agent Site on every page." },
+  llms: { label: "llms.txt link", hint: "Link and how to ask, near the top of /llms.txt." },
+  head: { label: "Head link", hint: "Tag in each page's head that points agents to llms.txt." },
+};
+
 export interface SiteLinkCheckResult {
+  /** Linked: a visible link or the hidden line on the page, and the llms.txt line or the head tag (`linkedBy`). */
   ok: boolean;
+  linked: boolean;
+  placements: LinkPlacements;
   host: string;
   homepageUrl: string;
   llmsUrl: string;
@@ -126,11 +145,24 @@ export function linksTo(text: string | null | undefined, host: string): boolean 
 export function showsDiscoveryLinkTo(html: string | null | undefined, host: string): boolean {
   if (!html) return false;
   const targetOrigin = `https://${host.toLowerCase()}`;
-  const cleaned = html.replace(/<!--[\s\S]*?-->/g, "");
-  const linkRe = /<link\b([^>]*?)\/?>/gi;
-  let match: RegExpExecArray | null;
-  while ((match = linkRe.exec(cleaned)) !== null) {
-    const attribs = parseAttributes(match[1]);
+  const length = html.length;
+  let i = 0;
+  let comment = html.indexOf("<!--");
+  while (i < length) {
+    if (comment !== -1 && comment < i) comment = html.indexOf("<!--", i);
+    const tag = indexOfLinkTag(html, i);
+    if (tag === -1) return false;
+    if (comment !== -1 && comment < tag) {
+      const end = html.indexOf("-->", comment + 4);
+      if (end !== -1) {
+        i = end + 3;
+        continue;
+      }
+    }
+    const gt = html.indexOf(">", tag + 5);
+    if (gt === -1) return false;
+    i = gt + 1;
+    const attribs = parseAttributes(html.slice(tag + 5, html[gt - 1] === "/" ? gt - 1 : gt));
     const rel = (attribs.rel ?? "").toLowerCase().split(/\s+/);
     const type = (attribs.type ?? "").toLowerCase();
     if (!rel.includes("alternate") || !type.includes("text/markdown") || !attribs.href) continue;
@@ -142,6 +174,14 @@ export function showsDiscoveryLinkTo(html: string | null | undefined, host: stri
     }
   }
   return false;
+}
+
+/** The index of the next `<link` tag start (case-insensitive, whole word) at or after `from`, or -1. */
+function indexOfLinkTag(html: string, from: number): number {
+  const re = /<link(?=[\s/>])/gi;
+  re.lastIndex = from;
+  const found = re.exec(html);
+  return found ? found.index : -1;
 }
 
 /**
@@ -266,7 +306,122 @@ export function showsLinkTo(html: string | null | undefined, host: string): bool
   return linkSpotOf(html, host) !== null;
 }
 
-/** Fetch a site's homepage and `/llms.txt` and check whether both link to `agentHost`. */
+/** Elements whose content is not the hidden line: scripts, styles, templates and links (a visible link counts as `link`). */
+const UNREAD_TAGS = new Set(["script", "style", "template", "a"]);
+
+/**
+ * The page's text with comments, and the content of scripts, styles, templates and links, left out. One pass: a page
+ * made of thousands of unclosed tags (a customer's site is untrusted) costs no more than a well-formed one.
+ */
+function readableText(html: string): string {
+  const out: string[] = [];
+  const noCloser = new Set<string>();
+  const n = html.length;
+  let i = 0;
+  while (i < n) {
+    const lt = html.indexOf("<", i);
+    if (lt === -1) {
+      out.push(html.slice(i));
+      break;
+    }
+    out.push(html.slice(i, lt), " ");
+    if (html.startsWith("<!--", lt)) {
+      const end = html.indexOf("-->", lt + 4);
+      if (end !== -1) {
+        i = end + 3;
+        continue;
+      }
+    }
+    const gt = html.indexOf(">", lt + 1);
+    if (gt === -1) {
+      out.push(html.slice(lt));
+      break;
+    }
+    let j = lt + 1;
+    while (j < gt && !/[\s/]/.test(html[j])) j++;
+    const name = html.slice(lt + 1, j).toLowerCase();
+    i = gt + 1;
+    if (!UNREAD_TAGS.has(name) || noCloser.has(name)) continue;
+    // Its content runs to the closing tag; with none, only the tag itself is dropped (and no later one has a closer either).
+    const closer = new RegExp(`</${name}\\s*>`, "gi");
+    closer.lastIndex = i;
+    const found = closer.exec(html);
+    if (found) i = found.index + found[0].length;
+    else noCloser.add(name);
+  }
+  return out.join("");
+}
+
+/**
+ * Whether a page's text names a URL on `host`: the hidden first line (`agentSiteEntryPoints().hidden`) names
+ * `https://<host>/ask?q=…`. It is hidden from people on purpose, so unlike `linkSpotOf` hidden text counts; text in
+ * attributes, scripts (a framework's payload), styles and comments does not. `askHost` is the site's own host (or its
+ * hosts): a site that forwards `/ask` on its own domain names `https://<askHost>/ask`, which counts too, and only that path.
+ */
+export function namesAgentSite(
+  html: string | null | undefined,
+  host: string,
+  options: { askHost?: string | string[] | null } = {},
+): boolean {
+  if (!html) return false;
+  const text = readableText(html).replace(/&amp;/gi, "&");
+  const origin = `https://${host.toLowerCase()}`;
+  const askOrigins = (Array.isArray(options.askHost) ? options.askHost : [options.askHost])
+    .filter((h): h is string => Boolean(h))
+    .map((h) => `https://${h.toLowerCase()}`);
+  return (text.match(/https?:\/\/[^\s<>"'`()]+/gi) ?? []).some((u) => {
+    try {
+      const url = new URL(u);
+      return url.origin === origin || (url.pathname === "/ask" && askOrigins.includes(url.origin));
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** Which entry points a home page and its /llms.txt carry for `host`. */
+export function placementsOf(
+  home: string | null | undefined,
+  llms: string | null | undefined,
+  host: string,
+  options: { askHost?: string | string[] | null } = {},
+): LinkPlacements {
+  return {
+    line: namesAgentSite(home, host, options),
+    link: showsLinkTo(home, host),
+    head: showsDiscoveryLinkTo(home, host),
+    llms: linksTo(llms, host),
+  };
+}
+
+/**
+ * Whether those entry points link the Agent Site. On the page, a visible link or the hidden line (agents read both);
+ * for discovery, the llms.txt line or the `<head>` tag.
+ */
+export function linkedBy(p: LinkPlacements): boolean {
+  return (p.link || p.line) && (p.llms || p.head);
+}
+
+const MAX_CHECK_BYTES = 2 * 1024 * 1024;
+
+/** The response's text, up to 2 MiB: a site is untrusted and a link check never needs more than its first screens. */
+async function readCappedText(res: Response): Promise<string> {
+  if (!res.body) return (await res.text()).slice(0, MAX_CHECK_BYTES);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let bytes = 0;
+  while (bytes < MAX_CHECK_BYTES) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    bytes += value.byteLength;
+    text += decoder.decode(value, { stream: true });
+  }
+  await reader.cancel().catch(() => undefined);
+  return text + decoder.decode();
+}
+
+/** Fetch a site's homepage and `/llms.txt` and check which entry points link to `agentHost`. */
 export async function checkSiteLinks(options: {
   siteUrl: string;
   agentHost: string;
@@ -281,6 +436,7 @@ export async function checkSiteLinks(options: {
   const timeoutMs = options.timeoutMs ?? 10_000;
   const errors: string[] = [];
 
+  const finalHosts = new Set<string>();
   const safeRead = async (targetUrl: string): Promise<string | null> => {
     if (!isSafePublicUrl(targetUrl)) {
       errors.push(`Refused non-public URL: ${targetUrl}`);
@@ -296,7 +452,14 @@ export async function checkSiteLinks(options: {
         errors.push(`${targetUrl} returned HTTP ${res.status}`);
         return null;
       }
-      return await res.text();
+      if (targetUrl === homepageUrl && res.url) {
+        try {
+          finalHosts.add(new URL(res.url).hostname.toLowerCase());
+        } catch {
+          // no usable final address
+        }
+      }
+      return await readCappedText(res);
     } catch (err) {
       errors.push(`${targetUrl}: ${err instanceof Error ? err.message : String(err)}`);
       return null;
@@ -308,9 +471,16 @@ export async function checkSiteLinks(options: {
   const homepageLinked = spot !== null;
   const llmsLinked = linksTo(llmsText, host);
   const discoveryLink = showsDiscoveryLinkTo(html, host);
+  // The site's own host, with and without www, and where its home page ended up (www often redirects to the apex).
+  const own = new URL(origin).hostname.toLowerCase();
+  const askHost = [...new Set([own, own.replace(/^www\./, ""), ...finalHosts])];
+  const placements = placementsOf(html, llmsText, host, { askHost });
+  const linked = linkedBy(placements);
 
   return {
-    ok: homepageLinked && llmsLinked,
+    ok: linked,
+    linked,
+    placements,
     host,
     homepageUrl,
     llmsUrl,
