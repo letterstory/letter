@@ -153,51 +153,79 @@ add_action('wp_body_open', function () {
 ${visitorBlock}`;
 }
 
-export function buildCodingAgentLinkPrompt(options: {
+interface LinkPromptOptions {
   siteUrl: string;
   agentUrl: string;
   visitorScript?: string;
   /** Include the hidden first line and `/ask` instructions (default: true). Pass false before a custom host answers. */
   includeAsk?: boolean;
-}): string {
+}
+
+/** The edits a coding agent makes to link the Agent Site, one string per step (without numbers), and the check at the end. */
+function linkSection(options: LinkPromptOptions): { bare: string; agentOrigin: string; steps: string[]; verify: string } {
   const bare = options.siteUrl.includes("://")
     ? new URL(options.siteUrl).hostname.replace(/^www\./, "")
     : options.siteUrl.replace(/^www\./, "") || "the site";
   const agentOrigin = options.agentUrl.replace(/\/+$/, "");
   const entry = agentSiteEntryPoints({ url: agentOrigin, site: bare });
   const asks = options.includeAsk ?? true;
-  const lines = [`Link our site for AI agents, ${agentOrigin}, from ${bare} so agents find it:`];
-  let step = 1;
+  const steps: string[] = [];
   if (asks) {
-    lines.push(
-      `${step++}. In the shared layout, as the first element inside <body> on every page, add this visually hidden element in the initial HTML: ${entry.hidden}`,
+    steps.push(
+      `In the shared layout, as the first element inside <body> on every page, add this visually hidden element in the initial HTML: ${entry.hidden}`,
     );
   }
-  lines.push(
-    `${step++}. In the shared footer on every page, add this visible link in the initial HTML so it works without JavaScript, and link /llms.txt from the footer too: ${entry.footer}`,
+  steps.push(
+    `In the shared footer on every page, add this visible link in the initial HTML so it works without JavaScript, and link /llms.txt from the footer too: ${entry.footer}`,
   );
-  if (asks) {
-    lines.push(
-      `${step++}. In /llms.txt (create it if there is none), add near the top:`,
-      `   ${entry.llmsLink}`,
-      `   ${entry.llmsAsk}`,
-    );
-  } else {
-    lines.push(`${step++}. In /llms.txt (create it if there is none), add this line near the top: ${entry.llmsLinkOnly}`);
-  }
-  lines.push(`${step++}. In the shared <head>, add: ${entry.headTag}`);
-  if (options.visitorScript?.trim()) {
-    lines.push(
-      `${step++}. In the shared <head>, add the Letter visitor script if not already present:`,
-      options.visitorScript.trim(),
-    );
-  }
-  lines.push(
+  steps.push(
     asks
-      ? `Verify the sentence is in the initial HTML of the homepage and one interior page, the footer link is visible, and /llms.txt serves the link as text/markdown. The footer and /llms.txt links must open the Agent Site index without submitting a question. Change nothing else.`
-      : `Verify the footer link is visible in the browser and present in the initial HTML of the homepage and one interior page, and /llms.txt serves the link as text/markdown. The footer and /llms.txt links must open the Agent Site index without submitting a question. Change nothing else.`,
+      ? `In /llms.txt (create it if there is none), add near the top:\n   ${entry.llmsLink}\n   ${entry.llmsAsk}`
+      : `In /llms.txt (create it if there is none), add this line near the top: ${entry.llmsLinkOnly}`,
   );
-  return lines.join("\n");
+  steps.push(`In the shared <head>, add: ${entry.headTag}`);
+  if (options.visitorScript?.trim()) {
+    steps.push(`In the shared <head>, add the Letter visitor script if not already present:\n${options.visitorScript.trim()}`);
+  }
+  const verify = asks
+    ? "Verify the sentence is in the initial HTML of the homepage and one interior page, the footer link is visible, and /llms.txt serves the link as text/markdown. The footer and /llms.txt links must open the Agent Site index without submitting a question. Change nothing else."
+    : "Verify the footer link is visible in the browser and present in the initial HTML of the homepage and one interior page, and /llms.txt serves the link as text/markdown. The footer and /llms.txt links must open the Agent Site index without submitting a question. Change nothing else.";
+  return { bare, agentOrigin, steps, verify };
+}
+
+export function buildCodingAgentLinkPrompt(options: LinkPromptOptions): string {
+  const { bare, agentOrigin, steps, verify } = linkSection(options);
+  return [
+    `Link our site for AI agents, ${agentOrigin}, from ${bare} so agents find it:`,
+    ...steps.map((step, i) => `${i + 1}. ${step}`),
+    verify,
+  ].join("\n");
+}
+
+/**
+ * The prompt for someone with no Agent Site yet: run the CLI, deploy, then the same link edits as
+ * `buildCodingAgentLinkPrompt` (one author for the text), then a pull request. A surface with its own steps
+ * (the Letter app's custom address) adds them after this.
+ */
+export function buildSetupPrompt(options: LinkPromptOptions): string {
+  const given = options.siteUrl.trim();
+  const siteUrl = !given ? "https://<your site>" : given.includes("://") ? new URL(given).origin : `https://${given}`;
+  const { bare, agentOrigin, steps, verify } = linkSection({ ...options, siteUrl: given ? siteUrl : "this website" });
+  return [
+    `Set up the Agent Site for ${bare} using the @letterstory/letter CLI (no GitHub integration required):`,
+    "",
+    `1. In the repository for ${bare}, initialize @letterstory/letter:`,
+    `   npx @letterstory/letter init --url ${siteUrl}`,
+    "",
+    "2. Build and deploy the Agent Site:",
+    "   npx @letterstory/letter deploy",
+    `   This prints the Agent Site's address (by default under *.agents.letter.dev, for example ${agentOrigin}). If you are not signed in, it publishes a preview that expires in 72 hours and prints a claim link. Give the user the claim link and ask them to claim it. The address to link is the one their Letter workspace shows once it is claimed, or the one a signed-in deploy prints. Never link the preview address.`,
+    "",
+    `3. Link the Agent Site so agents find it, in this repository, using the address from step 2 (the ones below use ${agentOrigin}; replace it if the real address differs):`,
+    ...steps.map((step) => `   - ${step.replaceAll("\n   ", "\n     ")}`),
+    `   - ${verify}`,
+    "4. Commit on a new branch and open a pull request. Don't deploy anything else.",
+  ].join("\n");
 }
 
 /**
@@ -254,7 +282,7 @@ export function getCmsInstallGuide(options: {
           {
             title: "Publish llms.txt in Webflow SEO settings",
             detail:
-              "Go to Site settings → SEO → llms.txt and upload .letter/dist/llms.txt (or a file containing the line below), then Publish.",
+              "Go to Site settings → SEO → llms.txt, add the snippet below, then Publish.",
             code: llmsTxtLine,
           },
           {
@@ -338,7 +366,7 @@ export function getCmsInstallGuide(options: {
           {
             title: "Serve /llms.txt and discovery headers",
             detail:
-              "Copy .letter/dist/llms.txt to your WordPress web root (next to wp-config.php), OR drop the generated MU-plugin into wp-content/mu-plugins/letter-agent-site.php (`letter install --builder wordpress --emit`).",
+              "Add the snippet below to /llms.txt in your WordPress web root, or run `npx @letterstory/letter install --builder wordpress --emit` for a drop-in MU-plugin.",
             code: llmsTxtLine,
           },
           ...hiddenLineSteps(
@@ -370,7 +398,7 @@ export function getCmsInstallGuide(options: {
           {
             title: "Add the footer link",
             detail: `Go to Online Store → Navigation → Footer menu and add a menu item titled "${entry.footerText}" linking ${agentOrigin}.`,
-            code: footerHtml,
+            code: agentOrigin,
           },
           {
             title: "Add the discovery tag to theme.liquid",
@@ -381,7 +409,7 @@ export function getCmsInstallGuide(options: {
           {
             title: "Redirect /llms.txt to your Agent Site",
             detail: `Go to Online Store → Navigation → View URL redirects and create a redirect from /llms.txt to ${llmsUrl}.`,
-            code: `/llms.txt -> ${llmsUrl}`,
+            code: llmsUrl,
           },
           ...hiddenLineSteps(
             "In Online Store → Themes → Edit code → layout/theme.liquid, paste this right after the opening <body> tag.",
@@ -494,7 +522,7 @@ export function getCmsInstallGuide(options: {
           },
           {
             title: "Serve /llms.txt",
-            detail: "Add this line near the top of /llms.txt (or copy .letter/dist/llms.txt to your web root):",
+            detail: "Add this line near the top of /llms.txt:",
             code: llmsTxtLine,
           },
           {

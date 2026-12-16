@@ -73,6 +73,7 @@ Always run the CLI as `npx @letterstory/letter`. Bare `npx letter` is an unrelat
    npx @letterstory/letter install --host <host from the deployed URL>
    ```
    Follow the coding-agent prompt it prints, exactly, on a new branch. It adds three things: a visually hidden first line in the shared layout, a footer link (with `/llms.txt` linked from the footer too) and a link plus ask line in `/llms.txt`. Change nothing else. Open a pull request; do not deploy the site.
+   After the pull request is merged and the site deployed, run `npx @letterstory/letter check --links --host <host from the deployed URL>` and report which placements it found.
    Without a repo (Webflow, Framer, WordPress, Shopify, Squarespace, Wix), the same command prints the builder's own steps for each of the three.
 
 8. **Letter visitor script (`lettervisit.com/v.js`)**

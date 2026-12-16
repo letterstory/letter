@@ -627,21 +627,24 @@ test("CLI auto-refreshes expired OAuth access token via refresh_token before aut
   }
 });
 
-test("init warns without --url and ignores .letter/ in an existing .gitignore", async () => {
+test("init refuses without --url and ignores .letter/ in an existing .gitignore", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-"));
-  const warnings = [];
-  const warn = console.warn;
-  console.warn = (msg) => warnings.push(String(msg));
+  const errors = [];
+  const error = console.error;
+  console.error = (msg) => errors.push(String(msg));
   try {
     await writeFile(path.join(dir, ".gitignore"), "node_modules", "utf8");
-    assert.equal(await runCli(["init"], dir), 0);
-    assert.match(warnings.join("\n"), /no --url given, so siteUrl is https:\/\/example\.com/);
+    // No URL given and none to infer: nothing is written, so no built page or answer ever says example.com.
+    assert.equal(await runCli(["init"], dir), 1);
+    assert.match(errors.join("\n"), /No site URL found\. Pass your production URL: letter init --url https:\/\/yoursite\.com/);
+    await assert.rejects(readFile(path.join(dir, "letter.config.mjs"), "utf8"));
+    assert.equal(await readFile(path.join(dir, ".gitignore"), "utf8"), "node_modules");
+    assert.equal(await runCli(["init", "--url", "https://acme.com"], dir), 0);
     assert.equal(await readFile(path.join(dir, ".gitignore"), "utf8"), "node_modules\n.letter/\n");
     assert.equal(await runCli(["init", "--force", "--url", "https://acme.com"], dir), 0);
     assert.equal(await readFile(path.join(dir, ".gitignore"), "utf8"), "node_modules\n.letter/\n");
-    assert.equal(warnings.length, 1);
   } finally {
-    console.warn = warn;
+    console.error = error;
     await rm(dir, { recursive: true, force: true });
   }
 });

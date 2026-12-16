@@ -26,6 +26,7 @@ Then link the Agent Site from your site, so agents find it. `install` prints wha
 
 ```bash
 npx @letterstory/letter install --host <host from the deployed URL>
+npx @letterstory/letter check --links --host <host from the deployed URL>   # which of the four placements your site carries
 ```
 
 ### Site builders and CMSs (no repo)
@@ -105,6 +106,8 @@ export async function middleware(request: Request) {
   return (await agentSite(request)) ?? undefined;
 }
 ```
+
+Level 2 serves `/llms.txt` from the Agent Site instead of your own file, so your own `llms.txt` (and the Agent Site link line in it) is no longer served. Keep the footer link, and the head link, on your pages.
 
 Level 3 in CI:
 
