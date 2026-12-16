@@ -215,7 +215,7 @@ export function renderGithubActionWorkflow(options: GithubActionWorkflowOptions 
     `on:`,
     `  push:`,
     `    branches:`,
-    `      - ${branch}`,
+    `      - ${JSON.stringify(branch)}`,
     `  workflow_dispatch:`,
     ``,
     `concurrency:`,

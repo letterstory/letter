@@ -111,7 +111,7 @@ test("detectPackageManager identifies npm, pnpm, yarn, and bun from lockfiles an
 
 test("renderGithubActionWorkflow generates valid workflows per package manager and rejects unsafe branch names", () => {
   const npmYml = renderGithubActionWorkflow({ branch: "main", packageManager: "npm" });
-  assert.match(npmYml, /branches:\n\s+- main/);
+  assert.match(npmYml, /branches:\n\s+- "main"/);
   assert.match(npmYml, /workflow_dispatch:/);
   assert.match(npmYml, /LETTER_API_KEY: \$\{\{ secrets\.LETTER_API_KEY \}\}/);
   assert.match(npmYml, /if \[ -z "\$LETTER_API_KEY" \]; then/);
@@ -119,7 +119,7 @@ test("renderGithubActionWorkflow generates valid workflows per package manager a
   assert.match(npmYml, /npx @letterstory\/letter build && npx @letterstory\/letter deploy/);
 
   const pnpmNoField = renderGithubActionWorkflow({ branch: "master", packageManager: "pnpm", hasPackageManagerField: false });
-  assert.match(pnpmNoField, /branches:\n\s+- master/);
+  assert.match(pnpmNoField, /branches:\n\s+- "master"/);
   assert.match(pnpmNoField, /uses: pnpm\/action-setup@v4\n\s+with:\n\s+version: 9/);
   assert.match(pnpmNoField, /pnpm dlx @letterstory\/letter build && pnpm dlx @letterstory\/letter deploy/);
 
@@ -133,6 +133,9 @@ test("renderGithubActionWorkflow generates valid workflows per package manager a
   const bunYml = renderGithubActionWorkflow({ branch: "main", packageManager: "bun" });
   assert.match(bunYml, /uses: oven-sh\/setup-bun@v2/);
   assert.match(bunYml, /bunx @letterstory\/letter build && bunx @letterstory\/letter deploy/);
+
+  const numericBranchYml = renderGithubActionWorkflow({ branch: "2026.10", packageManager: "npm" });
+  assert.match(numericBranchYml, /branches:\n\s+- "2026\.10"/);
 
   assert.throws(() => renderGithubActionWorkflow({ branch: "main\n  tags:" }), /Invalid branch name/);
   assert.throws(() => renderGithubActionWorkflow({ branch: "" }), /Invalid branch name/);
@@ -186,7 +189,7 @@ test("CLI letter init --ci and letter ci generate workflow and validate flags", 
     // init --ci creates both letter.config.mjs and .github/workflows/letter-agent-site.yml
     assert.equal(await runCli(["init", "--url", "https://acme.com", "--name", "Acme", "--ci"], dir), 0);
     const workflow = await readFile(path.join(dir, GITHUB_WORKFLOW_REL_PATH), "utf8");
-    assert.match(workflow, /branches:\n\s+- master/);
+    assert.match(workflow, /branches:\n\s+- "master"/);
     assert.match(workflow, /pnpm dlx @letterstory\/letter build && pnpm dlx @letterstory\/letter deploy/);
 
     // letter ci is idempotent on repeat runs
@@ -194,7 +197,7 @@ test("CLI letter init --ci and letter ci generate workflow and validate flags", 
     // letter ci --branch override with --force updates the workflow
     assert.equal(await runCli(["ci", "--branch", "main", "--package-manager", "npm", "--force"], dir), 0);
     const updated = await readFile(path.join(dir, GITHUB_WORKFLOW_REL_PATH), "utf8");
-    assert.match(updated, /branches:\n\s+- main/);
+    assert.match(updated, /branches:\n\s+- "main"/);
     assert.match(updated, /npx @letterstory\/letter build && npx @letterstory\/letter deploy/);
 
     // Invalid --branch fails with exit code 1
