@@ -71,7 +71,8 @@ export {
   type OpenApiSourceOptions,
   type OpenApiExtractionResult,
 } from "./sources/openapi.js";
-export { crawlDynamicRoutes, crawlPublicSite, isSafePublicUrl, routePatternRegex } from "./sources/crawl.js";
+export { crawlDynamicRoutes, crawlPublicSite, isSafePublicUrl, MIN_PAGE_TEXT_CHARS, routePatternRegex } from "./sources/crawl.js";
+export type { RenderedPage, RenderPage, ThinPage } from "./sources/crawl.js";
 export {
   extractBrandKit,
   analyzeBrand,

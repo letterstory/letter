@@ -195,25 +195,61 @@ function htmlPageToMarkdown(html: string, title: string): string {
   return hasExplicitH1 && cleaned.startsWith("# ") ? cleaned : `# ${title}\n\n${cleaned}`;
 }
 
+function internalLink(href: string, baseUrl: URL): string | null {
+  try {
+    const u = new URL(href, baseUrl);
+    if (u.origin !== baseUrl.origin) return null;
+    if (/\.(png|jpe?g|gif|svg|webp|ico|css|js|pdf|zip|woff2?)$/i.test(u.pathname)) return null;
+    u.search = "";
+    u.hash = "";
+    // A page's Markdown alternate (/cli.md) and /index are the same page as /cli and /.
+    u.pathname = u.pathname.replace(/\.md$/i, "").replace(/(^|\/)index$/i, "$1") || "/";
+    return u.toString();
+  } catch {
+    return null;
+  }
+}
+
 function extractInternalLinks(html: string, baseUrl: URL): string[] {
   const links = new Set<string>();
-  const regex = /href=["']([^"'#]+)["']/gi;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(html)) !== null) {
-    try {
-      const u = new URL(match[1], baseUrl);
-      if (u.origin !== baseUrl.origin) continue;
-      if (/\.(png|jpe?g|gif|svg|webp|ico|css|js|pdf|zip|woff2?)$/i.test(u.pathname)) continue;
-      u.search = "";
-      u.hash = "";
-      // A page's Markdown alternate (/cli.md) and /index are the same page as /cli and /.
-      u.pathname = u.pathname.replace(/\.md$/i, "").replace(/(^|\/)index$/i, "$1") || "/";
-      links.add(u.toString());
-    } catch {
-      // ignore malformed href
-    }
+  for (const match of html.matchAll(/href=["']([^"'#]+)["']/gi)) {
+    const link = internalLink(match[1], baseUrl);
+    if (link) links.add(link);
   }
   return [...links];
+}
+
+/** A page as a browser renders it, read by `renderPage` when the raw HTML has almost no text. */
+export interface RenderedPage {
+  markdown: string;
+  title?: string | null;
+  /** Links on the rendered page (absolute or relative); Markdown links in `markdown` are followed too. */
+  links?: string[];
+}
+
+export type RenderPage = (url: string, sourceHash: string) => Promise<RenderedPage | null>;
+
+/** A page whose raw HTML reads under this many characters likely renders in the browser (the hosted reader's floor). */
+export const MIN_PAGE_TEXT_CHARS = 400;
+
+/** A page that read under MIN_PAGE_TEXT_CHARS from its raw HTML, and whether a rendered read replaced it. */
+export interface ThinPage {
+  url: string;
+  rendered: boolean;
+}
+
+function pageTextChars(markdown: string): number {
+  return markdown
+    .replace(/^# .*$/m, "")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[#>*_`|-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim().length;
+}
+
+function renderedLinks(page: RenderedPage, baseUrl: URL): string[] {
+  const hrefs = [...(page.links ?? []), ...[...page.markdown.matchAll(/(?<!!)\[[^\]\n]*\]\(([^\s)]+)/g)].map((m) => m[1])];
+  return [...new Set(hrefs.map((h) => internalLink(h, baseUrl)).filter((l): l is string => Boolean(l)))];
 }
 
 const MAX_REDIRECTS = 5;
@@ -410,6 +446,9 @@ export async function crawlPublicSite(options: {
   siteUrl: string;
   maxPages: number;
   fetchImpl?: typeof fetch;
+  /** Reads a page whose raw HTML is thin as a browser renders it; null keeps the raw read. */
+  renderPage?: RenderPage;
+  onThinPage?: (page: ThinPage) => void;
 }): Promise<SourceDocument[]> {
   if (!isSafePublicUrl(options.siteUrl)) {
     throw new Error(`Refusing to crawl non-public URL: ${options.siteUrl}`);
@@ -482,27 +521,41 @@ export async function crawlPublicSite(options: {
     const route = requestUrl.pathname === "/" ? "/" : requestUrl.pathname.replace(/\/+$/, "");
     if (seenRoutes.has(route)) continue;
     seenRoutes.add(route);
+    const links = contentType.includes("text/html") ? extractInternalLinks(raw, resolvedUrl) : [];
     // A noindex page isn't published, but its links are still followed.
     if (!isNoindex(res, raw)) {
-      const title = extractHtmlTitle(raw, route === "/" ? originUrl.hostname : route);
-      const markdown = contentType.includes("text/markdown") ? raw.trim() : htmlPageToMarkdown(raw, title);
+      let title = extractHtmlTitle(raw, route === "/" ? originUrl.hostname : route);
+      let markdown = contentType.includes("text/markdown") ? raw.trim() : htmlPageToMarkdown(raw, title);
+      let sourceHash = sha256(raw);
+      const plainChars = pageTextChars(markdown);
+      if (contentType.includes("text/html") && plainChars < MIN_PAGE_TEXT_CHARS) {
+        const rendered = options.renderPage ? await options.renderPage(finalUrl, sha256(raw)).catch(() => null) : null;
+        const better = rendered && pageTextChars(rendered.markdown) > plainChars;
+        if (rendered) links.push(...renderedLinks(rendered, resolvedUrl));
+        if (rendered && better) {
+          title = rendered.title?.trim() || title;
+          const text = rendered.markdown.trim();
+          markdown = /^# /m.test(text) ? text : `# ${title}\n\n${text}`;
+          // The HTML shell stays the same when the rendered text changes: drift is read from the text.
+          sourceHash = sha256(markdown);
+        }
+        options.onThinPage?.({ url: finalUrl, rendered: Boolean(better) });
+      }
       docs.push({
         route,
         title,
         markdown,
         canonicalUrl: finalUrl,
         sourceRef: finalUrl,
-        sourceHash: sha256(raw),
+        sourceHash,
         owner: "generated",
       });
     }
 
-    if (contentType.includes("text/html")) {
-      for (const link of extractInternalLinks(raw, resolvedUrl)) {
-        // Links are always queued: the rank, not the order found, decides what the page budget covers.
-        if (!visited.has(link) && !queue.includes(link) && queue.length < options.maxPages * 20) {
-          queue.push(link);
-        }
+    for (const link of links) {
+      // Links are always queued: the rank, not the order found, decides what the page budget covers.
+      if (!visited.has(link) && !queue.includes(link) && queue.length < options.maxPages * 20) {
+        queue.push(link);
       }
     }
   }

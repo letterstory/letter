@@ -8,7 +8,7 @@ import {
 } from "./config.js";
 import { detectSourceDrift, type AgentSiteManifest, type DriftReport, type ManifestPageEntry } from "./drift.js";
 import { dropRepeatedChrome } from "./sources/chrome.js";
-import { crawlDynamicRoutes, crawlPublicSite } from "./sources/crawl.js";
+import { crawlDynamicRoutes, crawlPublicSite, type RenderPage, type ThinPage } from "./sources/crawl.js";
 import { fetchEvidenceSources } from "./sources/evidence.js";
 import { extractOpenApiSources } from "./sources/openapi.js";
 import { loadCuratedOverrides } from "./sources/overrides.js";
@@ -41,6 +41,8 @@ export interface CompiledBundle {
   drift: DriftReport;
   /** The brand kit the page was themed with (also written as brand.json). */
   brand?: BrandKit;
+  /** Live-site pages whose raw HTML had almost no text, and whether a rendered read filled them. */
+  thinPages?: ThinPage[];
 }
 
 const BUILTIN_ACTIONS = [
@@ -477,8 +479,19 @@ export async function compileAgentSite(options: {
   offline?: boolean;
   /** Override Evidence fail-closed signature verification (e.g. false during `letter check`). */
   failClosedEvidence?: boolean;
+  /** Reads a live-site page whose raw HTML is thin as a browser renders it (the CLI's hosted read when signed in). */
+  renderPage?: RenderPage;
 }): Promise<CompiledBundle> {
   const { config, rootDir } = options;
+  const thinPages: ThinPage[] = [];
+  const crawlLive = () =>
+    crawlPublicSite({
+      siteUrl: config.siteUrl,
+      maxPages: config.maxPages,
+      fetchImpl: options.fetchImpl,
+      renderPage: options.renderPage,
+      onThinPage: (page) => thinPages.push(page),
+    });
   let primaryDocs: SourceDocument[];
   let openApiTools: CustomActionConfig[] = [];
   let source = config.source;
@@ -515,11 +528,7 @@ export async function compileAgentSite(options: {
     if (options.offline) {
       throw new Error("Cannot crawl public site when offline: true; use checkManifestEvidence or run `letter build` first.");
     }
-    primaryDocs = await crawlPublicSite({
-      siteUrl: config.siteUrl,
-      maxPages: config.maxPages,
-      fetchImpl: options.fetchImpl,
-    });
+    primaryDocs = await crawlLive();
   }
   // Lines most pages share (footer, sign-up form, repeated calls to action) are kept once, not on every page.
   primaryDocs = dropRepeatedChrome(primaryDocs);
@@ -533,7 +542,7 @@ export async function compileAgentSite(options: {
   // A failed crawl fails the build, as in crawl mode, so a redeploy never drops the published live-site pages.
   if (source === "repo" && primaryDocs.length === 0 && !skipLive && parsePublicOrigin(config.siteUrl)) {
     primaryDocs = dropRepeatedChrome(
-      await crawlPublicSite({ siteUrl: config.siteUrl, maxPages: config.maxPages, fetchImpl: options.fetchImpl }),
+      await crawlLive(),
     );
     source = "crawl";
   }
@@ -663,7 +672,7 @@ export async function compileAgentSite(options: {
     }
   }
 
-  return { manifest, files, passages, drift, brand };
+  return { manifest, files, passages, drift, brand, thinPages };
 }
 
 /**
