@@ -6,7 +6,7 @@ export const GITHUB_WORKFLOW_REL_PATH = ".github/workflows/letter-agent-site.yml
 export const PACKAGE_MANAGERS = ["npm", "pnpm", "yarn", "bun"] as const;
 export type PackageManager = (typeof PACKAGE_MANAGERS)[number];
 
-const BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
+const BRANCH_RE = /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/;
 
 export interface GithubActionWorkflowOptions {
   branch?: string;

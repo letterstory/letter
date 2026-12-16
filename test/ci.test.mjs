@@ -137,6 +137,9 @@ test("renderGithubActionWorkflow generates valid workflows per package manager a
   const numericBranchYml = renderGithubActionWorkflow({ branch: "2026.10", packageManager: "npm" });
   assert.match(numericBranchYml, /branches:\n\s+- "2026\.10"/);
 
+  const underscoreBranchYml = renderGithubActionWorkflow({ branch: "_production", packageManager: "npm" });
+  assert.match(underscoreBranchYml, /branches:\n\s+- "_production"/);
+
   assert.throws(() => renderGithubActionWorkflow({ branch: "main\n  tags:" }), /Invalid branch name/);
   assert.throws(() => renderGithubActionWorkflow({ branch: "" }), /Invalid branch name/);
   assert.throws(() => renderGithubActionWorkflow({ branch: "a..b" }), /Invalid branch name/);
