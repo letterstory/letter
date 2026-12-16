@@ -14,10 +14,10 @@ export const LINK_PLACEMENT_KEYS = ["line", "link", "llms", "head"] as const sat
 
 /** The words for each placement, once, for the CLI, the Letter app and anything else that lists them. */
 export const LINK_PLACEMENTS: Record<keyof LinkPlacements, { label: string; hint: string }> = {
-  line: { label: "Agent note", hint: "Invisible first line on every page. Tells agents where to ask. Optional." },
-  link: { label: "Footer link", hint: "Visible link to your Agent Site on every page." },
-  llms: { label: "llms.txt link", hint: "Link and how to ask, near the top of /llms.txt." },
-  head: { label: "Head link", hint: "Tag in each page's head that points agents to llms.txt." },
+  line: { label: "Agent note", hint: "Hidden line at the top of every page. Optional." },
+  link: { label: "Footer link", hint: "Visible on every page." },
+  llms: { label: "llms.txt link", hint: "Near the top of /llms.txt." },
+  head: { label: "Head link", hint: "Tag in each page's head." },
 };
 
 export interface SiteLinkCheckResult {
