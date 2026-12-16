@@ -79,6 +79,8 @@ test("a page with almost no text in its HTML is read as rendered, and its render
     rendered.push(url);
     assert.match(sourceHash, /^[0-9a-f]{64}$/);
     if (url.endsWith("/pricing")) return null;
+    // A render with no more text than the HTML still has its links followed.
+    if (url.endsWith("/about")) return { markdown: "[Team](/team)" };
     return {
       title: "Wallfacer: code review",
       markdown: `${long}\n\n[Docs](/docs) [Pricing](https://wallfacer.dev/pricing) [Elsewhere](https://other.com/x)`,
@@ -87,9 +89,11 @@ test("a page with almost no text in its HTML is read as rendered, and its render
   };
   const docs = await crawlPublicSite({ siteUrl: "https://wallfacer.dev", maxPages: 10, fetchImpl, renderPage, onThinPage: (p) => thin.push(p) });
   const byRoute = Object.fromEntries(docs.map((d) => [d.route, d]));
-  assert.deepEqual(Object.keys(byRoute).sort(), ["/", "/about", "/docs", "/pricing"]);
+  assert.deepEqual(Object.keys(byRoute).sort(), ["/", "/about", "/docs", "/pricing", "/team"]);
   assert.match(byRoute["/"].markdown, /^# Wallfacer: code review\n\nWallfacer reviews every pull request/);
   assert.equal(byRoute["/"].title, "Wallfacer: code review");
+  // Drift is read from the rendered text, not the HTML shell that stays the same.
+  assert.notEqual(byRoute["/"].sourceHash, byRoute["/pricing"].sourceHash);
   // A page with enough text in its HTML is never sent to the renderer.
   assert.ok(!rendered.includes("https://wallfacer.dev/docs"), rendered.join(","));
   assert.ok(!rendered.some((u) => u.includes("other.com")));

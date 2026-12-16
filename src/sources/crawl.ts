@@ -526,15 +526,18 @@ export async function crawlPublicSite(options: {
     if (!isNoindex(res, raw)) {
       let title = extractHtmlTitle(raw, route === "/" ? originUrl.hostname : route);
       let markdown = contentType.includes("text/markdown") ? raw.trim() : htmlPageToMarkdown(raw, title);
+      let sourceHash = sha256(raw);
       const plainChars = pageTextChars(markdown);
       if (contentType.includes("text/html") && plainChars < MIN_PAGE_TEXT_CHARS) {
         const rendered = options.renderPage ? await options.renderPage(finalUrl, sha256(raw)).catch(() => null) : null;
         const better = rendered && pageTextChars(rendered.markdown) > plainChars;
+        if (rendered) links.push(...renderedLinks(rendered, resolvedUrl));
         if (rendered && better) {
           title = rendered.title?.trim() || title;
           const text = rendered.markdown.trim();
           markdown = /^# /m.test(text) ? text : `# ${title}\n\n${text}`;
-          links.push(...renderedLinks(rendered, resolvedUrl));
+          // The HTML shell stays the same when the rendered text changes: drift is read from the text.
+          sourceHash = sha256(markdown);
         }
         options.onThinPage?.({ url: finalUrl, rendered: Boolean(better) });
       }
@@ -544,7 +547,7 @@ export async function crawlPublicSite(options: {
         markdown,
         canonicalUrl: finalUrl,
         sourceRef: finalUrl,
-        sourceHash: sha256(raw),
+        sourceHash,
         owner: "generated",
       });
     }
