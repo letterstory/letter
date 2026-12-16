@@ -785,8 +785,8 @@ test("CLI connect reports Local HTTPS as pending until CNAME points to Letter", 
 });
 
 test("CLI login pins default OAuth scopes for PKCE and device flows, with --scope opt-in", async () => {
-  assert.deepEqual(DEFAULT_OAUTH_SCOPES, ["visitors:read", "visitors:write", "offline_access"]);
-  assert.equal(DEFAULT_OAUTH_SCOPE, "visitors:read visitors:write offline_access");
+  assert.deepEqual(DEFAULT_OAUTH_SCOPES, ["visitors:read", "visitors:write", "site:read", "offline_access"]);
+  assert.equal(DEFAULT_OAUTH_SCOPE, "visitors:read visitors:write site:read offline_access");
 
   const configDir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-scopes-"));
   const origLog = console.log;
@@ -867,7 +867,7 @@ test("CLI login pins default OAuth scopes for PKCE and device flows, with --scop
     );
 
     // 2. Opt-in broader scope via --scope on PKCE login
-    const broaderPkceScope = "visitors:read visitors:write site:read offline_access";
+    const broaderPkceScope = "visitors:read visitors:write site:read site:write offline_access";
     assert.equal(
       await runCli(["login", "--url", apiBase, "--no-open", "--scope", broaderPkceScope], configDir, {
         configDir,
@@ -1083,6 +1083,89 @@ test("letter deploy never uploads an env model key unless --use-env-key", async 
     );
   } finally {
     console.log = origLog;
+    await rm(dir, { recursive: true, force: true });
+    await rm(configDir, { recursive: true, force: true });
+  }
+});
+
+test("CLI build reads browser-rendered pages through the signed-in hosted read_url; check --offline never does", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-rendered-"));
+  const configDir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-rendered-config-"));
+  const origFetch = globalThis.fetch;
+  const origLog = console.log;
+  const origWarn = console.warn;
+  const logs = [];
+  console.log = (...a) => logs.push(a.join(" "));
+  console.warn = (...a) => logs.push(a.join(" "));
+  const mcpCalls = [];
+  const shell = `<!doctype html><html><head><title>Converts</title></head><body><div id="root"></div></body></html>`;
+  const renderedText = "Converts turns website visitors into booked calls with an AI sales agent that answers questions. ".repeat(6);
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(String(input));
+    if (url.hostname === "app.letter.test" && url.pathname === "/api/mcp") {
+      const body = JSON.parse(init.body);
+      mcpCalls.push({ auth: init.headers.authorization, body });
+      const payload = { ok: true, url: body.params.arguments.url, title: "Converts", text: renderedText, next_offset: null, link_evidence: { version: 2, scope: "document", truncated: false, links: [] } };
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify(payload) }] } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (url.hostname === "converts.example") {
+      if (url.pathname === "/sitemap.xml") return new Response("", { status: 404 });
+      return new Response(shell, { status: 200, headers: { "content-type": "text/html" } });
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  };
+  try {
+    await writeFile(
+      path.join(dir, "letter.config.mjs"),
+      `export default { name: "Converts", siteUrl: "https://converts.example", source: "crawl", outDir: ".letter/dist", maxPages: 3 };\n`,
+      "utf8",
+    );
+
+    // Not signed in: the thin page is kept and flagged.
+    assert.equal(await runCli(["build"], dir, { configDir }), 0);
+    assert.equal(mcpCalls.length, 0);
+    assert.ok(logs.some((l) => /1 page\(s\) have almost no text.*letter login/.test(l)), logs.join("\n"));
+
+    await writeFile(path.join(configDir, "config.json"), JSON.stringify({ apiKey: "ls_test_key", apiUrl: "https://app.letter.test" }), "utf8");
+    logs.length = 0;
+    assert.equal(await runCli(["build"], dir, { configDir }), 0);
+    assert.equal(mcpCalls.length, 1);
+    assert.equal(mcpCalls[0].auth, "Bearer ls_test_key");
+    assert.equal(mcpCalls[0].body.params.name, "read_url");
+    assert.equal(mcpCalls[0].body.params.arguments.url, "https://converts.example/");
+    assert.ok(logs.some((l) => /Read 1 browser-rendered page/.test(l)), logs.join("\n"));
+    const index = await readFile(path.join(dir, ".letter", "dist", "pages", "index.md"), "utf8").catch(() => "");
+    const passages = await readFile(path.join(dir, ".letter", "dist", "index", "passages.json"), "utf8").catch(() => "");
+    assert.match(index + passages, /booked calls with an AI sales agent/);
+
+    // A rebuild reuses the cached rendered read while the raw HTML is unchanged.
+    assert.equal(await runCli(["build"], dir, { configDir }), 0);
+    assert.equal(mcpCalls.length, 1);
+
+    // check --offline never reads through the hosted endpoint, even with no cached read.
+    await rm(path.join(dir, ".letter", "rendered.json"), { force: true });
+    await runCli(["check", "--offline"], dir, { configDir }).catch(() => 1);
+    assert.equal(mcpCalls.length, 1);
+
+    // A missing scope stops hosted reads and says to log in again.
+    await rm(path.join(dir, ".letter", "rendered.json"), { force: true });
+    globalThis.fetch = ((prev) => async (input, init) => {
+      if (String(input).endsWith("/api/mcp")) {
+        mcpCalls.push({});
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { isError: true, content: [{ type: "text", text: "API key is not authorized for capability site:read" }] } }), { status: 200 });
+      }
+      return prev(input, init);
+    })(globalThis.fetch);
+    logs.length = 0;
+    assert.equal(await runCli(["build"], dir, { configDir }), 0);
+    assert.ok(logs.some((l) => /almost no text.*letter login` again/.test(l)), logs.join("\n"));
+  } finally {
+    globalThis.fetch = origFetch;
+    console.log = origLog;
+    console.warn = origWarn;
     await rm(dir, { recursive: true, force: true });
     await rm(configDir, { recursive: true, force: true });
   }

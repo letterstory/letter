@@ -62,3 +62,49 @@ test("mock product surfaces and aria-hidden decoration are chrome", () => {
   assert.equal(isChromeElement("div", ' class="pricing-table"'), false);
   assert.equal(isChromeElement("div", ' aria-hidden="false"'), false);
 });
+
+test("a page with almost no text in its HTML is read as rendered, and its rendered links are followed", async () => {
+  const shell = `<!doctype html><html><head><title>Wallfacer</title></head><body><div id="root"></div><script src="/app.js"></script></body></html>`;
+  const long = "Wallfacer reviews every pull request before it merges and explains each finding in plain words. ".repeat(6);
+  const full = `<!doctype html><html><head><title>Docs</title></head><body><main><h1>Docs</h1><p>${long}</p></main></body></html>`;
+  const fetchImpl = async (url) => {
+    const u = new URL(url);
+    if (u.pathname === "/sitemap.xml") return new Response("", { status: 404 });
+    if (u.pathname === "/docs") return new Response(full, { status: 200, headers: { "content-type": "text/html" } });
+    return new Response(shell, { status: 200, headers: { "content-type": "text/html" } });
+  };
+  const rendered = [];
+  const thin = [];
+  const renderPage = async (url, sourceHash) => {
+    rendered.push(url);
+    assert.match(sourceHash, /^[0-9a-f]{64}$/);
+    if (url.endsWith("/pricing")) return null;
+    return {
+      title: "Wallfacer: code review",
+      markdown: `${long}\n\n[Docs](/docs) [Pricing](https://wallfacer.dev/pricing) [Elsewhere](https://other.com/x)`,
+      links: ["https://wallfacer.dev/about"],
+    };
+  };
+  const docs = await crawlPublicSite({ siteUrl: "https://wallfacer.dev", maxPages: 10, fetchImpl, renderPage, onThinPage: (p) => thin.push(p) });
+  const byRoute = Object.fromEntries(docs.map((d) => [d.route, d]));
+  assert.deepEqual(Object.keys(byRoute).sort(), ["/", "/about", "/docs", "/pricing"]);
+  assert.match(byRoute["/"].markdown, /^# Wallfacer: code review\n\nWallfacer reviews every pull request/);
+  assert.equal(byRoute["/"].title, "Wallfacer: code review");
+  // A page with enough text in its HTML is never sent to the renderer.
+  assert.ok(!rendered.includes("https://wallfacer.dev/docs"), rendered.join(","));
+  assert.ok(!rendered.some((u) => u.includes("other.com")));
+  // A render that returns nothing keeps the raw read and is reported as unrendered.
+  assert.equal(byRoute["/pricing"].markdown.trim(), "# Wallfacer");
+  assert.deepEqual(thin.find((p) => p.url.endsWith("/pricing")), { url: "https://wallfacer.dev/pricing", rendered: false });
+  assert.deepEqual(thin.find((p) => p.url === "https://wallfacer.dev/"), { url: "https://wallfacer.dev/", rendered: true });
+});
+
+test("a render that throws or reads less than the raw HTML keeps the raw read", async () => {
+  const page = `<!doctype html><html><head><title>Acme</title></head><body><main><h1>Acme</h1><p>Short raw text here.</p></main></body></html>`;
+  const fetchImpl = async (url) =>
+    new URL(url).pathname === "/sitemap.xml" ? new Response("", { status: 404 }) : new Response(page, { status: 200, headers: { "content-type": "text/html" } });
+  for (const renderPage of [async () => { throw new Error("down"); }, async () => ({ markdown: "Hi" })]) {
+    const docs = await crawlPublicSite({ siteUrl: "https://acme.com", maxPages: 1, fetchImpl, renderPage });
+    assert.match(docs[0].markdown, /Short raw text here\./);
+  }
+});
