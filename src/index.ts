@@ -137,6 +137,22 @@ export {
 } from "./cms/index.js";
 
 export {
+  GITHUB_WORKFLOW_REL_PATH,
+  PACKAGE_MANAGERS,
+  isPackageManager,
+  isValidBranchName,
+  detectDefaultBranch,
+  detectPackageManager,
+  renderGithubActionWorkflow,
+  hasGithubActionWorkflow,
+  writeGithubActionWorkflow,
+  type PackageManager,
+  type GithubActionWorkflowOptions,
+  type WriteGithubActionWorkflowOptions,
+  type WriteGithubActionWorkflowResult,
+} from "./ci.js";
+
+export {
   answerQuestion,
   retrievePassages,
   formatNlwebResponse,

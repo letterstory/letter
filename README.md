@@ -112,10 +112,10 @@ Level 2 serves `/llms.txt` from the Agent Site instead of your own file, so your
 Level 3 in CI:
 
 ```bash
-npx @letterstory/letter build && npx @letterstory/letter check && npx @letterstory/letter deploy
+npx @letterstory/letter ci   # writes .github/workflows/letter-agent-site.yml (or pass --ci to `letter init`)
 ```
 
-Set `LETTER_API_KEY` in your CI secrets.
+Set `LETTER_API_KEY` in your GitHub Actions secrets so every push rebuilds and deploys automatically.
 
 `deploy` never uploads a model key from your environment. If it finds `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY` and your org has no key for that provider, it prints the `letter keys set` line to run; pass `--use-env-key` to set it.
 
@@ -138,7 +138,8 @@ Adapters ship in the package: `@letterstory/letter/node`, `/worker`, `/vercel` a
 
 | Command | What it does |
 |---|---|
-| `letter init [url]` | Writes `letter.config.mjs`. With a URL it crawls the site; with `--url` or nothing it reads your repo. |
+| `letter init [url] [--ci]` | Writes `letter.config.mjs`. With a URL it crawls the site; with `--url` or nothing it reads your repo. Pass `--ci` to also add the GitHub Action workflow. |
+| `letter ci` | Writes `.github/workflows/letter-agent-site.yml` to rebuild and deploy on push. |
 | `letter build` | Builds the Agent Site into `.letter/dist`. |
 | `letter dev` | Runs it locally on port 4321. |
 | `letter test "question"` | Asks the built site a question. |
