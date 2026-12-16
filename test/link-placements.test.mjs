@@ -148,7 +148,8 @@ test("the setup prompt runs init and deploy, handles an unclaimed preview, then 
   assert.match(prompt, /npx @letterstory\/letter deploy\n/);
   assert.match(prompt, /preview that expires in 72 hours and prints a claim link\. Give the user the claim link/);
   assert.match(prompt, /Never link the preview address\./);
-  assert.match(prompt, /4\. Commit on a new branch and open a pull request\. Don't deploy anything else\./);
+  assert.match(prompt, /4\. Commit the config and your edits on a new branch \(even if you stopped at the claim link\) and open a pull request\. Don't deploy anything else\./);
+  assert.match(prompt, /If it prints no claim link, it deployed to the user's account: link the address it printed\./);
   // One author: every step of the link prompt is in the setup prompt, word for word.
   const link = buildCodingAgentLinkPrompt({ siteUrl: "https://acme.com", agentUrl: "https://acme.agents.letter.dev" });
   const linkLines = link.split("\n").slice(1, -1).map((l) => l.replace(/^\d+\. /, "").trim());
@@ -192,7 +193,7 @@ test("the link prompt's exact text is pinned, so the app and the CLI cannot drif
       `2. In the shared footer on every page, add this visible link in the initial HTML so it works without JavaScript, and link /llms.txt from the footer too: ${entry.footer}`,
       `3. In /llms.txt (create it if there is none), add near the top:\n   ${entry.llmsLink}\n   ${entry.llmsAsk}`,
       `4. In the shared <head>, add: ${entry.headTag}`,
-      "Verify the sentence is in the initial HTML of the homepage and one interior page, the footer link is visible, and /llms.txt serves the link as text/markdown. The footer and /llms.txt links must open the Agent Site index without submitting a question. Change nothing else.",
+      "Verify the sentence is in the initial HTML of the homepage and one interior page, the footer link is visible, and /llms.txt serves the link as text or Markdown. The footer and /llms.txt links must open the Agent Site index without submitting a question. Don't add server or hosting config for it. Change nothing else.",
     ].join("\n"),
   );
 });
