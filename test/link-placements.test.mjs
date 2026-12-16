@@ -61,9 +61,11 @@ test("each placement has one label and one short hover note", () => {
   assert.deepEqual([...LINK_PLACEMENT_KEYS].sort(), ["head", "line", "link", "llms"]);
   for (const key of LINK_PLACEMENT_KEYS) {
     assert.ok(LINK_PLACEMENTS[key].label.length > 0);
-    assert.ok(LINK_PLACEMENTS[key].hint.length > 0 && LINK_PLACEMENTS[key].hint.length <= 70, key);
+    assert.ok(LINK_PLACEMENTS[key].hint.length > 0 && LINK_PLACEMENTS[key].hint.length <= 80, key);
   }
   assert.equal(LINK_PLACEMENTS.line.label, "Agent note");
+  // It is not needed to count as linked, so the note says so.
+  assert.match(LINK_PLACEMENTS.line.hint, /Optional\.$/);
   assert.equal(LINK_PLACEMENTS.head.label, "Head link");
 });
 
