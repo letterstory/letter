@@ -114,24 +114,25 @@ test("renderGithubActionWorkflow generates valid workflows per package manager a
   assert.match(npmYml, /branches:\n\s+- main/);
   assert.match(npmYml, /workflow_dispatch:/);
   assert.match(npmYml, /LETTER_API_KEY: \$\{\{ secrets\.LETTER_API_KEY \}\}/);
+  assert.match(npmYml, /if \[ -z "\$LETTER_API_KEY" \]; then/);
   assert.match(npmYml, /npm_config_yes: "true"/);
-  assert.match(npmYml, /run: npx @letterstory\/letter build && npx @letterstory\/letter deploy/);
+  assert.match(npmYml, /npx @letterstory\/letter build && npx @letterstory\/letter deploy/);
 
   const pnpmNoField = renderGithubActionWorkflow({ branch: "master", packageManager: "pnpm", hasPackageManagerField: false });
   assert.match(pnpmNoField, /branches:\n\s+- master/);
   assert.match(pnpmNoField, /uses: pnpm\/action-setup@v4\n\s+with:\n\s+version: 9/);
-  assert.match(pnpmNoField, /run: pnpm dlx @letterstory\/letter build && pnpm dlx @letterstory\/letter deploy/);
+  assert.match(pnpmNoField, /pnpm dlx @letterstory\/letter build && pnpm dlx @letterstory\/letter deploy/);
 
   const pnpmWithField = renderGithubActionWorkflow({ branch: "main", packageManager: "pnpm", hasPackageManagerField: true });
   assert.match(pnpmWithField, /uses: pnpm\/action-setup@v4/);
   assert.doesNotMatch(pnpmWithField, /version: 9/);
 
   const yarnYml = renderGithubActionWorkflow({ branch: "main", packageManager: "yarn" });
-  assert.match(yarnYml, /run: npx @letterstory\/letter build && npx @letterstory\/letter deploy/);
+  assert.match(yarnYml, /npx @letterstory\/letter build && npx @letterstory\/letter deploy/);
 
   const bunYml = renderGithubActionWorkflow({ branch: "main", packageManager: "bun" });
   assert.match(bunYml, /uses: oven-sh\/setup-bun@v2/);
-  assert.match(bunYml, /run: bunx @letterstory\/letter build && bunx @letterstory\/letter deploy/);
+  assert.match(bunYml, /bunx @letterstory\/letter build && bunx @letterstory\/letter deploy/);
 
   assert.throws(() => renderGithubActionWorkflow({ branch: "main\n  tags:" }), /Invalid branch name/);
   assert.throws(() => renderGithubActionWorkflow({ branch: "" }), /Invalid branch name/);

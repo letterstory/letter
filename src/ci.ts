@@ -200,7 +200,12 @@ export function renderGithubActionWorkflow(options: GithubActionWorkflowOptions 
       `      - name: Build and deploy Agent Site`,
       `        env:`,
       ...envLines,
-      `        run: ${runLine}`,
+      `        run: |`,
+      `          if [ -z "$LETTER_API_KEY" ]; then`,
+      `            echo "::error::LETTER_API_KEY secret is not set. Add it in repository Settings -> Secrets and variables -> Actions."`,
+      `            exit 1`,
+      `          fi`,
+      `          ${runLine}`,
     ].join("\n"),
   );
 
