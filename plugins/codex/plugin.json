@@ -51,6 +51,7 @@
       },
       "review": {
         "commerce": false,
+        "demo_recording_url": "https://youtu.be/pvYLr7fOVEI",
         "test_cases": {
           "positive": [
             {
