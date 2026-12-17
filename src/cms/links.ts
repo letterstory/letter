@@ -10,7 +10,30 @@ export type LinkSpot = { where: (typeof LINK_SPOTS)[number]; text: string };
  */
 export type LinkPlacements = { line: boolean; link: boolean; head: boolean; llms: boolean };
 
-export const LINK_PLACEMENT_KEYS = ["line", "link", "llms", "head"] as const satisfies readonly (keyof LinkPlacements)[];
+export type LinkPlacementKey = keyof LinkPlacements;
+
+/** Optional per-placement enablement overrides. Omitted keys keep their default (enabled when applicable). */
+export type LinkPlacementConfig = Partial<LinkPlacements>;
+
+/** Optional per-placement custom wording overrides. Empty or omitted strings keep the measured default. */
+export interface LinkWordingConfig {
+  /** Text inside the visually hidden first line (`line`). */
+  line?: string;
+  /** Visible footer link label (`link`). */
+  link?: string;
+  /** Description or line for `/llms.txt` (`llms`). */
+  llms?: string;
+  /** `title` attribute on `<link rel="alternate" type="text/markdown">` (`head`). */
+  head?: string;
+}
+
+/** Per-site overrides for which link placements to include and what wording each uses. */
+export interface LinkConfig {
+  placements?: LinkPlacementConfig;
+  wording?: LinkWordingConfig;
+}
+
+export const LINK_PLACEMENT_KEYS = ["line", "link", "llms", "head"] as const satisfies readonly LinkPlacementKey[];
 
 /** The words for each placement, once, for the CLI, the Letter app and anything else that lists them. */
 export const LINK_PLACEMENTS: Record<keyof LinkPlacements, { label: string; hint: string }> = {
@@ -395,11 +418,18 @@ export function placementsOf(
 }
 
 /**
- * Whether those entry points link the Agent Site. On the page, a visible link or the hidden line (agents read both);
- * for discovery, the llms.txt line or the `<head>` tag.
+ * Whether those entry points link the Agent Site. By default, on the page a visible link or the hidden line (agents
+ * read both), and for discovery the llms.txt line or the `<head>` tag. When `expected` is provided (e.g. a site
+ * configured a subset of placements), each non-empty group present in `expected` must have at least one match.
  */
-export function linkedBy(p: LinkPlacements): boolean {
-  return (p.link || p.line) && (p.llms || p.head);
+export function linkedBy(p: LinkPlacements, expected?: readonly LinkPlacementKey[]): boolean {
+  if (!expected) return (p.link || p.line) && (p.llms || p.head);
+  if (expected.length === 0) return false;
+  const page = expected.filter((k) => k === "link" || k === "line");
+  const disc = expected.filter((k) => k === "llms" || k === "head");
+  const pageOk = page.length === 0 || page.some((k) => p[k]);
+  const discOk = disc.length === 0 || disc.some((k) => p[k]);
+  return pageOk && discOk;
 }
 
 const MAX_CHECK_BYTES = 2 * 1024 * 1024;
