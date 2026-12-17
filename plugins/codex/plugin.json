@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "letter-agent-site",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Set up, verify, and deploy an Agent Site (Markdown twins, grounded /ask, Streamable HTTP /mcp, and llms.txt discovery) using @letterstory/letter.",
   "author": {
     "name": "Letterstory",

@@ -117,7 +117,7 @@ npx @letterstory/letter ci   # writes .github/workflows/letter-agent-site.yml (o
 
 Set `LETTER_API_KEY` in your GitHub Actions secrets so every push rebuilds and deploys automatically.
 
-`deploy` never uploads a model key from your environment. If it finds `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY` and your org has no key for that provider, it prints the `letter keys set` line to run; pass `--use-env-key` to set it.
+`deploy` never uploads a model key from your environment. It reads only Letter's own variables, never another tool's key: if it finds `LETTER_OPENAI_API_KEY`, `LETTER_ANTHROPIC_API_KEY`, `LETTER_OPENROUTER_API_KEY` or `LETTER_TYPESAFE_API_KEY` and your org has no key for that provider, it prints the `letter keys set` line to run; pass `--use-env-key` to set it.
 
 ## Host it yourself
 
@@ -147,7 +147,7 @@ Adapters ship in the package: `@letterstory/letter/node`, `/worker`, `/vercel` a
 | `letter deploy [--target …]` | Deploys to Letter, or builds for Node, Docker, Cloudflare or Vercel. |
 | `letter connect [host]` | Connects your own domain and checks its DNS and certificate. |
 | `letter login` | Signs in (browser, `--device` or `--key`). |
-| `letter keys` | Which model key your hosted Agent Site answers on. `letter keys set openai` (or `anthropic`, `openrouter`, `typesafe`: answers with quotes from your sources only) reads the key from stdin, a hidden prompt, `--from-env` (`OPENAI_API_KEY` etc.) or `--key`; `letter keys remove <provider>` takes it off. |
+| `letter keys` | Which model key your hosted Agent Site answers on. `letter keys set openai` (or `anthropic`, `openrouter`, `typesafe`: answers with quotes from your sources only) reads the key from stdin, a hidden prompt, `--from-env` (`LETTER_OPENAI_API_KEY` etc.) or `--key`; `letter keys remove <provider>` takes it off. |
 
 ## Configuration
 

@@ -11,7 +11,7 @@ Always run the CLI as `npx @letterstory/letter`. Bare `npx letter` is an unrelat
 
 ## Integration Levels (1–3)
 
-- **Level 1 — Hosted Agent Site (default):** Run steps 1–7 below (`init -> build -> test -> check -> deploy`) to host on Letter (`preview-<id>.letteraq.com` for anonymous previews, then `<slug>.agents.letter.dev` or a custom `letter.<domain>` CNAME after claiming). Never modifies application source files, middleware, or routing.
+- **Level 1 — Hosted Agent Site (default):** Run steps 1–7 below (`init -> build -> test -> check -> deploy`) to host on Letter: first an unlisted preview link (`preview-<random>.letteraq.com`), then, once a signed-in Letter account claims it, a public address (`<slug>.agents.letter.dev` or a custom `letter.<domain>` CNAME). Never modifies application source files, middleware, or routing.
 - **Level 2 — First-Party Proxy (opt-in):** Wire `createNextAgentSiteProxy` into `middleware.ts` so `/llms.txt`, `/agents.md`, `/ask`, `/mcp`, and `.md` twins serve directly on the primary domain.
 - **Level 3 — CI / Build Hook (opt-in):** Add `npx @letterstory/letter build && npx @letterstory/letter check && npx @letterstory/letter deploy` to the repo's CI/CD workflow (using `LETTER_API_KEY`) so the Agent Site updates automatically on every release.
 
@@ -56,14 +56,14 @@ Always run the CLI as `npx @letterstory/letter`. Bare `npx letter` is an unrelat
    npx @letterstory/letter check
    ```
 
-6. **Deploy (zero-auth preview + claim link)**
+6. **Deploy (unlisted preview link + claim link)**
    ```bash
    npx @letterstory/letter deploy
    ```
-   Report the preview URL and claim link to the user. Tell them:
-   - The preview lasts 72 hours unless claimed. Do not claim it for them.
+   Signed out, `deploy` makes an unlisted preview: a random address only the user is given, marked `noindex`, listed nowhere. Publishing at a public address takes a signed-in Letter account: the user claims the preview (or runs `letter login` first). Report the preview link and claim link to the user. Tell them:
+   - Share the preview link only with people who should see it. It lasts 72 hours unless claimed. Do not claim it for them.
    - Markdown twins, discovery files (`llms.txt`, `agents.md`, `/.well-known/mcp.json`), grounded `/ask`, and Streamable HTTP `/mcp` all work immediately on the preview URL.
-   - After claiming, the site gets a hosted live URL (`*.agents.letter.dev`), and they can run `npx @letterstory/letter connect letter.<domain>` to attach a custom domain via CNAME to `cname.letteraq.com`.
+   - Claiming signs them in to Letter; the site then gets a hosted live URL (`*.agents.letter.dev`), and they can run `npx @letterstory/letter connect letter.<domain>` to attach a custom domain via CNAME to `cname.letteraq.com`.
 
    For self-hosting, pass `--target docker`, `--target node`, `--target worker`, or `--target vercel`.
 
@@ -80,10 +80,10 @@ Always run the CLI as `npx @letterstory/letter`. Bare `npx letter` is an unrelat
    When authenticated (via `letter login` or `LETTER_API_KEY`), `deploy` and `connect` print the site's Letter visitor script loader and publishable key (`lv_pub_...`).
    - Set `visitorKey: "<lv_pub_...>"` in `letter.config.mjs` (or pass `--visitor-key <lv_pub_...>` to `init`) so compiled Agent Site HTML includes it.
    - Check the repo's root HTML/layout (`app/layout.*`, `src/app/layout.*`, `pages/_document.*`, `index.html`, or Astro layout) for `lettervisit.com/v.js`. If it is not already installed, report the printed `<script>` snippet and ask before editing the app's root layout (Level 1 default setup does not modify application source files unless the user explicitly asks).
-   - On an unclaimed anonymous preview, there is no `lv_pub_...` key yet — tell the user that claiming the preview provides their Letter visitor script.
+   - On an unclaimed preview, there is no `lv_pub_...` key yet — tell the user that claiming the preview provides their Letter visitor script.
 
 9. **Model key (hosted only, optional)**
-   Letter answers the first 10,000 `/ask` and `/mcp` questions a month free. With the org's own key set, every question runs on it from the first, with no monthly limit: `npx @letterstory/letter keys set <openai|anthropic|openrouter|typesafe>` (signed in; pipe the key in or paste it at the prompt rather than `--key`, so it stays out of shell history). `letter keys` shows which are set; `letter keys remove <provider>` removes one. If `deploy` prints `Found ANTHROPIC_API_KEY…`, ask the user before setting it (`letter keys set anthropic --from-env`); never pass `--use-env-key` or `--from-env` on your own.
+   Letter answers the first 10,000 `/ask` and `/mcp` questions a month free. With the org's own key set, every question runs on it from the first, with no monthly limit: `npx @letterstory/letter keys set <openai|anthropic|openrouter|typesafe>` (signed in; pipe the key in or paste it at the prompt rather than `--key`, so it stays out of shell history). `letter keys` shows which are set; `letter keys remove <provider>` removes one. The key is sent to Letter (`app.letterstory.com`) and kept for the org's Agent Site. `--from-env` reads only Letter's own variable (`LETTER_OPENAI_API_KEY`, `LETTER_ANTHROPIC_API_KEY`, `LETTER_OPENROUTER_API_KEY`, `LETTER_TYPESAFE_API_KEY`), never `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. Never pass `--use-env-key` or `--from-env` on your own, and never copy another tool's key into a `LETTER_*` variable for the user.
 
 ## Optional Level 2: Next.js First-Party Middleware
 

@@ -1,7 +1,7 @@
 {
   "name": "letter-agent-site",
   "displayName": "Letter Agent Site",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Set up, verify, and deploy an Agent Site (Markdown twins, grounded /ask, Streamable HTTP /mcp, and llms.txt discovery) using @letterstory/letter.",
   "author": {
     "name": "Letterstory",

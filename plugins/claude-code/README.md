@@ -45,10 +45,16 @@ By default, the skill runs Level 1 (hosted Agent Site: `init -> build -> test ->
 The plugin declares no connectors. These commands contact Letter's servers:
 
 - `init` and crawl mode fetch your live site's public pages.
-- `deploy` uploads the built Agent Site (public page text, Markdown twins, discovery files) to Letter hosting (`preview-<id>.letteraq.com`, then `<slug>.agents.letter.dev` once claimed).
+- `deploy` uploads the built Agent Site (public page text, Markdown twins, discovery files) to Letter hosting. Signed out, that is an unlisted preview link (`preview-<random>.letteraq.com`, `noindex`, listed nowhere). A public address (`<slug>.agents.letter.dev` or your own domain) needs a signed-in Letter account: claim the preview or run `letter login` first.
 - `/ask` and `/mcp` on the hosted site answer agent questions from those pages.
 
 Only public pages are sent; `noindex` pages and private routes (`/api`, `/auth`, `/dashboard`, `/admin`, `/login`, `/oauth`, `/invite`) are skipped. No personal data is read or stored. An unclaimed preview is deleted after 72 hours; a claimed site stays hosted until you delete it. Self-hosting (`deploy --target docker|node|worker|vercel`) sends nothing to Letter.
+
+## Credentials
+
+- **Your Letter key** (`letter login`, or `LETTER_API_KEY` in CI) is sent only to Letter's API at `app.letterstory.com`.
+- **An Evidence key**, only if you set `evidence.apiKeyEnv` in `letter.config.mjs`: sent only to your Evidence URL (`evidence.letter.dev` by default), over HTTPS.
+- **A model key** (OpenAI, Anthropic, OpenRouter or Typesafe), only if you run `letter keys set`: Letter receives it at `app.letterstory.com` and keeps it for your org so your Agent Site answers on it. It is read from the prompt, stdin, `--key`, or with `--from-env` from Letter's own variable (`LETTER_OPENAI_API_KEY`, `LETTER_ANTHROPIC_API_KEY`, `LETTER_OPENROUTER_API_KEY`, `LETTER_TYPESAFE_API_KEY`). The plugin never reads `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or any other tool's key.
 
 ## Requirements
 

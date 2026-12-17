@@ -982,13 +982,19 @@ test("letter keys: status, set (flag and stdin), remove, all on the org's model-
     assert.equal(await runCli(["keys", "set", "openai", "--key", "sk-bad-key-123"], process.cwd(), io), 1);
     assert.match(errors.at(-1), /OpenAI didn't accept that key\./);
 
-    // --from-env reads the provider's env var; a multi-line pipe and a pipe that never sends are refused, sending nothing.
+    // --from-env reads Letter's own name for the provider's key, never the provider's usual one (which another tool's key
+    // lives in); a multi-line pipe and a pipe that never sends are refused, sending nothing.
     assert.equal(
-      await runCli(["keys", "set", "openrouter", "--from-env"], process.cwd(), { ...io, env: { OPENROUTER_API_KEY: "sk-or-env-1" } }),
+      await runCli(["keys", "set", "openrouter", "--from-env"], process.cwd(), { ...io, env: { LETTER_OPENROUTER_API_KEY: "sk-or-env-1" } }),
       0,
     );
     assert.deepEqual(JSON.parse(calls.at(-1).body), { provider: "openrouter", key: "sk-or-env-1" });
     const sent = calls.length;
+    assert.equal(
+      await runCli(["keys", "set", "openrouter", "--from-env"], process.cwd(), { ...io, env: { OPENROUTER_API_KEY: "sk-or-usual" } }),
+      1,
+    );
+    assert.match(errors.at(-1), /LETTER_OPENROUTER_API_KEY isn't set\./);
     await assert.rejects(
       runCli(["keys", "set", "openai"], process.cwd(), { ...io, stdin: Readable.from(["A=1\nOPENAI_API_KEY=sk-x\n"]) }),
       /one line/,
@@ -1003,7 +1009,7 @@ test("letter keys: status, set (flag and stdin), remove, all on the org's model-
 
     // Typesafe: its own env var, the same request.
     assert.equal(
-      await runCli(["keys", "set", "typesafe", "--from-env"], process.cwd(), { ...io, env: { TYPESAFE_API_KEY: "ts-env-123" } }),
+      await runCli(["keys", "set", "typesafe", "--from-env"], process.cwd(), { ...io, env: { LETTER_TYPESAFE_API_KEY: "ts-env-123" } }),
       0,
     );
     assert.deepEqual(JSON.parse(calls.at(-1).body), { provider: "typesafe", key: "ts-env-123" });
@@ -1052,7 +1058,7 @@ test("letter deploy never uploads an env model key unless --use-env-key", async 
     }
     throw new Error(`unexpected ${u.pathname}`);
   };
-  const env = { ANTHROPIC_API_KEY: "sk-ant-env", OPENAI_API_KEY: "sk-openai-env" };
+  const env = { LETTER_ANTHROPIC_API_KEY: "sk-ant-env", LETTER_OPENAI_API_KEY: "sk-openai-env" };
   try {
     await mkdir(path.join(dir, "docs"), { recursive: true });
     await writeFile(path.join(dir, "docs", "index.md"), "# Acme\n\nDocs.\n", "utf8");
@@ -1062,15 +1068,15 @@ test("letter deploy never uploads an env model key unless --use-env-key", async 
 
     assert.equal(await runCli(["deploy"], dir, io), 0);
     const out = logs.join("\n");
-    assert.match(out, /Found ANTHROPIC_API_KEY\. To answer on it: letter keys set anthropic --from-env/);
-    assert.doesNotMatch(out, /OPENAI_API_KEY/, "a provider the org already has a key for says nothing");
+    assert.match(out, /Found LETTER_ANTHROPIC_API_KEY\. To answer on it: letter keys set anthropic --from-env/);
+    assert.doesNotMatch(out, /LETTER_OPENAI_API_KEY/, "a provider the org already has a key for says nothing");
     assert.doesNotMatch(out, /sk-ant-env/);
     assert.equal(puts.length, 0);
 
     logs.length = 0;
     assert.equal(await runCli(["deploy", "--use-env-key"], dir, io), 0);
     assert.deepEqual(puts, [{ provider: "anthropic", key: "sk-ant-env" }]);
-    assert.match(logs.join("\n"), /Set your anthropic key from ANTHROPIC_API_KEY\./);
+    assert.match(logs.join("\n"), /Set your anthropic key from LETTER_ANTHROPIC_API_KEY\./);
     assert.doesNotMatch(logs.join("\n"), /failing/, "a healthy key says nothing");
 
     // A failing key: one line with the app's words and what to run.
