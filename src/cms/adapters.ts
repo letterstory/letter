@@ -140,7 +140,7 @@ function formatLlmsSnippet(entry: AgentSiteEntryPoints, asks: boolean, customLlm
  * discovery tag in `wp_head`, and optionally outputs the Letter visitor script.
  */
 function quoteShellArg(value: string): string {
-  return `'${value.replace(/'/g, "'\\''")}'`;
+  return `"${value.replace(/[\\"$`]/g, "\\$&")}"`;
 }
 
 function formatWordPressEmitCommand(placements?: LinkPlacementConfig, wording?: LinkWordingConfig): string {
@@ -153,10 +153,10 @@ function formatWordPressEmitCommand(placements?: LinkPlacementConfig, wording?: 
   const linkText = cleanText(wording?.link);
   const llmsText = cleanText(wording?.llms);
   const headTitle = cleanText(wording?.head);
-  if (lineText) args.push("--line-text", quoteShellArg(lineText));
-  if (linkText) args.push("--link-text", quoteShellArg(linkText));
-  if (llmsText) args.push("--llms-text", quoteShellArg(llmsText));
-  if (headTitle) args.push("--head-title", quoteShellArg(headTitle));
+  if (lineText) args.push(`--line-text=${quoteShellArg(lineText)}`);
+  if (linkText) args.push(`--link-text=${quoteShellArg(linkText)}`);
+  if (llmsText) args.push(`--llms-text=${quoteShellArg(llmsText)}`);
+  if (headTitle) args.push(`--head-title=${quoteShellArg(headTitle)}`);
   return args.join(" ");
 }
 

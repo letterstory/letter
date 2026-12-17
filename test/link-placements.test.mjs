@@ -326,7 +326,7 @@ test("all four placements and their wordings are independently configurable acro
       assert.ok(guide.wordpressPluginPhp.includes("Product FAQ"));
       const llmsStep = guide.steps.find((s) => /llms\.txt/i.test(s.title));
       assert.ok(llmsStep?.detail.includes("--no-line --no-head"), "WordPress emit command should preserve opt-out flags");
-      assert.ok(llmsStep?.detail.includes("--link-text 'AI FAQ'"), "WordPress emit command should preserve wording flags");
+      assert.ok(llmsStep?.detail.includes('--link-text="AI FAQ"'), "WordPress emit command should preserve wording flags");
     }
   }
 });
