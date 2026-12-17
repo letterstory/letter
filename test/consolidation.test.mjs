@@ -91,7 +91,7 @@ test("link-check helpers match visible index links, landmarks, discovery tags, a
   assert.equal(showsLinkTo(`<a href="https://letter.acme.com/ask">Ask</a>`, host), false);
   // HTML catch-all response for /llms.txt does not count
   assert.equal(linksTo(`<!doctype html><html><body>https://letter.acme.com/</body></html>`, host), false);
-  assert.equal(linksTo(`- [FAQ](https://letter.acme.com): source of truth`, host), true);
+  assert.equal(linksTo(`- [FAQ](https://letter.acme.com): answers questions about acme.com that these pages don't`, host), true);
 
   const mockFetch = async (url) => {
     const u = String(url);
