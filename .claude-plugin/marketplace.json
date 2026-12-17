@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "letter-agent-site",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "source": "./plugins/claude-code",
       "description": "Set up, verify, and deploy an Agent Site (Markdown twins, grounded /ask, Streamable HTTP /mcp, and llms.txt discovery) using @letterstory/letter.",
       "homepage": "https://docs.letter.dev",
