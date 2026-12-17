@@ -138,6 +138,17 @@ test("detectSitePlatform records secondary strong signals in `also` and ignores 
   });
   assert.equal(leftover?.id, "nextjs");
   assert.deepEqual(leftover?.also, []);
+
+  const hubspotImgs = Array.from(
+    { length: 15 },
+    (_, i) => `<img src="https://123.fs1.hubspotusercontent-na1.net/hubfs/${i}.png">`,
+  ).join("");
+  const wpWithHubspot = detectSitePlatform({
+    url: "https://acme.com/",
+    headers: { link: '<https://acme.com/wp-json/>; rel="https://api.w.org/"' },
+    html: `<!doctype html><html><head><link href="/wp-content/themes/x/style.css"></head><body>${hubspotImgs}</body></html>`,
+  });
+  assert.equal(wpWithHubspot?.id, "wordpress");
 });
 
 test("probeSitePlatform blocks non-public URLs and cross-host redirects", async () => {

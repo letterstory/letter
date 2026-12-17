@@ -317,7 +317,11 @@ export function detectSitePlatform(reading: PlatformReading): DetectedPlatform |
     .filter((x) => x.hits.length > 0)
     .filter(
       (x, _, all) =>
-        !(x.p.mass && x.mass < LEFTOVER_MAX && all.some((y) => y.mass >= LEFTOVER_RATIO * Math.max(x.mass, 1))),
+        !(
+          x.p.mass &&
+          x.mass < LEFTOVER_MAX &&
+          all.some((y) => y.strong > 0 && y.mass >= LEFTOVER_RATIO * Math.max(x.mass, 1))
+        ),
     )
     .sort((a, b) => b.kinds - a.kinds || b.strong - a.strong || a.order - b.order);
 
