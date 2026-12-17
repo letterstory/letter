@@ -23,7 +23,27 @@ export const SITE_FRAMEWORK_IDS = [
 ] as const;
 
 export type SiteFrameworkId = (typeof SITE_FRAMEWORK_IDS)[number];
-export type SitePlatformId = SiteBuilderId | SiteFrameworkId;
+
+export const SITE_PLATFORM_IDS = [
+  "webflow",
+  "framer",
+  "wordpress",
+  "ghost",
+  "shopify",
+  "squarespace",
+  "wix",
+  "hubspot",
+  "nextjs",
+  "astro",
+  "gatsby",
+  "nuxt",
+  "hugo",
+  "jekyll",
+  "docusaurus",
+  "github_pages",
+] as const;
+
+export type SitePlatformId = (typeof SITE_PLATFORM_IDS)[number];
 export type PlatformKind = "builder" | "framework";
 
 export interface DetectedPlatform {
@@ -32,6 +52,8 @@ export interface DetectedPlatform {
   kind: PlatformKind;
   confidence: "high" | "medium" | "low";
   evidence: string[];
+  /** Other platforms with a strong signal on the same page, outscored by this one. */
+  also?: SitePlatformId[];
 }
 
 export interface PlatformReading {
@@ -62,7 +84,7 @@ type Prepared = {
   lower: string;
 };
 
-const PLATFORM_HTML_CHARS = 250_000;
+export const PLATFORM_HTML_CHARS = 250_000;
 const LEFTOVER_RATIO = 10;
 const LEFTOVER_MAX = 10;
 const MAX_PROBE_REDIRECTS = 5;
@@ -135,6 +157,16 @@ const PLATFORMS: ReadonlyArray<{
     ],
   },
   {
+    id: "ghost",
+    name: "Ghost",
+    kind: "builder",
+    signals: [
+      { kind: "html", text: "generator: Ghost", strong: true, test: meta("ghost") },
+      { kind: "asset", text: "Ghost content assets", strong: false, test: has("/content/images/") },
+      { kind: "html", text: "Ghost portal script", strong: false, test: has("ghost-portal") },
+    ],
+  },
+  {
     id: "shopify",
     name: "Shopify",
     kind: "builder",
@@ -172,6 +204,16 @@ const PLATFORMS: ReadonlyArray<{
       { kind: "html", text: "generator: Wix", strong: true, test: meta("wix") },
       { kind: "asset", text: "Wix asset host", strong: true, test: has("static.wixstatic.com") },
       { kind: "header", text: "Wix request id header", strong: true, test: header("x-wix-request-id") },
+    ],
+  },
+  {
+    id: "hubspot",
+    name: "HubSpot CMS",
+    kind: "builder",
+    signals: [
+      { kind: "html", text: "generator: HubSpot", strong: true, test: meta("hubspot") },
+      { kind: "asset", text: "HubSpot asset host", strong: false, test: has("hubspotusercontent") },
+      { kind: "header", text: "HubSpot cache header", strong: true, test: header("x-hs-cache-config") },
     ],
   },
   {
@@ -289,6 +331,7 @@ export function detectSitePlatform(reading: PlatformReading): DetectedPlatform |
     kind: best.p.kind,
     confidence,
     evidence: best.hits.map((h) => h.text),
+    also: scored.slice(1).flatMap((x) => (x.strong > 0 ? [x.p.id] : [])),
   };
 }
 
