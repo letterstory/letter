@@ -455,6 +455,7 @@ async function readCappedText(res: Response): Promise<string> {
 export async function checkSiteLinks(options: {
   siteUrl: string;
   agentHost: string;
+  expected?: readonly LinkPlacementKey[];
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }): Promise<SiteLinkCheckResult> {
@@ -505,7 +506,7 @@ export async function checkSiteLinks(options: {
   const own = new URL(origin).hostname.toLowerCase();
   const askHost = [...new Set([own, own.replace(/^www\./, ""), ...finalHosts])];
   const placements = placementsOf(html, llmsText, host, { askHost });
-  const linked = linkedBy(placements);
+  const linked = linkedBy(placements, options.expected);
 
   return {
     ok: linked,
