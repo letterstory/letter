@@ -210,7 +210,6 @@ const PLATFORMS: ReadonlyArray<{
     id: "hubspot",
     name: "HubSpot CMS",
     kind: "builder",
-    mass: ["hubspotusercontent", "hs-sites"],
     signals: [
       { kind: "html", text: "generator: HubSpot", strong: true, test: meta("hubspot") },
       { kind: "asset", text: "HubSpot asset host", strong: false, test: has("hubspotusercontent") },
@@ -317,12 +316,7 @@ export function detectSitePlatform(reading: PlatformReading): DetectedPlatform |
     .filter((x) => x.hits.length > 0)
     .filter(
       (x, _, all) =>
-        !(
-          x.p.mass &&
-          x.mass < LEFTOVER_MAX &&
-          x.hits.every((h) => h.kind === "asset") &&
-          all.some((y) => y.mass >= LEFTOVER_RATIO * Math.max(x.mass, 1))
-        ),
+        !(x.p.mass && x.mass < LEFTOVER_MAX && all.some((y) => y.mass >= LEFTOVER_RATIO * Math.max(x.mass, 1))),
     )
     .sort((a, b) => b.kinds - a.kinds || b.strong - a.strong || a.order - b.order);
 

@@ -150,11 +150,18 @@ test("detectSitePlatform records secondary strong signals in `also` and ignores 
   });
   assert.equal(wpWithHubspot?.id, "wordpress");
 
-  const astroAssets = Array.from({ length: 15 }, (_, i) => `<script src="/_astro/chunk.${i}.js"></script>`).join("");
+  const wpAssetOnlyWithHubspot = detectSitePlatform({
+    url: "https://acme.com/",
+    headers: {},
+    html: `<!doctype html><html><head><link href="/wp-content/themes/x/style.css"></head><body>${hubspotImgs}</body></html>`,
+  });
+  assert.equal(wpAssetOnlyWithHubspot?.id, "wordpress");
+
+  const astroAssets = Array.from({ length: 25 }, (_, i) => `<script src="/_astro/chunk.${i}.js"></script>`).join("");
   const astroWithFramer = detectSitePlatform({
     url: "https://acme.com/",
     headers: {},
-    html: `<!doctype html><html><body>${astroAssets}<img src="https://framerusercontent.com/images/old.png"></body></html>`,
+    html: `<!doctype html><html><head><meta name="generator" content="Astro v4"></head><body>${astroAssets}<div data-framer-name="hero"><img src="https://framerusercontent.com/images/old.png"></div></body></html>`,
   });
   assert.equal(astroWithFramer?.id, "astro");
 });
