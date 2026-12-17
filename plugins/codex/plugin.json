@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "letter-agent-site",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Set up, verify, and deploy an Agent Site (Markdown twins, grounded /ask, Streamable HTTP /mcp, and llms.txt discovery) using @letterstory/letter.",
   "author": {
     "name": "Letterstory",
@@ -57,42 +57,31 @@
             {
               "description": "Check a company site",
               "prompt": "How ready is stripe.com for AI agents?",
-              "tools_triggered": [
-                "check_agent_readiness"
-              ],
+              "tools_triggered": "check_agent_readiness",
               "expected_behavior": "Returns a score out of 100, a tier S to F, a one-line verdict and up to five fixes with the points each adds. If the site has no Agent Site, it also returns the init and deploy commands."
             },
             {
               "description": "Check my own site and say what to fix first",
               "prompt": "Audit https://acme.dev for agent readiness and tell me what to fix first.",
-              "tools_triggered": [
-                "check_agent_readiness"
-              ],
+              "tools_triggered": "check_agent_readiness",
               "expected_behavior": "Same report. The reply leads with the fix that has the largest gain."
             },
             {
               "description": "Preview an Agent Site",
               "prompt": "Make me a preview Agent Site for linear.app.",
-              "tools_triggered": [
-                "create_agent_site_preview"
-              ],
+              "tools_triggered": "create_agent_site_preview",
               "expected_behavior": "Returns a preview URL, the page count, a claim_url and the expiry time 72 hours out. The reply tells the person to open claim_url to keep it."
             },
             {
               "description": "Check, then preview",
               "prompt": "Check vercel.com for agents, and if it has no Agent Site, build a preview.",
-              "tools_triggered": [
-                "check_agent_readiness",
-                "create_agent_site_preview"
-              ],
+              "tools_triggered": "check_agent_readiness, create_agent_site_preview",
               "expected_behavior": "The report is shown first. Then the preview is built, with its URL and claim link."
             },
             {
               "description": "Set it up in the repo",
               "prompt": "How do I get an Agent Site for example-shop.com into my repo?",
-              "tools_triggered": [
-                "create_agent_site_preview"
-              ],
+              "tools_triggered": "create_agent_site_preview",
               "expected_behavior": "Gives npx @letterstory/letter init https://example-shop.com then npx @letterstory/letter deploy, plus the preview and claim link if one was built."
             }
           ],
