@@ -30,6 +30,7 @@ export {
   type CmsBuilderId,
   type CmsInstallStep,
   type CmsInstallGuide,
+  type LinkPromptOptions,
 } from "./adapters.js";
 
 export {
@@ -46,6 +47,10 @@ export {
   LINK_PLACEMENT_KEYS,
   checkSiteLinks,
   type LinkPlacements,
+  type LinkPlacementKey,
+  type LinkPlacementConfig,
+  type LinkWordingConfig,
+  type LinkConfig,
   type LinkSpot,
   type SiteLinkCheckResult,
 } from "./links.js";

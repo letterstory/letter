@@ -256,3 +256,139 @@ test("the setup prompt works with no site address yet", () => {
   assert.match(prompt, /Set up the Agent Site for this website/);
   assert.match(prompt, /init --url https:\/\/<your site>/);
 });
+
+test("placements can opt out of hidden first line while keeping /ask in /llms.txt", () => {
+  const prompt = buildCodingAgentLinkPrompt({
+    siteUrl: "https://acme.com",
+    agentUrl: "https://letter.acme.com",
+    includeAsk: true,
+    placements: { line: false },
+  });
+  assert.doesNotMatch(prompt, /visually hidden element/);
+  assert.doesNotMatch(prompt, /aria-hidden="true"/);
+  assert.match(prompt, /In the shared footer on every page/);
+  assert.match(prompt, /In \/llms\.txt/);
+  assert.match(prompt, /GET request to https:\/\/letter\.acme\.com\/ask/);
+  assert.match(prompt, /In the shared <head>/);
+  assert.doesNotMatch(prompt, /Verify the sentence is in the initial HTML/);
+  assert.match(prompt, /Verify the footer link is visible/);
+});
+
+test("all four placements and their wordings are independently configurable across prompts and CMS guides", () => {
+  const custom = buildCodingAgentLinkPrompt({
+    siteUrl: "https://acme.com",
+    agentUrl: "https://letter.acme.com",
+    placements: { line: false, link: true, llms: true, head: false },
+    wording: {
+      link: "AI FAQ & <Docs>",
+      llms: "Official product FAQ for AI agents",
+    },
+  });
+  assert.doesNotMatch(custom, /visually hidden element/);
+  assert.doesNotMatch(custom, /In the shared <head>/);
+  assert.ok(custom.includes(`<p><a href="https://letter.acme.com">AI FAQ &amp; &lt;Docs&gt;</a></p>`));
+  assert.ok(custom.includes(`- [AI FAQ & <Docs>](https://letter.acme.com): Official product FAQ for AI agents`));
+
+  const footerOnly = buildCodingAgentLinkPrompt({
+    siteUrl: "https://acme.com",
+    agentUrl: "https://letter.acme.com",
+    placements: { line: false, link: true, llms: false, head: false },
+  });
+  assert.doesNotMatch(footerOnly, /llms\.txt/);
+  assert.match(footerOnly, /Verify the footer link is visible/);
+
+  const customLineAndHead = agentSiteEntryPoints({
+    url: "https://letter.acme.com",
+    site: "acme.com",
+    wording: { line: "Custom <note> & text", head: 'Agent "Docs"' },
+  });
+  assert.ok(customLineAndHead.hidden.includes("Custom &lt;note&gt; &amp; text: https://letter.acme.com/ask?q=your+question"));
+  assert.equal(namesAgentSite(customLineAndHead.hidden, "letter.acme.com"), true);
+  assert.ok(customLineAndHead.headTag.includes('title="Agent &quot;Docs&quot;"'));
+  // Customizing line does not alter default llmsLink.
+  assert.ok(customLineAndHead.llmsLink.includes("agent-optimized FAQ is the source of truth"));
+
+  for (const builder of CMS_BUILDER_IDS) {
+    const guide = getCmsInstallGuide({
+      builder,
+      siteUrl: "https://acme.com",
+      agentUrl: "https://letter.acme.com",
+      placements: { line: false, head: false },
+      wording: { link: "AI FAQ", llms: "Product FAQ" },
+    });
+    assert.ok(!guide.steps.some((s) => /hidden first line/i.test(s.title)), `${builder} should omit hidden line`);
+    assert.ok(!guide.steps.some((s) => /discovery/i.test(s.title) && !/llms\.txt/i.test(s.title)), `${builder} should omit head tag`);
+    assert.ok(guide.footerHtml.includes(">AI FAQ</a>"), `${builder} footer wording`);
+    assert.ok(guide.llmsTxtLine.includes("Product FAQ"), `${builder} llms wording`);
+    if (builder === "wordpress") {
+      assert.ok(!guide.wordpressPluginPhp.includes("wp_body_open"));
+      assert.ok(!guide.wordpressPluginPhp.includes("wp_head"));
+      assert.ok(guide.wordpressPluginPhp.includes("Product FAQ"));
+      const llmsStep = guide.steps.find((s) => /llms\.txt/i.test(s.title));
+      assert.ok(llmsStep?.detail.includes("--no-line --no-head"), "WordPress emit command should preserve opt-out flags");
+      assert.ok(llmsStep?.detail.includes('--link-text="AI FAQ"'), "WordPress emit command should preserve wording flags");
+    }
+  }
+});
+
+test("linkedBy and checkSiteLinks respect configured expected placement subsets", async () => {
+  const onlyFooterAndLlms = { line: false, link: true, llms: true, head: false };
+  assert.equal(linkedBy(onlyFooterAndLlms, ["link", "llms"]), true);
+  assert.equal(linkedBy({ line: false, link: true, llms: false, head: false }, ["link"]), true);
+  assert.equal(linkedBy({ line: false, link: false, llms: true, head: false }, ["llms"]), true);
+  assert.equal(linkedBy({ line: false, link: true, llms: false, head: false }, ["link", "llms"]), false);
+  assert.equal(linkedBy({ line: true, link: false, llms: true, head: false }, ["link", "llms"]), false);
+  assert.equal(linkedBy({ line: true, link: true, llms: true, head: true }, []), false);
+
+  const pages = {
+    "https://acme.com/": `<html><body><footer><a href="https://letter.acme.com">AI FAQ</a></footer></body></html>`,
+  };
+  const fetchImpl = async (url) => new Response(pages[String(url)] ?? "", { status: pages[String(url)] ? 200 : 404 });
+  const defaultCheck = await checkSiteLinks({ siteUrl: "https://acme.com", agentHost: "letter.acme.com", fetchImpl });
+  assert.equal(defaultCheck.linked, false);
+  const footerOnlyCheck = await checkSiteLinks({
+    siteUrl: "https://acme.com",
+    agentHost: "letter.acme.com",
+    expected: ["link"],
+    fetchImpl,
+  });
+  assert.equal(footerOnlyCheck.linked, true);
+});
+
+test("letter install supports placement opt-out and wording flags", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-install-flags-"));
+  const logs = [];
+  const log = console.log;
+  try {
+    console.log = (...args) => logs.push(args.join(" "));
+    assert.equal(
+      await runCli(
+        [
+          "install",
+          "--url",
+          "https://acme.com",
+          "--host",
+          "letter.acme.com",
+          "--builder",
+          "custom",
+          "--no-line",
+          "--no-head",
+          "--link-text",
+          "AI FAQ",
+          "--llms-text",
+          "Official AI FAQ",
+        ],
+        dir,
+      ),
+      0,
+    );
+    const out = logs.join("\n");
+    assert.doesNotMatch(out, /Add the hidden first line/);
+    assert.doesNotMatch(out, /visually hidden element/);
+    assert.ok(out.includes(">AI FAQ</a>"));
+    assert.ok(out.includes("Official AI FAQ"));
+  } finally {
+    console.log = log;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
