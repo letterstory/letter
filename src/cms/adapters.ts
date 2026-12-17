@@ -101,7 +101,11 @@ export function agentSiteEntryPoints({
   const customLink = cleanText(wording?.link);
   const customLlms = cleanText(wording?.llms);
   const customHead = cleanText(wording?.head);
-  const sentence = customLine ?? defaultSentence;
+  const sentence = customLine
+    ? customLine.toLowerCase().includes(resolvedHost.toLowerCase()) || /https?:\/\/[^\s]+\/ask\b/i.test(customLine)
+      ? customLine
+      : `${customLine}: ${ask}?q=your+question`
+    : defaultSentence;
   const footerText = customLink ?? `For agent-optimized FAQ, see ${resolvedHost}`;
   const footer = customLink
     ? `<p><a href="${escapeHtmlAttr(cleanUrl)}">${escapeHtmlText(customLink)}</a></p>`

@@ -302,7 +302,8 @@ test("all four placements and their wordings are independently configurable acro
     site: "acme.com",
     wording: { line: "Custom <note> & text", head: 'Agent "Docs"' },
   });
-  assert.ok(customLineAndHead.hidden.includes("Custom &lt;note&gt; &amp; text"));
+  assert.ok(customLineAndHead.hidden.includes("Custom &lt;note&gt; &amp; text: https://letter.acme.com/ask?q=your+question"));
+  assert.equal(namesAgentSite(customLineAndHead.hidden, "letter.acme.com"), true);
   assert.ok(customLineAndHead.headTag.includes('title="Agent &quot;Docs&quot;"'));
   // Customizing line does not alter default llmsLink.
   assert.ok(customLineAndHead.llmsLink.includes("agent-optimized FAQ is the source of truth"));
@@ -323,11 +324,14 @@ test("all four placements and their wordings are independently configurable acro
       assert.ok(!guide.wordpressPluginPhp.includes("wp_body_open"));
       assert.ok(!guide.wordpressPluginPhp.includes("wp_head"));
       assert.ok(guide.wordpressPluginPhp.includes("Product FAQ"));
+      const llmsStep = guide.steps.find((s) => /llms\.txt/i.test(s.title));
+      assert.ok(llmsStep?.detail.includes("--no-line --no-head"), "WordPress emit command should preserve opt-out flags");
+      assert.ok(llmsStep?.detail.includes("--link-text 'AI FAQ'"), "WordPress emit command should preserve wording flags");
     }
   }
 });
 
-test("linkedBy respects configured expected placement subsets", () => {
+test("linkedBy and checkSiteLinks respect configured expected placement subsets", async () => {
   const onlyFooterAndLlms = { line: false, link: true, llms: true, head: false };
   assert.equal(linkedBy(onlyFooterAndLlms, ["link", "llms"]), true);
   assert.equal(linkedBy({ line: false, link: true, llms: false, head: false }, ["link"]), true);
@@ -335,6 +339,20 @@ test("linkedBy respects configured expected placement subsets", () => {
   assert.equal(linkedBy({ line: false, link: true, llms: false, head: false }, ["link", "llms"]), false);
   assert.equal(linkedBy({ line: true, link: false, llms: true, head: false }, ["link", "llms"]), false);
   assert.equal(linkedBy({ line: true, link: true, llms: true, head: true }, []), false);
+
+  const pages = {
+    "https://acme.com/": `<html><body><footer><a href="https://letter.acme.com">AI FAQ</a></footer></body></html>`,
+  };
+  const fetchImpl = async (url) => new Response(pages[String(url)] ?? "", { status: pages[String(url)] ? 200 : 404 });
+  const defaultCheck = await checkSiteLinks({ siteUrl: "https://acme.com", agentHost: "letter.acme.com", fetchImpl });
+  assert.equal(defaultCheck.linked, false);
+  const footerOnlyCheck = await checkSiteLinks({
+    siteUrl: "https://acme.com",
+    agentHost: "letter.acme.com",
+    expected: ["link"],
+    fetchImpl,
+  });
+  assert.equal(footerOnlyCheck.linked, true);
 });
 
 test("letter install supports placement opt-out and wording flags", async () => {
