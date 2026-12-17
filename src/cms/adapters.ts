@@ -135,6 +135,27 @@ function formatLlmsSnippet(entry: AgentSiteEntryPoints, asks: boolean, customLlm
  * that serves `/llms.txt` pointing to the Agent Site, emits the `<link rel="alternate" type="text/markdown">`
  * discovery tag in `wp_head`, and optionally outputs the Letter visitor script.
  */
+function quoteShellArg(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+function formatWordPressEmitCommand(placements?: LinkPlacementConfig, wording?: LinkWordingConfig): string {
+  const args = ["npx @letterstory/letter install --builder wordpress --emit"];
+  if (placements?.line === false) args.push("--no-line");
+  if (placements?.link === false) args.push("--no-link");
+  if (placements?.llms === false) args.push("--no-llms");
+  if (placements?.head === false) args.push("--no-head");
+  const lineText = cleanText(wording?.line);
+  const linkText = cleanText(wording?.link);
+  const llmsText = cleanText(wording?.llms);
+  const headTitle = cleanText(wording?.head);
+  if (lineText) args.push("--line-text", quoteShellArg(lineText));
+  if (linkText) args.push("--link-text", quoteShellArg(linkText));
+  if (llmsText) args.push("--llms-text", quoteShellArg(llmsText));
+  if (headTitle) args.push("--head-title", quoteShellArg(headTitle));
+  return args.join(" ");
+}
+
 export function buildWordPressPluginPhp(options: {
   siteUrl: string;
   agentUrl: string;
@@ -450,8 +471,7 @@ export function getCmsInstallGuide(options: {
           }),
           ...stepIf(wantLlms, {
             title: "Serve /llms.txt and discovery headers",
-            detail:
-              "Add the snippet below to /llms.txt in your WordPress web root, or run `npx @letterstory/letter install --builder wordpress --emit` for a drop-in MU-plugin.",
+            detail: `Add the snippet below to /llms.txt in your WordPress web root, or run \`${formatWordPressEmitCommand(options.placements, options.wording)}\` for a drop-in MU-plugin.`,
             code: llmsTxtLine,
           }),
           ...hiddenLineSteps(
