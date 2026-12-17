@@ -320,7 +320,8 @@ export function detectSitePlatform(reading: PlatformReading): DetectedPlatform |
         !(
           x.p.mass &&
           x.mass < LEFTOVER_MAX &&
-          all.some((y) => y.strong > 0 && y.mass >= LEFTOVER_RATIO * Math.max(x.mass, 1))
+          x.hits.every((h) => h.kind === "asset") &&
+          all.some((y) => y.mass >= LEFTOVER_RATIO * Math.max(x.mass, 1))
         ),
     )
     .sort((a, b) => b.kinds - a.kinds || b.strong - a.strong || a.order - b.order);

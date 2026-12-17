@@ -149,6 +149,14 @@ test("detectSitePlatform records secondary strong signals in `also` and ignores 
     html: `<!doctype html><html><head><link href="/wp-content/themes/x/style.css"></head><body>${hubspotImgs}</body></html>`,
   });
   assert.equal(wpWithHubspot?.id, "wordpress");
+
+  const astroAssets = Array.from({ length: 15 }, (_, i) => `<script src="/_astro/chunk.${i}.js"></script>`).join("");
+  const astroWithFramer = detectSitePlatform({
+    url: "https://acme.com/",
+    headers: {},
+    html: `<!doctype html><html><body>${astroAssets}<img src="https://framerusercontent.com/images/old.png"></body></html>`,
+  });
+  assert.equal(astroWithFramer?.id, "astro");
 });
 
 test("probeSitePlatform blocks non-public URLs and cross-host redirects", async () => {
