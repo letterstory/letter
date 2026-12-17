@@ -95,7 +95,9 @@ export { loadCuratedOverrides } from "./sources/overrides.js";
 export {
   SITE_BUILDER_IDS,
   SITE_FRAMEWORK_IDS,
+  SITE_PLATFORM_IDS,
   SITE_BUILDERS,
+  PLATFORM_HTML_CHARS,
   isSiteBuilderId,
   detectSitePlatform,
   probeSitePlatform,

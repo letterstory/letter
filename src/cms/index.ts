@@ -3,7 +3,9 @@ export { AGENT_SITE_LABELS, AGENT_SITE_LABEL, defaultAgentHost } from "../config
 export {
   SITE_BUILDER_IDS,
   SITE_FRAMEWORK_IDS,
+  SITE_PLATFORM_IDS,
   SITE_BUILDERS,
+  PLATFORM_HTML_CHARS,
   isSiteBuilderId,
   detectSitePlatform,
   probeSitePlatform,

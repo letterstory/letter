@@ -80,6 +80,26 @@ test("detectSitePlatform identifies top CMS builders and frameworks", () => {
       },
     },
     {
+      name: "Ghost",
+      id: "ghost",
+      kind: "builder",
+      reading: {
+        url: "https://acme.com/",
+        headers: {},
+        html: `<!doctype html><html><head><meta name="generator" content="Ghost 5.0"><img src="/content/images/a.png"></head><body></body></html>`,
+      },
+    },
+    {
+      name: "HubSpot CMS",
+      id: "hubspot",
+      kind: "builder",
+      reading: {
+        url: "https://acme.com/",
+        headers: { "x-hs-cache-config": "1" },
+        html: `<!doctype html><html><head><meta name="generator" content="HubSpot"></head><body></body></html>`,
+      },
+    },
+    {
       name: "Next.js",
       id: "nextjs",
       kind: "framework",
@@ -99,6 +119,25 @@ test("detectSitePlatform identifies top CMS builders and frameworks", () => {
     assert.equal(result.confidence, "high");
     assert.ok(result.evidence.length > 0);
   }
+});
+
+test("detectSitePlatform records secondary strong signals in `also` and ignores leftover assets", () => {
+  const mixed = detectSitePlatform({
+    url: "https://acme.com/",
+    headers: { "x-powered-by": "Next.js" },
+    html: `<!doctype html><html><head><meta name="generator" content="Webflow"><script src="/_next/static/a.js"></script></head><body></body></html>`,
+  });
+  assert.equal(mixed?.id, "nextjs");
+  assert.deepEqual(mixed?.also, ["webflow"]);
+
+  const next = Array.from({ length: 40 }, (_, i) => `<script src="/_next/static/c${i}.js"></script>`).join("");
+  const leftover = detectSitePlatform({
+    url: "https://acme.com/",
+    headers: {},
+    html: `<!doctype html><html><body>${next}<img src="https://framerusercontent.com/images/old.png"></body></html>`,
+  });
+  assert.equal(leftover?.id, "nextjs");
+  assert.deepEqual(leftover?.also, []);
 });
 
 test("probeSitePlatform blocks non-public URLs and cross-host redirects", async () => {
