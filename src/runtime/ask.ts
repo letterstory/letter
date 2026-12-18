@@ -106,9 +106,44 @@ function stems(words: string[]): Set<string> {
   return new Set(words.map((w) => TERM_OF.get(w) ?? stem(w)));
 }
 
-function intentsOf(question: string): Intent[] {
+/** Words that ask what the site is, rather than about one thing on it ("What does Acme offer?"). */
+const OVERVIEW_WORDS = stems(["offer", "offers", "overview", "product", "products", "service", "services", "company", "business", "summary"]);
+
+/** The site's own address as a question writes it ("acme.com", "acme"), from the passages' canonical URLs. */
+function siteTerms(passages: PassageRecord[]): Set<string> {
+  const out = new Set<string>();
+  for (const p of passages) {
+    let host: string;
+    try {
+      host = new URL(p.canonicalUrl).hostname.replace(/^www\./, "");
+    } catch {
+      continue;
+    }
+    for (const t of terms(host)) out.add(t);
+    for (const t of terms(host.split(".")[0])) out.add(t);
+  }
+  return out;
+}
+
+/**
+ * A question that names only the site and what it is ("What does acme.com offer?", "What is Acme?" once the
+ * brand is dropped) is answered by the site's home page: the page where a site says what it is, whether or not
+ * it repeats its own domain or the word "offer".
+ */
+function overviewIntent(passages: PassageRecord[]): Intent {
+  return {
+    words: new Set([...OVERVIEW_WORDS, ...siteTerms(passages)]),
+    route: /^\/(?:index(?:\.html?)?|about(?:-us)?)?\/?$/i,
+    answers: /\S+(?:\s+\S+){5,}[.!?](?:\s|$)/,
+  };
+}
+
+function intentsOf(question: string, passages: PassageRecord[] = []): Intent[] {
   const words = terms(question);
-  return INTENTS.filter((i) => words.some((w) => i.words.has(w)));
+  const found = INTENTS.filter((i) => words.some((w) => i.words.has(w)));
+  const overview = overviewIntent(passages);
+  if (words.length > 0 && words.every((w) => overview.words.has(w))) found.push(overview);
+  return found;
 }
 
 /** True when every term of the question only names what it is about ("How much does it cost?"). */
@@ -150,7 +185,7 @@ export function retrievePassages(question: string, passages: PassageRecord[], li
   const qLower = question.toLowerCase();
   const minMatchedTokens = qTokens.length === 1 ? 1 : Math.max(2, Math.ceil(qTokens.length * 0.5));
   const weights = termWeights(qTokens, passages);
-  const intents = intentsOf(question);
+  const intents = intentsOf(question, passages);
   const intentOnly = onlyIntentWords(qTokens, intents);
 
   const scored = passages
@@ -309,7 +344,7 @@ export async function answerQuestion(options: {
   const hits = retrievePassages(q, options.passages, 5);
   const qTerms = questionTerms(q, options.passages);
   const weights = termWeights(qTerms, options.passages);
-  const intents = intentsOf(q);
+  const intents = intentsOf(q, options.passages);
 
   // A sentence many pages share (a footer or a repeated blurb) is quoted once; the next passage takes its place.
   // A passage with no line that names the question's terms or looks like its answer is not quoted at all.

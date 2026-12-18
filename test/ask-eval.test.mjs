@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { crawlPublicSite, extractRepoSources } from "../dist/index.js";
 import { CASES, compileFixture, runEval } from "./ask-eval-harness.mjs";
 
-// Ten real questions over three saved sites (test/fixtures/ask). Before the chrome and relevance fixes,
+// Real questions over three saved sites (test/fixtures/ask). Before the chrome and relevance fixes,
 // 3 of 10 cited the right page with a quote that answers; the bar keeps it from sliding back.
 test("ask eval: real questions over saved sites cite the page that answers, or say not covered", async () => {
   const rows = await runEval();

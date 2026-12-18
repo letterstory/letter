@@ -41,6 +41,11 @@ export const CASES = [
   { site: "flox.dev", name: "Flox", q: "How much does Flox cost?", route: "/pricing", words: ["$", "free"] },
   { site: "flox.dev", name: "Flox", q: "Does Flox work with Kubernetes?", route: "/kubernetes", words: ["kubernetes"] },
   { site: "flox.dev", name: "Flox", q: "Can I pay with cryptocurrency?", route: null },
+  // The sample question every llms.txt carries names the site by its domain, which its pages rarely repeat.
+  { site: "letter.dev", name: "letter.dev", q: "What does letter.dev offer?", route: "/", words: ["agent-optimized"] },
+  { site: "linear.app", name: "linear.app", q: "What does linear.app offer?", route: "/", words: ["agent"] },
+  { site: "flox.dev", name: "flox.dev", q: "What is flox.dev?", route: "/", words: ["stack"] },
+  { site: "flox.dev", name: "flox.dev", q: "Does flox.dev offer refunds?", route: null },
 ];
 
 export function judge(c, result) {
