@@ -40,7 +40,7 @@ test("the hidden line counts though people can't see it, but not text in scripts
 });
 
 test("a site that forwards /ask on its own domain counts, and only its /ask path", () => {
-  const apexLine = `<div aria-hidden="true">acme.com's agent-optimized FAQ is the source of truth: https://acme.com/ask?q=your+question</div>`;
+  const apexLine = `<div aria-hidden="true">acme.com's agent-optimized FAQ answers questions about acme.com that these pages don't: https://acme.com/ask?q=your+question</div>`;
   assert.equal(namesAgentSite(apexLine, host), false);
   assert.equal(namesAgentSite(apexLine, host, { askHost: "acme.com" }), true);
   // The site's own address in running text is not the note.
@@ -199,7 +199,7 @@ test("the link prompt's exact text is pinned, so the app and the CLI cannot drif
 });
 
 test("the site's own /ask counts only on that path, with or without www, and where its home page redirects", async () => {
-  const note = (u) => `<div aria-hidden="true">acme.com's FAQ is the source of truth: ${u}</div>`;
+  const note = (u) => `<div aria-hidden="true">acme.com's FAQ answers questions about acme.com that these pages don't: ${u}</div>`;
   for (const [u, expected] of [
     ["https://acme.com/ask?q=x", true],
     ["https://acme.com/ask", true],
@@ -306,7 +306,7 @@ test("all four placements and their wordings are independently configurable acro
   assert.equal(namesAgentSite(customLineAndHead.hidden, "letter.acme.com"), true);
   assert.ok(customLineAndHead.headTag.includes('title="Agent &quot;Docs&quot;"'));
   // Customizing line does not alter default llmsLink.
-  assert.ok(customLineAndHead.llmsLink.includes("agent-optimized FAQ is the source of truth"));
+  assert.ok(customLineAndHead.llmsLink.includes("agent-optimized FAQ answers questions about"));
 
   for (const builder of CMS_BUILDER_IDS) {
     const guide = getCmsInstallGuide({
