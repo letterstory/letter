@@ -16,6 +16,10 @@
       "types": "./dist/home.d.ts",
       "import": "./dist/home.js"
     },
+    "./ask": {
+      "types": "./dist/runtime/ask.d.ts",
+      "import": "./dist/runtime/ask.js"
+    },
     "./next": {
       "types": "./dist/adapters/next.d.ts",
       "import": "./dist/adapters/next.js"
