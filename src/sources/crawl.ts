@@ -55,12 +55,20 @@ function extractHtmlDescription(html: string): string | undefined {
 }
 
 /**
- * The raw HTML is an app shell a script fills in: an empty mount element (`<div id="root"></div>`), or a
- * `<noscript>` asking for JavaScript. A static page that is merely short is not.
+ * The raw HTML is an app shell a script fills in: an empty mount element (`<div id="root"></div>`), a `<noscript>`
+ * asking for JavaScript, or a page that loads a script and has no text of its own beyond a loading message (a spinner
+ * in the root, `<app-root>`, any mount id). A static page that is merely short has a heading or a sentence.
  */
 export function looksClientRendered(html: string): boolean {
-  if (/<(?:div|main|section)\b[^>]*\bid\s*=\s*["'](?:root|app|__next|__nuxt|___gatsby|svelte|application)["'][^>]*>\s*<\/(?:div|main|section)>/i.test(html)) return true;
-  return /<noscript\b[^>]*>[\s\S]{0,2000}?javascript[\s\S]{0,2000}?<\/noscript>/i.test(html);
+  const noscripts = [...html.matchAll(/<noscript\b[^>]*>([\s\S]*?)<\/noscript>/gi)].map((m) => m[1].replace(/<[^>]*>/g, " "));
+  if (noscripts.some((t) => /javascript/i.test(t))) return true;
+  const body = html
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(head|script|style|noscript|template|svg)\b[^>]*>[\s\S]*?<\/\1>/gi, "");
+  if (/<(?:div|main|section)\b[^>]*\bid\s*=\s*["']?(?:root|app|__next|__nuxt|___gatsby|svelte|application)["']?[^>]*>\s*<\/(?:div|main|section)>/i.test(body)) return true;
+  if (!/<script\b/i.test(html)) return false;
+  const text = decodeHtmlEntities(body.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+  return /^(?:(?:loading|please wait|just a moment)\b.{0,40})?$/i.test(text);
 }
 
 /** One path for one page: `/x/index.html`, `/x/index`, `/x.md` and `/x/` are all `/x`. */

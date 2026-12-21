@@ -1783,6 +1783,9 @@ export function inlineSvgLogo(text: string, bg: string): BrandLogo | null {
 const GENERIC_TITLE =
   /^(?:home|homepage|home page|welcome|index|untitled.*|loading(?:\.*|…)|just a moment(?:\.*|…)|welcome to (?:nginx|apache|iis).*|apache.*default page.*|\d{3}\b.*|.*\b(?:forbidden|not found|access denied|attention required)\b.*)$/i;
 
+/** Words that name a page, not a company: "Acme Home", "Acme Pricing". */
+const PAGE_WORD = /\b(?:home|homepage|website|pricing|plans|docs|documentation|blog|login|dashboard)\b/i;
+
 /** Up to four capitalised words ("Acme Labs", "Acme Revenue Partners"), not a tagline ("Oso for Agents"). */
 function isNameLike(phrase: string): boolean {
   const words = phrase.split(" ");
@@ -1849,10 +1852,11 @@ export function siteNameFromHtml(html: string, url: string): string {
   };
   const title = clean(html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1] ?? "");
   if (title) {
-    const parts = title.split(/\s+[|·–—:-]\s+|\s*[|·]\s*/).map((p) => p.trim()).filter(Boolean);
-    // The part that names the domain is the brand, all of it when it reads as a name ("Acme Labs" on acme.com),
-    // else just the words that match ("Oso" in "Oso for Agents").
-    const brandOf = (part: string, hit: string) => (part !== hit && isNameLike(part) ? part : hit);
+    const parts = title.split(/\s+[|·–—:-]\s+|\s*[|·]\s*|:\s+/).map((p) => p.trim()).filter(Boolean);
+    // The part that names the domain is the brand, all of it when it starts with the brand and reads as a name
+    // ("Acme Labs" on acme.com), else just the words that match ("Oso" in "Oso for Agents" or "Get Oso Today").
+    const brandOf = (part: string, hit: string) =>
+      part.startsWith(`${hit} `) && isNameLike(part) && !PAGE_WORD.test(part.slice(hit.length)) ? part : hit;
     for (const part of parts) {
       const hit = named(part);
       if (hit) return brandOf(part, hit);

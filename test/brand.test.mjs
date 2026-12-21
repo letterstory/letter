@@ -659,6 +659,13 @@ test("site name: the site's whole brand from the title or JSON-LD, not just the 
   // The title part that names the domain, in full when it reads as a name.
   assert.equal(n("<title>Acme Labs — Tools for small teams</title>"), "Acme Labs");
   assert.equal(n("<title>Acme Revenue Partners</title>", "https://acmerev.com"), "Acme Revenue Partners");
+  // A colon splits the name from the tagline, with or without a space before it.
+  assert.equal(n("<title>Acme Tool Works Labs: Practical tools for small shops</title>", "https://acmetoolworks.com"), "Acme Tool Works Labs");
+  assert.equal(n("<title>Acme Revenue Partners: Smarter tools for local teams</title>", "https://acmerev.com"), "Acme Revenue Partners");
+  // Words around the brand that aren't part of it.
+  assert.equal(n("<title>Get Acme Today</title>"), "Acme");
+  assert.equal(n("<title>Welcome To Acme</title>"), "Acme");
+  assert.equal(n("<title>Acme Pricing And Plans</title>"), "Acme");
   // A tagline around the brand word is not the name.
   assert.equal(n("<title>Pricing | Acme for Agents</title>"), "Acme");
   // JSON-LD WebSite, then Organization, before the title.

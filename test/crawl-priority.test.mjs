@@ -147,3 +147,22 @@ test("only a client-rendered page with little text counts as thin; a short stati
   assert.ok(!rendered.includes("https://acme.com/pricing"), "a short static page is never sent to the renderer");
   assert.equal(looksClientRendered(short), false);
 });
+
+test("an app shell is client-rendered whatever its mount element or loading message; short static pages are not", () => {
+  const js = '<script type="module" src="/app.js"></script>';
+  const page = (body) => `<!doctype html><html><head><title>Acme</title></head><body>${body}</body></html>`;
+  for (const shell of [
+    `<div id="root"><div class="spinner"></div></div>${js}`,
+    `<div id="root">Loading...</div>${js}`,
+    `<div id="app"><!--app-html--></div>${js}`,
+    `<app-root></app-root>${js}`,
+    `<div id="mount"></div>${js}`,
+    `<div id="root"></div>`,
+    `<noscript><p>Please enable JavaScript.</p></noscript>`,
+  ]) assert.equal(looksClientRendered(page(shell)), true, shell);
+  for (const still of [
+    `<h1>Pricing</h1><p>Free for five people.</p>${js}`,
+    `<noscript><iframe src="https://tags.example/ns.html"></iframe></noscript><h1>Hi</h1><script type="text/javascript">1</script><noscript><img src="/x.gif"></noscript>`,
+    `<div id="__next"><h1>Contact</h1><p>hi@acme.com</p></div>${js}`,
+  ]) assert.equal(looksClientRendered(page(still)), false, still);
+});
