@@ -671,3 +671,32 @@ test("a repo with no public pages builds from the live site; offline or a placeh
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("llms.txt is summed up by the homepage's own description, and /mcp serves every tool mcp.json lists", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-agent-site-"));
+  try {
+    await mkdir(path.join(dir, "content"), { recursive: true });
+    await writeFile(path.join(dir, "content", "index.md"), "---\ntitle: Acme\ndescription: Scheduling tools for small teams.\n---\n# Acme\n\nAcme plans your week.\n", "utf8");
+    const config = resolveConfig({ name: "Acme", siteUrl: "https://acme.com", source: "repo", contentDirs: ["content"] });
+    const bundle = await compileAgentSite({ config, rootDir: dir, writeToDisk: false, offline: true });
+    assert.match(bundle.files["llms.txt"], /^# Acme\n\n> Scheduling tools for small teams\.\n/);
+
+    const listed = JSON.parse(bundle.files[".well-known/mcp.json"]).tools;
+    const handle = createAgentSiteHandler({ bundle });
+    const res = await handle(new Request("https://letter.acme.com/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    }));
+    const served = (await res.json()).result.tools.map((t) => t.name);
+    assert.deepEqual(served.sort(), [...listed].sort());
+    assert.ok(served.includes("send_feedback"));
+
+    // No description: the plain summary.
+    await writeFile(path.join(dir, "content", "index.md"), "# Acme\n\nAcme plans your week.\n", "utf8");
+    const plain = await compileAgentSite({ config, rootDir: dir, writeToDisk: false, offline: true });
+    assert.match(plain.files["llms.txt"], /> Agent-native site for https:\/\/acme\.com\n/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

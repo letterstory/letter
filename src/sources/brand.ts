@@ -1776,12 +1776,43 @@ export function inlineSvgLogo(text: string, bg: string): BrandLogo | null {
 }
 
 /**
- * The company's name as its homepage gives it: og:site_name, else the part of the <title> that names the site
- * ("Oso" from "AI Agent Security | Oso for Agents"), else the home link's logo alt or label, else the domain's
+ * The company's name as its homepage gives it: og:site_name, else its JSON-LD WebSite or Organization name, else the
+ * part of the <title> that names the site ("Oso" from "AI Agent Security | Oso for Agents", "Acme Labs" on acme.com), else the home link's logo alt or label, else the domain's
  * first label capitalised. Never the bare domain.
  */
 const GENERIC_TITLE =
   /^(?:home|homepage|home page|welcome|index|untitled.*|loading(?:\.*|…)|just a moment(?:\.*|…)|welcome to (?:nginx|apache|iis).*|apache.*default page.*|\d{3}\b.*|.*\b(?:forbidden|not found|access denied|attention required)\b.*)$/i;
+
+/** Up to four capitalised words ("Acme Labs", "Acme Revenue Partners"), not a tagline ("Oso for Agents"). */
+function isNameLike(phrase: string): boolean {
+  const words = phrase.split(" ");
+  return phrase.length <= 40 && words.length <= 4 && words.every((w) => /^[A-Z0-9]/.test(w) || /^(?:&|\+|and|of)$/.test(w));
+}
+
+/** The `name` of the page's top-level JSON-LD WebSite and Organization entries (also inside `@graph`). */
+function jsonLdNames(html: string): { website?: string; organization?: string } {
+  const out: { website?: string; organization?: string } = {};
+  for (const m of html.matchAll(/<script\b[^>]*type=["']?application\/ld\+json["']?[^>]*>([\s\S]*?)<\/script>/gi)) {
+    let data: unknown;
+    try {
+      data = JSON.parse(m[1]);
+    } catch {
+      continue;
+    }
+    const nodes = (Array.isArray(data) ? data : [data]).flatMap((d) =>
+      d && typeof d === "object" && Array.isArray((d as { "@graph"?: unknown })["@graph"]) ? (d as { "@graph": unknown[] })["@graph"] : [d],
+    );
+    for (const node of nodes) {
+      if (!node || typeof node !== "object") continue;
+      const { "@type": type, name } = node as { "@type"?: unknown; name?: unknown };
+      if (typeof name !== "string") continue;
+      const types = (Array.isArray(type) ? type : [type]).filter((t): t is string => typeof t === "string");
+      if (types.includes("WebSite")) out.website ??= name;
+      if (types.some((t) => t === "Organization" || t === "Corporation" || t === "LocalBusiness")) out.organization ??= name;
+    }
+  }
+  return out;
+}
 
 export function siteNameFromHtml(html: string, url: string): string {
   const host = new URL(url).hostname.replace(/^www\./, "");
@@ -1793,9 +1824,17 @@ export function siteNameFromHtml(html: string, url: string): string {
       .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, "")
       .replace(/\s+/g, " ")
       .trim();
+  const usable = (t: string | undefined) => {
+    const c = clean(t ?? "");
+    return c && c.length <= 40 && !/^https?:/.test(c) && !GENERIC_TITLE.test(c) ? c : null;
+  };
   const ogTag = [...html.matchAll(/<meta\b([^>]*)>/gi)].map((m) => parseAttrs(m[1])).find((a) => (a.get("property") ?? a.get("name")) === "og:site_name");
-  const og = ogTag?.get("content");
-  if (og && clean(og) && clean(og).length <= 40 && !/^https?:/.test(clean(og)) && !GENERIC_TITLE.test(clean(og))) return clean(og);
+  const og = usable(ogTag?.get("content"));
+  if (og) return og;
+  // The name the site's structured data gives itself: its WebSite, else its Organization.
+  const ld = jsonLdNames(html);
+  const fromLd = usable(ld.website) ?? usable(ld.organization);
+  if (fromLd) return fromLd;
   // The words of a phrase that spell the domain's label: "Parade DB" or "ParadeDB" for paradedb.com.
   const named = (phrase: string): string | null => {
     if (norm(phrase) === norm(label) || norm(phrase) === norm(host)) return phrase;
@@ -1811,16 +1850,19 @@ export function siteNameFromHtml(html: string, url: string): string {
   const title = clean(html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1] ?? "");
   if (title) {
     const parts = title.split(/\s+[|·–—:-]\s+|\s*[|·]\s*/).map((p) => p.trim()).filter(Boolean);
+    // The part that names the domain is the brand, all of it when it reads as a name ("Acme Labs" on acme.com),
+    // else just the words that match ("Oso" in "Oso for Agents").
+    const brandOf = (part: string, hit: string) => (part !== hit && isNameLike(part) ? part : hit);
     for (const part of parts) {
       const hit = named(part);
-      if (hit) return hit;
+      if (hit) return brandOf(part, hit);
     }
     // A brand word inside the domain: "Oso" for osohq.com, "Census" for getcensus.com, when it is at least half
     // the label.
     for (const part of parts) {
       for (const w of part.split(" ").map((x) => x.replace(/^[^\w]+|[^\w.]+$/g, ""))) {
         const n = norm(w);
-        if (n.length >= 3 && n.length * 2 >= norm(label).length && norm(label).includes(n) && /^[A-Z0-9]/.test(w)) return w;
+        if (n.length >= 3 && n.length * 2 >= norm(label).length && norm(label).includes(n) && /^[A-Z0-9]/.test(w)) return brandOf(part, w);
       }
     }
   }

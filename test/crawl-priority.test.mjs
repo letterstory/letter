@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { isChromeElement } from "../dist/sources/chrome.js";
-import { crawlPublicSite, crawlRank } from "../dist/sources/crawl.js";
+import { crawlPublicSite, crawlRank, looksClientRendered } from "../dist/sources/crawl.js";
 
 test("a capped crawl reads the homepage's key pages before sitemap posts", async () => {
   // The sitemap lists 40 dated posts first; the homepage links /pricing. With 5 pages, /pricing still makes it.
@@ -111,4 +111,39 @@ test("a render that throws or reads less than the raw HTML keeps the raw read", 
     const docs = await crawlPublicSite({ siteUrl: "https://acme.com", maxPages: 1, fetchImpl, renderPage });
     assert.match(docs[0].markdown, /Short raw text here\./);
   }
+});
+
+test("a crawl saves one page per address: /index.html, /x/ and /x/index.html are the same page", async () => {
+  const long = "Acme builds scheduling tools for small teams that want fewer meetings and clearer weeks. ".repeat(6);
+  const page = (title, links = "") => `<!doctype html><html><head><title>${title}</title></head><body><nav>${links}</nav><main><h1>${title}</h1><p>${long}</p></main></body></html>`;
+  const fetched = [];
+  const fetchImpl = async (url) => {
+    const u = new URL(url);
+    fetched.push(u.pathname);
+    if (u.pathname === "/sitemap.xml") return new Response(`<urlset><url><loc>https://acme.com/index.html</loc></url><url><loc>https://acme.com/docs/index.html</loc></url></urlset>`, { status: 200, headers: { "content-type": "application/xml" } });
+    if (u.pathname === "/old") return new Response(null, { status: 301, headers: { location: "https://acme.com/docs/" } });
+    const links = '<a href="/index.html">Home</a> <a href="/docs/">Docs</a> <a href="/docs/index.html">Docs</a> <a href="/old">Old</a>';
+    return new Response(page(u.pathname === "/" || u.pathname === "/index.html" ? "Acme" : "Docs", links), { status: 200, headers: { "content-type": "text/html" } });
+  };
+  const docs = await crawlPublicSite({ siteUrl: "https://acme.com", maxPages: 10, fetchImpl });
+  assert.deepEqual(docs.map((d) => d.route).sort(), ["/", "/docs"]);
+  assert.ok(!fetched.includes("/index.html") && !fetched.includes("/docs/index.html"), fetched.join(","));
+});
+
+test("only a client-rendered page with little text counts as thin; a short static page does not", async () => {
+  const shell = `<!doctype html><html><head><title>App</title></head><body><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
+  const noscript = `<!doctype html><html><head><title>Docs</title></head><body><noscript>You need to enable JavaScript to run this app.</noscript></body></html>`;
+  const short = `<!doctype html><html><head><title>Pricing</title></head><body><main><h1>Pricing</h1><p>Free for five people.</p></main></body></html>`;
+  const fetchImpl = async (url) => {
+    const p = new URL(url).pathname;
+    if (p === "/sitemap.xml") return new Response("", { status: 404 });
+    const body = p === "/" ? `${shell.replace("</body>", '<a href="/pricing">P</a><a href="/docs">D</a></body>')}` : p === "/docs" ? noscript : short;
+    return new Response(body, { status: 200, headers: { "content-type": "text/html" } });
+  };
+  const thin = [];
+  const rendered = [];
+  await crawlPublicSite({ siteUrl: "https://acme.com", maxPages: 5, fetchImpl, renderPage: async (u) => (rendered.push(u), null), onThinPage: (p) => thin.push(p.url) });
+  assert.deepEqual(thin.sort(), ["https://acme.com/", "https://acme.com/docs"]);
+  assert.ok(!rendered.includes("https://acme.com/pricing"), "a short static page is never sent to the renderer");
+  assert.equal(looksClientRendered(short), false);
 });
