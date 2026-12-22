@@ -53,8 +53,6 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
-      - name: E2E deploy smoke test (local CLI)
-        run: node scripts/e2e-deploy-smoke.mjs
 
       - name: Publish @letterstory/letter if shipped files changed
         run: |
@@ -79,6 +77,8 @@ jobs:
             fi
             git diff --name-only "$last_head" HEAD -- "${pathspecs[@]}" | sed 's/^/  /'
           fi
+
+          node scripts/e2e-deploy-smoke.mjs
 
           next="$(FLOOR="$floor" PUBLISHED="$published" node -e '
             const p = (v) => v.split(".").map((n) => parseInt(n, 10));
