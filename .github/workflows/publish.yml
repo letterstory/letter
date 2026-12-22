@@ -53,6 +53,8 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - name: E2E deploy smoke test (local CLI)
+        run: node scripts/e2e-deploy-smoke.mjs
 
       - name: Publish @letterstory/letter if shipped files changed
         run: |
