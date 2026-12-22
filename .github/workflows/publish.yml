@@ -78,6 +78,8 @@ jobs:
             git diff --name-only "$last_head" HEAD -- "${pathspecs[@]}" | sed 's/^/  /'
           fi
 
+          node scripts/e2e-deploy-smoke.mjs
+
           next="$(FLOOR="$floor" PUBLISHED="$published" node -e '
             const p = (v) => v.split(".").map((n) => parseInt(n, 10));
             const cmp = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
