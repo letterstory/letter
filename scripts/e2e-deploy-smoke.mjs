@@ -45,7 +45,7 @@ function makeFixtureRepo() {
 }
 
 function runLocalCli(dir, args) {
-  const env = { ...process.env };
+  const env = { ...process.env, HOME: dir, XDG_CONFIG_HOME: join(dir, ".config") };
   delete env.LETTER_API_KEY;
   delete env.LETTERSTORY_API_KEY;
   return execFileSync(process.execPath, [CLI_BIN, ...args], {
@@ -63,10 +63,12 @@ async function verifyPreview(previewUrl) {
   const llms = await fetch(`${previewUrl}/llms.txt`);
   assert(llms.status === 200, `GET ${previewUrl}/llms.txt returned ${llms.status}`);
 
-  const askRes = await fetch(`${previewUrl}/ask?q=${encodeURIComponent("How much does Smoke Pro cost?")}`);
+  const askRes = await fetch(`${previewUrl}/ask?q=${encodeURIComponent("How much does Smoke Pro cost?")}`, {
+    headers: { accept: "application/json" },
+  });
   assert(askRes.status === 200, `GET /ask returned ${askRes.status}`);
   const askJson = await askRes.json();
-  assert(askJson.outcome === "answered", `expected /ask outcome=answered, got ${JSON.stringify(askJson)}`);
+  assert(askJson._meta?.outcome === "answered", `expected /ask _meta.outcome=answered, got ${JSON.stringify(askJson)}`);
   assert(askJson.answer?.includes("$49/month"), `expected /ask answer to contain $49/month, got ${askJson.answer}`);
 
   const mcpPost = async (body) => {
