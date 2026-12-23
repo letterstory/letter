@@ -48,6 +48,7 @@ function runLocalCli(dir, args) {
   const env = { ...process.env, HOME: dir, XDG_CONFIG_HOME: join(dir, ".config") };
   delete env.LETTER_API_KEY;
   delete env.LETTERSTORY_API_KEY;
+  delete env.LETTER_CONFIG_DIR;
   return execFileSync(process.execPath, [CLI_BIN, ...args], {
     cwd: dir,
     env,
