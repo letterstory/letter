@@ -48,6 +48,20 @@ test("crawl: a cookie banner, a dialog and a site header are dropped; a card hea
   assert.match(doc.markdown, /Read the docs for setup\./);
 });
 
+test("crawl: a code block keeps its indentation", async () => {
+  const page = `<!doctype html><html><head><title>Quickstart</title></head><body><main><h1>Quickstart</h1>
+    <p>Call the client:</p>
+    <pre><code class="language-python">def handler(event):\n    if event.ok:\n        return 1\n    return 0</code></pre>
+    <p>Or build it:</p>
+    <pre><code>build:\n\tnpm run build</code></pre>
+    </main></body></html>`;
+  const fetchImpl = async (url) =>
+    String(url).endsWith("/") ? new Response(page, { headers: { "content-type": "text/html" } }) : new Response("", { status: 404 });
+  const [doc] = await crawlPublicSite({ siteUrl: "https://acme.example", maxPages: 1, fetchImpl });
+  assert.match(doc.markdown, /```\ndef handler\(event\):\n    if event\.ok:\n        return 1\n    return 0\n```/);
+  assert.match(doc.markdown, /```\nbuild:\n\tnpm run build\n```/);
+});
+
 test("repo: constants fill the text they belong in, runtime values drop their sentence, a named import renders alone", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "letter-chrome-"));
   try {
