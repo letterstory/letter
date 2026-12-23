@@ -69,7 +69,8 @@ async function verifyPreview(previewUrl) {
   });
   assert(askRes.status === 200, `GET /ask returned ${askRes.status}`);
   const askJson = await askRes.json();
-  assert(askJson._meta?.outcome === "answered", `expected /ask _meta.outcome=answered, got ${JSON.stringify(askJson)}`);
+  // The hosted runtime answers with a top-level `outcome`; this package's own runtime nests it in `_meta`.
+  assert((askJson.outcome ?? askJson._meta?.outcome) === "answered", `expected /ask outcome=answered, got ${JSON.stringify(askJson)}`);
   assert(askJson.answer?.includes("$49/month"), `expected /ask answer to contain $49/month, got ${askJson.answer}`);
 
   const mcpPost = async (body) => {
