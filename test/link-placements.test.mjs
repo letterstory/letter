@@ -191,7 +191,7 @@ test("the link prompt's exact text is pinned, so the app and the CLI cannot drif
       "Link our site for AI agents, https://letter.acme.com, from acme.com so agents find it:",
       `1. In the shared layout, as the first element inside <body> on every page, add this visually hidden element in the initial HTML: ${entry.hidden}`,
       `2. In the shared footer on every page, add this visible link in the initial HTML so it works without JavaScript, and link /llms.txt from the footer too: ${entry.footer}`,
-      `3. In /llms.txt (create it if there is none), add near the top:\n   ${entry.llmsLink}\n   ${entry.llmsAsk}`,
+      `3. In /llms.txt (create it if there is none), add near the top:\n   ${entry.llmsLink}\n\n   ${entry.llmsAsk}`,
       `4. In the shared <head>, add: ${entry.headTag}`,
       "Verify the sentence is in the initial HTML of the homepage and one interior page, the footer link is visible, and /llms.txt serves the link as text or Markdown. The footer and /llms.txt links must open the Agent Site index without submitting a question. Don't add server or hosting config for it. Change nothing else.",
     ].join("\n"),
