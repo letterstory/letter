@@ -91,6 +91,12 @@ export function sha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
+/** A YAML block value (`description: >` or `|`, then indented lines) as one line, or undefined when `key` has none. */
+function frontmatterBlock(fm: string, key: string): string | undefined {
+  const m = fm.match(new RegExp(`^${key}:[ \\t]*[>|][-+0-9]*[ \\t]*\\r?\\n((?:[ \\t]+[^\\n]*(?:\\n|$)|\\r?\\n)+)`, "m"));
+  return m?.[1].replace(/\s+/g, " ").trim() || undefined;
+}
+
 function stripFrontmatter(raw: string): { title?: string; description?: string; noindex?: boolean; body: string } {
   const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
   if (!match) return { body: raw };
@@ -100,8 +106,8 @@ function stripFrontmatter(raw: string): { title?: string; description?: string; 
   const noindexFlag = /^noindex:\s*true\s*$/im.test(fm);
   const robotsNoindex = /^robots:\s*["']?[^\n]*noindex[^\n]*["']?\s*$/im.test(fm);
   return {
-    title: titleMatch?.[1]?.trim(),
-    description: descMatch?.[1]?.trim(),
+    title: frontmatterBlock(fm, "title") ?? titleMatch?.[1]?.trim(),
+    description: frontmatterBlock(fm, "description") ?? descMatch?.[1]?.trim(),
     ...(noindexFlag || robotsNoindex ? { noindex: true } : {}),
     body: raw.slice(match[0].length),
   };

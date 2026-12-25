@@ -692,6 +692,13 @@ test("llms.txt is summed up by the homepage's own description, and /mcp serves e
     assert.deepEqual(served.sort(), [...listed].sort());
     assert.ok(served.includes("send_feedback"));
 
+    // A YAML block value is its text, never its `>` or `|` marker.
+    for (const marker of [">", "|", ">-"]) {
+      await writeFile(path.join(dir, "content", "index.md"), `---\ntitle: Acme\ndescription: ${marker}\n  Scheduling tools\n  for small teams.\ndate: 2026-01-01\n---\n# Acme\n\nAcme plans your week.\n`, "utf8");
+      const block = await compileAgentSite({ config, rootDir: dir, writeToDisk: false, offline: true });
+      assert.match(block.files["llms.txt"], /^# Acme\n\n> Scheduling tools for small teams\.\n/, marker);
+    }
+
     // No description: the plain summary.
     await writeFile(path.join(dir, "content", "index.md"), "# Acme\n\nAcme plans your week.\n", "utf8");
     const plain = await compileAgentSite({ config, rootDir: dir, writeToDisk: false, offline: true });

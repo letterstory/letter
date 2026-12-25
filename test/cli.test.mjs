@@ -1,3 +1,4 @@
+import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import http from "node:http";
@@ -697,6 +698,12 @@ test("CLI init --visitor-key embeds Letter visitor script; a signed-in deploy na
     logs.length = 0;
     assert.equal(await runCli(["deploy", "--url", `http://127.0.0.1:${port}`], dir), 0);
     assert.ok(logs.includes(`Add visitorKey: "${key}" to letter.config.mjs so \`letter install\` includes the Visitors script.`), logs.join("\n"));
+
+    // A builder's steps are printed by deploy itself, so they carry the script.
+    await writeFile(path.join(dir, "letter.config.mjs"), `export default { name: "Acme", siteUrl: "https://acme.com", source: "repo", contentDirs: ["docs"], builder: "webflow", visitorKey: "${key}" };\n`, "utf8");
+    logs.length = 0;
+    assert.equal(await runCli(["deploy", "--url", `http://127.0.0.1:${port}`], dir), 0);
+    assert.match(logs.join("\n"), new RegExp(`lettervisit\\.com/v\\.js\\?k=${key}`));
   } finally {
     console.log = origLog;
     await new Promise((resolve) => server.close(resolve));
@@ -1287,6 +1294,21 @@ test("deploy --target node writes a server once, never over the person's file, a
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
     });
     assert.deepEqual((await mcp.json()).result.tools.map((t) => t.name), ["ask", "send_feedback"]);
+
+    // A folder name with URL characters is still that folder.
+    await rm(path.join(dir, "letter-server.mjs"));
+    const configPath = path.join(dir, "letter.config.mjs");
+    await writeFile(configPath, (await readFile(configPath, "utf8")).replace(".letter/dist", ".letter/dist#prod 100%"), "utf8");
+    assert.equal(await runCli(["deploy", "--target", "node"], dir), 0);
+    const { distDir } = await import(`data:text/javascript,${encodeURIComponent(
+      (await readFile(path.join(dir, "letter-server.mjs"), "utf8"))
+        .split("const port")[0]
+        .replace(/import \{ createNodeServer.*\n/, "")
+        .replaceAll("import.meta.url", JSON.stringify(pathToFileURL(path.join(dir, "letter-server.mjs")).href)) + "export { distDir };",
+    )}`);
+    assert.equal(distDir, path.join(dir, ".letter", "dist#prod 100%"));
+    assert.match(await readFile(path.join(distDir, "llms.txt"), "utf8"), /^# Acme/);
+    await writeFile(configPath, (await readFile(configPath, "utf8")).replace("dist#prod 100%", "dist"), "utf8");
 
     // A server file the person already has is kept as it is.
     await writeFile(path.join(dir, "letter-server.mjs"), "// mine\n", "utf8");

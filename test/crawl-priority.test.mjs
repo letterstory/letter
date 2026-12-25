@@ -130,6 +130,17 @@ test("a crawl saves one page per address: /index.html, /x/ and /x/index.html are
   assert.ok(!fetched.includes("/index.html") && !fetched.includes("/docs/index.html"), fetched.join(","));
 });
 
+test("a page served only at /docs/index.html is kept when /docs is a 404", async () => {
+  const page = (title, links = "") => `<!doctype html><html><head><title>${title}</title></head><body><main><h1>${title}</h1><p>${"Acme plans your week. ".repeat(30)}</p>${links}</main></body></html>`;
+  const fetchImpl = async (url) => {
+    const p = new URL(url).pathname;
+    const body = p === "/" ? page("Acme", '<a href="/docs">Docs</a><a href="/docs/index.html">Docs</a>') : p === "/docs/index.html" ? page("Docs") : null;
+    return body ? new Response(body, { status: 200, headers: { "content-type": "text/html" } }) : new Response("", { status: 404 });
+  };
+  const docs = await crawlPublicSite({ siteUrl: "https://acme.com", maxPages: 5, fetchImpl });
+  assert.deepEqual(docs.map((d) => [d.route, d.canonicalUrl]), [["/", "https://acme.com/"], ["/docs", "https://acme.com/docs/index.html"]]);
+});
+
 test("only a client-rendered page with little text counts as thin; a short static page does not", async () => {
   const shell = `<!doctype html><html><head><title>App</title></head><body><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
   const noscript = `<!doctype html><html><head><title>Docs</title></head><body><noscript>You need to enable JavaScript to run this app.</noscript></body></html>`;

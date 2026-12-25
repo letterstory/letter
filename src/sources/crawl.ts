@@ -248,8 +248,8 @@ function internalLink(href: string, baseUrl: URL): string | null {
     if (/\.(png|jpe?g|gif|svg|webp|ico|css|js|pdf|zip|woff2?)$/i.test(u.pathname)) return null;
     u.search = "";
     u.hash = "";
-    // A page's Markdown alternate (/cli.md), /index and /index.html are the same page as /cli and /.
-    u.pathname = samePagePath(u.pathname);
+    // A page's Markdown alternate (/cli.md) and /index are the same page as /cli and /.
+    u.pathname = u.pathname.replace(/\.md$/i, "").replace(/(^|\/)index$/i, "$1") || "/";
     return u.toString();
   } catch {
     return null;
@@ -315,7 +315,9 @@ function normalizeCrawlUrl(raw: string, baseUrl: URL): string | null {
     if (ASSET_EXT_RE.test(u.pathname)) return null;
     u.search = "";
     u.hash = "";
-    u.pathname = samePagePath(u.pathname);
+    // A page's Markdown alternate (/cli.md) and /index are the same page as /cli and /.
+    u.pathname = u.pathname.replace(/\.md$/i, "").replace(/(^|\/)index$/i, "$1") || "/";
+    if (u.pathname.length > 1) u.pathname = u.pathname.replace(/\/+$/, "");
     return u.toString();
   } catch {
     return null;
@@ -520,6 +522,9 @@ export async function crawlPublicSite(options: {
     const nextUrl = queue.splice(best, 1)[0];
     if (visited.has(nextUrl) || !isSafePublicUrl(nextUrl)) continue;
     visited.add(nextUrl);
+    // Another address of a page already read. One not read yet is fetched as it was found: a host may serve only
+    // /docs/index.html and not /docs.
+    if (seenRoutes.has(samePagePath(new URL(nextUrl).pathname))) continue;
 
     let res: Response;
     let finalUrl: string;
