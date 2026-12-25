@@ -71,6 +71,11 @@ export function looksClientRendered(html: string): boolean {
   return /^(?:(?:loading|please wait|just a moment)\b.{0,40})?$/i.test(text);
 }
 
+/** The page runs a script (not only JSON data in a script tag), so its text may be filled in by the browser. */
+function runsScript(html: string): boolean {
+  return /<script\b(?![^>]*\btype\s*=\s*["']?application\/(?:ld\+)?json)/i.test(html);
+}
+
 /** One path for one page: `/x/index.html`, `/x/index`, `/x.md` and `/x/` are all `/x`. */
 function samePagePath(pathname: string): string {
   const p = pathname.replace(/\.md$/i, "").replace(/(^|\/)index(?:\.html?)?$/i, "$1") || "/";
@@ -270,10 +275,10 @@ export interface RenderedPage {
 
 export type RenderPage = (url: string, sourceHash: string) => Promise<RenderedPage | null>;
 
-/** A client-rendered page (looksClientRendered) whose raw HTML reads under this many characters is read as rendered. */
+/** A page that runs a script and whose raw HTML reads under this many characters is read as a browser renders it. */
 export const MIN_PAGE_TEXT_CHARS = 400;
 
-/** A client-rendered page that read under MIN_PAGE_TEXT_CHARS from its raw HTML, and whether a rendered read replaced it. */
+/** A page under MIN_PAGE_TEXT_CHARS that a rendered read replaced, or an app shell (looksClientRendered) it did not. */
 export interface ThinPage {
   url: string;
   rendered: boolean;
@@ -570,7 +575,7 @@ export async function crawlPublicSite(options: {
       let markdown = contentType.includes("text/markdown") ? raw.trim() : htmlPageToMarkdown(raw, title);
       let sourceHash = sha256(raw);
       const plainChars = pageTextChars(markdown);
-      if (contentType.includes("text/html") && plainChars < MIN_PAGE_TEXT_CHARS && looksClientRendered(raw)) {
+      if (contentType.includes("text/html") && plainChars < MIN_PAGE_TEXT_CHARS && (runsScript(raw) || looksClientRendered(raw))) {
         const rendered = options.renderPage ? await options.renderPage(finalUrl, sha256(raw)).catch(() => null) : null;
         const better = rendered && pageTextChars(rendered.markdown) > plainChars;
         if (rendered) links.push(...renderedLinks(rendered, resolvedUrl));
@@ -581,7 +586,8 @@ export async function crawlPublicSite(options: {
           // The HTML shell stays the same when the rendered text changes: drift is read from the text.
           sourceHash = sha256(markdown);
         }
-        options.onThinPage?.({ url: finalUrl, rendered: Boolean(better) });
+        // A page with some text of its own that a rendered read didn't add to is only short: nothing to report.
+        if (better || looksClientRendered(raw)) options.onThinPage?.({ url: finalUrl, rendered: Boolean(better) });
       }
       const description = contentType.includes("text/html") ? extractHtmlDescription(raw) : undefined;
       docs.push({

@@ -148,6 +148,20 @@ test("only a client-rendered page with little text counts as thin; a short stati
   assert.equal(looksClientRendered(short), false);
 });
 
+test("a page with a heading whose content loads in the browser is still read as rendered; one with no more text is not reported", async () => {
+  const page = (title, links = "") => `<!doctype html><html><head><title>${title}</title></head><body><main><h1>${title}</h1>${links}<div id="list"></div></main><script src="/app.js"></script></body></html>`;
+  const fetchImpl = async (url) => {
+    const p = new URL(url).pathname;
+    if (p === "/sitemap.xml") return new Response("", { status: 404 });
+    return new Response(p === "/" ? page("Acme", '<a href="/merch">M</a><a href="/contact">C</a>') : page(p.slice(1)), { status: 200, headers: { "content-type": "text/html" } });
+  };
+  const thin = [];
+  const renderPage = async (url) => (url.endsWith("/merch") ? { title: "Merch", markdown: "# Merch\n\nHoodies, mugs and stickers, shipped worldwide." } : null);
+  const docs = await crawlPublicSite({ siteUrl: "https://acme.com", maxPages: 5, fetchImpl, renderPage, onThinPage: (p) => thin.push(p) });
+  assert.match(docs.find((d) => d.route === "/merch").markdown, /Hoodies, mugs and stickers/);
+  assert.deepEqual(thin, [{ url: "https://acme.com/merch", rendered: true }]);
+});
+
 test("an app shell is client-rendered whatever its mount element or loading message; short static pages are not", () => {
   const js = '<script type="module" src="/app.js"></script>';
   const page = (body) => `<!doctype html><html><head><title>Acme</title></head><body>${body}</body></html>`;
