@@ -665,3 +665,50 @@ test("the human format has no view switch: no Cyborg, no Bot pane, nothing fetch
   const html = pageWith();
   assert.doesNotMatch(html, /Cyborg|cyborg|radiogroup|id="bot"|data-view|syncBot/);
 });
+
+test("site name: the site's whole brand from the title or JSON-LD, not just the domain's words", () => {
+  const n = (html, url = "https://acme.com") => siteNameFromHtml(html, url);
+  // The title part that names the domain, in full when it reads as a name.
+  assert.equal(n("<title>Acme Labs — Tools for small teams</title>"), "Acme Labs");
+  assert.equal(n("<title>Acme Revenue Partners</title>", "https://acmerev.com"), "Acme Revenue Partners");
+  // A colon splits the name from the tagline, with or without a space before it.
+  assert.equal(n("<title>Acme Tool Works Labs: Practical tools for small shops</title>", "https://acmetoolworks.com"), "Acme Tool Works Labs");
+  assert.equal(n("<title>Acme Revenue Partners: Smarter tools for local teams</title>", "https://acmerev.com"), "Acme Revenue Partners");
+  // Words around the brand that aren't part of it.
+  assert.equal(n("<title>Get Acme Today</title>"), "Acme");
+  assert.equal(n("<title>Welcome To Acme</title>"), "Acme");
+  assert.equal(n("<title>Acme Pricing And Plans</title>"), "Acme");
+  // A tagline around the brand word is not the name.
+  assert.equal(n("<title>Pricing | Acme for Agents</title>"), "Acme");
+  // JSON-LD WebSite, then Organization, before the title.
+  const ld = (o) => `<script type="application/ld+json">${JSON.stringify(o)}</script>`;
+  assert.equal(n(`${ld({ "@context": "https://schema.org", "@graph": [{ "@type": "Organization", name: "Acme Inc" }, { "@type": "WebSite", name: "Acme Cloud" }] })}<title>Acme</title>`), "Acme Cloud");
+  assert.equal(n(`${ld([{ "@type": "Organization", name: "Acme Labs" }])}<title>Home</title>`), "Acme Labs");
+  assert.equal(n(`${ld({ "@type": "SoftwareApplication", name: "Acme App" })}<title>Acme</title>`), "Acme");
+  assert.equal(n(`<script type="application/ld+json">{not json</script><title>Acme</title>`), "Acme");
+});
+
+test("init --url in a repo reads the name from the live homepage, and --force keeps a name the person set", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-name-"));
+  const html = "<!doctype html><html><head><title>Acme Revenue Partners</title></head><body></body></html>";
+  const fetchImpl = async () => new Response(html, { status: 200, headers: { "content-type": "text/html" } });
+  const nameIn = async () => (await readFile(path.join(dir, "letter.config.mjs"), "utf8")).match(/name: (".*?"),/)[1];
+  try {
+    assert.equal(await runCli(["init", "--url", "https://acmerev.com"], dir, { nonInteractive: true, fetchImpl }), 0);
+    assert.equal(await nameIn(), '"Acme Revenue Partners"');
+    // A name the person set survives `init --force`.
+    await writeFile(path.join(dir, "letter.config.mjs"), `export default { name: "Acme RP", siteUrl: "https://acmerev.com", source: "repo" };\n`);
+    assert.equal(await runCli(["init", "--force", "--url", "https://acmerev.com"], dir, { nonInteractive: true, fetchImpl }), 0);
+    assert.equal(await nameIn(), '"Acme RP"');
+    // The bare domain an older init wrote is replaced.
+    await writeFile(path.join(dir, "letter.config.mjs"), `export default { name: "acmerev.com", siteUrl: "https://acmerev.com", source: "repo" };\n`);
+    assert.equal(await runCli(["init", "--force", "--url", "https://acmerev.com"], dir, { nonInteractive: true, fetchImpl }), 0);
+    assert.equal(await nameIn(), '"Acme Revenue Partners"');
+    // --offline never fetches and falls back to the domain.
+    let fetched = 0;
+    assert.equal(await runCli(["init", "--force", "--offline", "--url", "https://acmerev.com"], dir, { nonInteractive: true, fetchImpl: async () => (fetched++, new Response("")) }), 0);
+    assert.equal(fetched, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

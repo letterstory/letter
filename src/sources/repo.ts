@@ -21,6 +21,8 @@ export interface SourceDocument {
   /** Normalized route path, e.g. "/" or "/pricing". */
   route: string;
   title: string;
+  /** The page's own summary (meta description or frontmatter `description`), when it has one. */
+  description?: string;
   markdown: string;
   canonicalUrl: string;
   /** File path (repo mode) or URL (crawl/evidence mode) for lineage tracking. */
@@ -89,6 +91,12 @@ export function sha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
+/** A YAML block value (`description: >` or `|`, then indented lines) as one line, or undefined when `key` has none. */
+function frontmatterBlock(fm: string, key: string): string | undefined {
+  const m = fm.match(new RegExp(`^${key}:[ \\t]*[>|][-+0-9]*[ \\t]*\\r?\\n((?:[ \\t]+[^\\n]*(?:\\n|$)|\\r?\\n)+)`, "m"));
+  return m?.[1].replace(/\s+/g, " ").trim() || undefined;
+}
+
 function stripFrontmatter(raw: string): { title?: string; description?: string; noindex?: boolean; body: string } {
   const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
   if (!match) return { body: raw };
@@ -98,8 +106,8 @@ function stripFrontmatter(raw: string): { title?: string; description?: string; 
   const noindexFlag = /^noindex:\s*true\s*$/im.test(fm);
   const robotsNoindex = /^robots:\s*["']?[^\n]*noindex[^\n]*["']?\s*$/im.test(fm);
   return {
-    title: titleMatch?.[1]?.trim(),
-    description: descMatch?.[1]?.trim(),
+    title: frontmatterBlock(fm, "title") ?? titleMatch?.[1]?.trim(),
+    description: frontmatterBlock(fm, "description") ?? descMatch?.[1]?.trim(),
     ...(noindexFlag || robotsNoindex ? { noindex: true } : {}),
     body: raw.slice(match[0].length),
   };
@@ -941,11 +949,13 @@ export async function extractRepoSources(options: {
         makeValueResolver({ currentFile, source, rootDir, appRoot, fileCache, tsconfigCache, collectedHashes });
 
       let title: string | undefined;
+      let description: string | undefined;
       let noindex = false;
       let markdown: string;
       if (ext === ".html") {
         const extracted = extractHtmlPage(raw);
         title = extracted.title;
+        description = extracted.description;
         noindex = Boolean(extracted.noindex);
         markdown = extracted.markdown;
       } else if (ext === ".tsx" || ext === ".jsx" || ext === ".ts" || ext === ".js") {
@@ -962,6 +972,7 @@ export async function extractRepoSources(options: {
         });
         const extracted = extractNextJsxPage(raw, { resolveComponent, resolveValue: valuesFor(file, raw) });
         title = extracted.title || (kind === "vite-spa" ? viteIndexMeta.title : undefined);
+        description = extracted.description || (kind === "vite-spa" ? viteIndexMeta.description : undefined);
         noindex = Boolean(extracted.noindex || (kind === "vite-spa" && viteIndexMeta.noindex));
         markdown = extracted.markdown;
         if (kind === "vite-spa" && viteIndexMeta.description && !markdown.includes(viteIndexMeta.description)) {
@@ -981,6 +992,7 @@ export async function extractRepoSources(options: {
         });
         const extracted = extractAstroPage(raw, { resolveComponent, resolveValue: valuesFor(file, raw) });
         title = extracted.title;
+        description = extracted.description;
         noindex = Boolean(extracted.noindex);
         markdown = extracted.markdown;
       } else if (ext === ".svelte") {
@@ -997,6 +1009,7 @@ export async function extractRepoSources(options: {
         });
         const extracted = extractSveltePage(raw, { resolveComponent, resolveValue: valuesFor(file, raw) });
         title = extracted.title;
+        description = extracted.description;
         noindex = Boolean(extracted.noindex);
         markdown = extracted.markdown;
       } else if (ext === ".mdx") {
@@ -1004,6 +1017,7 @@ export async function extractRepoSources(options: {
         const bodyWithoutFences = stripped.body.replace(/```[\s\S]*?```/g, "");
         const nextMeta = extractNextMetadata(bodyWithoutFences);
         title = stripped.title || nextMeta.title;
+        description = stripped.description || nextMeta.description;
         noindex = Boolean(stripped.noindex || nextMeta.noindex);
         markdown = cleanMdxBody(stripped.body);
         if (stripped.description && !markdown.includes(stripped.description)) {
@@ -1014,6 +1028,7 @@ export async function extractRepoSources(options: {
       } else {
         const stripped = stripFrontmatter(raw);
         title = stripped.title;
+        description = stripped.description;
         noindex = Boolean(stripped.noindex);
         markdown = stripped.body.trim();
       }
@@ -1024,6 +1039,7 @@ export async function extractRepoSources(options: {
       docs.push({
         route,
         title: resolvedTitle,
+        ...(description?.trim() ? { description: description.trim() } : {}),
         markdown: markdown.startsWith("# ") ? markdown : `# ${resolvedTitle}\n\n${markdown}`,
         canonicalUrl: new URL(route, options.siteUrl).toString(),
         sourceRef: relRef,

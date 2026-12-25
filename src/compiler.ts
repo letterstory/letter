@@ -154,13 +154,14 @@ function buildDiscoveryFiles(
   config: ResolvedAgentSiteConfig,
   pages: ManifestPageEntry[],
   actions: Array<{ name: string; description: string; inputSchema: Record<string, unknown> }>,
+  summary?: string,
 ): Record<string, string> {
   const agentOrigin = `https://${config.agentHost}`;
 
   const llmsTxt = [
     `# ${config.name}`,
     ``,
-    `> Agent-native site for ${config.siteUrl}`,
+    `> ${summary?.replace(/\s+/g, " ").trim() || `Agent-native site for ${config.siteUrl}`}`,
     ``,
     `## Ask`,
     `- GET ${agentOrigin}/ask?q=<url-encoded-question>`,
@@ -610,7 +611,8 @@ export async function compileAgentSite(options: {
   }
 
   const actions = mergeActionSchemas(config.actions, openApiTools);
-  const discovery = buildDiscoveryFiles(config, pages, actions);
+  // The llms.txt summary is the homepage's own description, when it has one.
+  const discovery = buildDiscoveryFiles(config, pages, actions, mergedByRoute.get("/")?.description ?? primaryDocs.find((d) => d.route === "/")?.description);
   Object.assign(files, discovery);
   const brand = await brandKitFor(config, options);
   files["brand.json"] = JSON.stringify(brand, null, 2);
@@ -672,7 +674,9 @@ export async function compileAgentSite(options: {
     }
   }
 
-  return { manifest, files, passages, drift, brand, thinPages };
+  // One page reported once, however many addresses it was reached by.
+  const thin = [...new Map(thinPages.map((p) => [p.url, p])).values()];
+  return { manifest, files, passages, drift, brand, thinPages: thin };
 }
 
 /**

@@ -38,6 +38,50 @@ function extractHtmlTitle(html: string, fallback: string): string {
   return fallback;
 }
 
+/** The page's own summary: `<meta name="description">`, else `og:description`. */
+function extractHtmlDescription(html: string): string | undefined {
+  const head = html.split(/<\/head>/i)[0];
+  let og: string | undefined;
+  for (const m of head.matchAll(/<meta\b([^>]*)>/gi)) {
+    const attrs = m[1];
+    const key = attrs.match(/\b(?:name|property)\s*=\s*["']([^"']+)["']/i)?.[1]?.toLowerCase();
+    const content = attrs.match(/\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+    const value = decodeHtmlEntities(content?.[1] ?? content?.[2] ?? "").replace(/\s+/g, " ").trim();
+    if (!value) continue;
+    if (key === "description") return value;
+    if (key === "og:description") og ??= value;
+  }
+  return og;
+}
+
+/**
+ * The raw HTML is an app shell a script fills in: an empty mount element (`<div id="root"></div>`), a `<noscript>`
+ * asking for JavaScript, or a page that loads a script and has no text of its own beyond a loading message (a spinner
+ * in the root, `<app-root>`, any mount id). A static page that is merely short has a heading or a sentence.
+ */
+export function looksClientRendered(html: string): boolean {
+  const noscripts = [...html.matchAll(/<noscript\b[^>]*>([\s\S]*?)<\/noscript>/gi)].map((m) => m[1].replace(/<[^>]*>/g, " "));
+  if (noscripts.some((t) => /javascript/i.test(t))) return true;
+  const body = html
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(head|script|style|noscript|template|svg)\b[^>]*>[\s\S]*?<\/\1>/gi, "");
+  if (/<(?:div|main|section)\b[^>]*\bid\s*=\s*["']?(?:root|app|__next|__nuxt|___gatsby|svelte|application)["']?[^>]*>\s*<\/(?:div|main|section)>/i.test(body)) return true;
+  if (!/<script\b/i.test(html)) return false;
+  const text = decodeHtmlEntities(body.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+  return /^(?:(?:loading|please wait|just a moment)\b.{0,40})?$/i.test(text);
+}
+
+/** The page runs a script (not only JSON data in a script tag), so its text may be filled in by the browser. */
+function runsScript(html: string): boolean {
+  return /<script\b(?![^>]*\btype\s*=\s*["']?application\/(?:ld\+)?json)/i.test(html);
+}
+
+/** One path for one page: `/x/index.html`, `/x/index`, `/x.md` and `/x/` are all `/x`. */
+function samePagePath(pathname: string): string {
+  const p = pathname.replace(/\.md$/i, "").replace(/(^|\/)index(?:\.html?)?$/i, "$1") || "/";
+  return p.length > 1 ? p.replace(/\/+$/, "") || "/" : p;
+}
+
 const VOID_TAGS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
 
 function isHiddenTag(attrs: string): boolean {
@@ -231,10 +275,10 @@ export interface RenderedPage {
 
 export type RenderPage = (url: string, sourceHash: string) => Promise<RenderedPage | null>;
 
-/** A page whose raw HTML reads under this many characters likely renders in the browser (the hosted reader's floor). */
+/** A page that runs a script and whose raw HTML reads under this many characters is read as a browser renders it. */
 export const MIN_PAGE_TEXT_CHARS = 400;
 
-/** A page that read under MIN_PAGE_TEXT_CHARS from its raw HTML, and whether a rendered read replaced it. */
+/** A page under MIN_PAGE_TEXT_CHARS that a rendered read replaced, or an app shell (looksClientRendered) it did not. */
 export interface ThinPage {
   url: string;
   rendered: boolean;
@@ -431,14 +475,18 @@ const KEY_PAGE = /^\/(?:pricing|plans?|about|about-us|company|security|trust|faq
  */
 export function crawlRank(url: string): number {
   let path: string;
+  let found: string;
   try {
-    path = new URL(url).pathname.replace(/\/+$/, "") || "/";
+    found = new URL(url).pathname.replace(/\/+$/, "") || "/";
+    path = samePagePath(found);
   } catch {
     return 1e9;
   }
-  if (path === "/") return -100;
+  // /pricing/index.html ranks as /pricing, just behind that address itself.
+  const longer = path === found ? 0 : 1;
+  if (path === "/") return -100 + longer;
   const depth = path.split("/").filter(Boolean).length;
-  let score = depth * 10;
+  let score = depth * 10 + longer;
   if (KEY_PAGE.test(path)) score -= 25;
   if (/\/(?:19|20)\d\d\b|\/page\/\d+|\/tags?\/|\/authors?\//i.test(path)) score += 20;
   return score;
@@ -478,6 +526,9 @@ export async function crawlPublicSite(options: {
     const nextUrl = queue.splice(best, 1)[0];
     if (visited.has(nextUrl) || !isSafePublicUrl(nextUrl)) continue;
     visited.add(nextUrl);
+    // Another address of a page already read. One not read yet is fetched as it was found: a host may serve only
+    // /docs/index.html and not /docs.
+    if (seenRoutes.has(samePagePath(new URL(nextUrl).pathname))) continue;
 
     let res: Response;
     let finalUrl: string;
@@ -520,9 +571,12 @@ export async function crawlPublicSite(options: {
     const raw = await res.text();
     const requestUrl = new URL(nextUrl);
     const resolvedUrl = new URL(finalUrl);
-    const route = requestUrl.pathname === "/" ? "/" : requestUrl.pathname.replace(/\/+$/, "");
-    if (seenRoutes.has(route)) continue;
+    // A redirect to a page already read (/old -> /new, /x -> /x/index.html) is that page again.
+    const route = samePagePath(requestUrl.pathname);
+    const finalRoute = samePagePath(resolvedUrl.pathname);
+    if (seenRoutes.has(route) || (resolvedUrl.origin === originUrl.origin && seenRoutes.has(finalRoute))) continue;
     seenRoutes.add(route);
+    if (resolvedUrl.origin === originUrl.origin) seenRoutes.add(finalRoute);
     const links = contentType.includes("text/html") ? extractInternalLinks(raw, resolvedUrl) : [];
     // A noindex page isn't published, but its links are still followed.
     if (!isNoindex(res, raw)) {
@@ -530,7 +584,7 @@ export async function crawlPublicSite(options: {
       let markdown = contentType.includes("text/markdown") ? raw.trim() : htmlPageToMarkdown(raw, title);
       let sourceHash = sha256(raw);
       const plainChars = pageTextChars(markdown);
-      if (contentType.includes("text/html") && plainChars < MIN_PAGE_TEXT_CHARS) {
+      if (contentType.includes("text/html") && plainChars < MIN_PAGE_TEXT_CHARS && (runsScript(raw) || looksClientRendered(raw))) {
         const rendered = options.renderPage ? await options.renderPage(finalUrl, sha256(raw)).catch(() => null) : null;
         const better = rendered && pageTextChars(rendered.markdown) > plainChars;
         if (rendered) links.push(...renderedLinks(rendered, resolvedUrl));
@@ -541,11 +595,14 @@ export async function crawlPublicSite(options: {
           // The HTML shell stays the same when the rendered text changes: drift is read from the text.
           sourceHash = sha256(markdown);
         }
-        options.onThinPage?.({ url: finalUrl, rendered: Boolean(better) });
+        // A page with some text of its own that a rendered read didn't add to is only short: nothing to report.
+        if (better || looksClientRendered(raw)) options.onThinPage?.({ url: finalUrl, rendered: Boolean(better) });
       }
+      const description = contentType.includes("text/html") ? extractHtmlDescription(raw) : undefined;
       docs.push({
         route,
         title,
+        ...(description ? { description } : {}),
         markdown,
         canonicalUrl: finalUrl,
         sourceRef: finalUrl,
@@ -630,9 +687,11 @@ export async function crawlDynamicRoutes(options: {
       const route = routeOf(url);
       if (docs.some((d) => d.route === route)) continue;
       const title = extractHtmlTitle(raw, route);
+      const description = extractHtmlDescription(raw);
       docs.push({
         route,
         title,
+        ...(description ? { description } : {}),
         markdown: htmlPageToMarkdown(raw, title),
         canonicalUrl: finalUrl,
         sourceRef: finalUrl,

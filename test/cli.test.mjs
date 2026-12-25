@@ -1,7 +1,8 @@
+import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import http from "node:http";
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -649,7 +650,7 @@ test("init refuses without --url and ignores .letter/ in an existing .gitignore"
   }
 });
 
-test("CLI init --visitor-key embeds Letter visitor script and deploy prints visitor_script from API", async () => {
+test("CLI init --visitor-key embeds Letter visitor script; a signed-in deploy names letter install next", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-visitor-"));
   const logs = [];
   const origLog = console.log;
@@ -688,8 +689,21 @@ test("CLI init --visitor-key embeds Letter visitor script and deploy prints visi
 
     assert.equal(await runCli(["deploy", "--url", `http://127.0.0.1:${port}`], dir), 0);
     const output = logs.join("\n");
-    assert.match(output, /Letter visitor script/);
-    assert.match(output, new RegExp(`lettervisit\\.com/v\\.js\\?k=${key}`));
+    // The script is installed by `letter install`, the step that links the Agent Site; deploy names it last.
+    assert.doesNotMatch(output, /Letter visitor script|<script/);
+    assert.equal(logs.at(-1), "Next: letter install");
+
+    // A key the config lacks is named once, so `letter install` can include the script.
+    await writeFile(path.join(dir, "letter.config.mjs"), `export default { name: "Acme", siteUrl: "https://acme.com", source: "repo", contentDirs: ["docs"] };\n`, "utf8");
+    logs.length = 0;
+    assert.equal(await runCli(["deploy", "--url", `http://127.0.0.1:${port}`], dir), 0);
+    assert.ok(logs.includes(`Add visitorKey: "${key}" to letter.config.mjs so \`letter install\` includes the Visitors script.`), logs.join("\n"));
+
+    // A builder's steps are printed by deploy itself, so they carry the script.
+    await writeFile(path.join(dir, "letter.config.mjs"), `export default { name: "Acme", siteUrl: "https://acme.com", source: "repo", contentDirs: ["docs"], builder: "webflow", visitorKey: "${key}" };\n`, "utf8");
+    logs.length = 0;
+    assert.equal(await runCli(["deploy", "--url", `http://127.0.0.1:${port}`], dir), 0);
+    assert.match(logs.join("\n"), new RegExp(`lettervisit\\.com/v\\.js\\?k=${key}`));
   } finally {
     console.log = origLog;
     await new Promise((resolve) => server.close(resolve));
@@ -1174,5 +1188,137 @@ test("CLI build reads browser-rendered pages through the signed-in hosted read_u
     console.warn = origWarn;
     await rm(dir, { recursive: true, force: true });
     await rm(configDir, { recursive: true, force: true });
+  }
+});
+
+test("init and build each name the next command; init ignores .letter/ in a git repo, creating .gitignore", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-next-"));
+  const logs = [];
+  const origLog = console.log;
+  console.log = (...args) => logs.push(args.join(" "));
+  try {
+    await mkdir(path.join(dir, "docs"), { recursive: true });
+    await writeFile(path.join(dir, "docs", "index.md"), "# Acme\n\nAcme plans your week.\n", "utf8");
+    // Not a git repo: no .gitignore is created.
+    assert.equal(await runCli(["init", "--url", "https://acme.com", "--name", "Acme"], dir), 0);
+    await assert.rejects(stat(path.join(dir, ".gitignore")));
+    assert.equal(logs.at(-1), "Next: letter build");
+
+    // A git repo without one: it is created with .letter/.
+    await mkdir(path.join(dir, ".git"));
+    assert.equal(await runCli(["init", "--force", "--url", "https://acme.com", "--name", "Acme"], dir), 0);
+    assert.equal(await readFile(path.join(dir, ".gitignore"), "utf8"), ".letter/\n");
+
+    logs.length = 0;
+    assert.equal(await runCli(["build"], dir), 0);
+    assert.equal(logs.at(-1), "Next: letter deploy");
+  } finally {
+    console.log = origLog;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("init for a crawl writes no contentDirs; a client-rendered page is warned about once, a short static page never", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-crawl-"));
+  const warns = [];
+  const origWarn = console.warn;
+  const origLog = console.log;
+  const origFetch = globalThis.fetch;
+  console.warn = (...args) => warns.push(args.join(" "));
+  console.log = () => {};
+  const long = "Acme plans your week so your team meets less and ships more. ".repeat(8);
+  const pages = {
+    "/": `<html><head><title>Acme</title></head><body><a href="/index.html">Home</a><a href="/app/">App</a><a href="/app/index.html">App</a><a href="/pricing">Pricing</a><main><h1>Acme</h1><p>${long}</p></main></body></html>`,
+    "/app": `<html><head><title>App</title></head><body><div id="root"></div><script src="/app.js"></script></body></html>`,
+    "/pricing": `<html><head><title>Pricing</title></head><body><main><h1>Pricing</h1><p>Free for five people.</p></main></body></html>`,
+  };
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.hostname !== "acme.example") throw new Error(`unexpected fetch ${url}`);
+    const p = url.pathname.replace(/\/index\.html$|\/$/, "") || "/";
+    if (!pages[p]) return new Response("", { status: 404 });
+    return new Response(pages[p], { status: 200, headers: { "content-type": "text/html" } });
+  };
+  try {
+    assert.equal(await runCli(["init", "https://acme.example", "--name", "Acme"], dir, { nonInteractive: true, configDir: path.join(dir, "home") }), 0);
+    assert.doesNotMatch(await readFile(path.join(dir, "letter.config.mjs"), "utf8"), /contentDirs/);
+    assert.equal(await runCli(["build"], dir, { configDir: path.join(dir, "home") }), 0);
+    const thin = warns.filter((w) => /almost no text/.test(w));
+    assert.equal(thin.length, 1, warns.join("\n"));
+    assert.match(thin[0], /^Warning: 1 page\(s\)/);
+    const twins = (await readdir(path.join(dir, ".letter", "dist", "pages"), { recursive: true })).sort();
+    assert.deepEqual(twins, ["app.md", "index.md", "pricing.md"]);
+  } finally {
+    globalThis.fetch = origFetch;
+    console.warn = origWarn;
+    console.log = origLog;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("deploy --target node writes a server once, never over the person's file, and it serves /, /llms.txt and /mcp", async () => {
+  // Inside the package, so the server's `@letterstory/letter/node` import resolves to this build.
+  const dir = await mkdtemp(path.join(path.dirname(new URL(import.meta.url).pathname), ".tmp-node-"));
+  const logs = [];
+  const origLog = console.log;
+  console.log = (...args) => logs.push(args.join(" "));
+  let child;
+  try {
+    await mkdir(path.join(dir, "docs"), { recursive: true });
+    await writeFile(path.join(dir, "docs", "pricing.md"), "# Pricing\n\nAcme is free for five people.\n", "utf8");
+    assert.equal(await runCli(["init", "--url", "https://acme.com", "--name", "Acme"], dir), 0);
+    logs.length = 0;
+    assert.equal(await runCli(["deploy", "--target", "node"], dir), 0);
+    assert.ok(logs.includes("Bundle ready at .letter/dist. Wrote letter-server.mjs to serve it."), logs.join("\n"));
+    assert.match(logs.at(-1), /^Start it: (npm install @letterstory\/letter && )?node letter-server\.mjs/);
+
+    const port = await new Promise((resolve) => {
+      const probe = http.createServer().listen(0, "127.0.0.1", () => {
+        const { port } = probe.address();
+        probe.close(() => resolve(port));
+      });
+    });
+    const { spawn } = await import("node:child_process");
+    child = spawn(process.execPath, ["letter-server.mjs"], { cwd: dir, env: { ...process.env, PORT: String(port), HOST: "127.0.0.1" } });
+    await new Promise((resolve, reject) => {
+      child.stdout.on("data", (d) => /listening/.test(String(d)) && resolve());
+      child.stderr.on("data", (d) => reject(new Error(String(d))));
+      child.on("exit", (code) => reject(new Error(`server exited ${code}`)));
+    });
+    const base = `http://127.0.0.1:${port}`;
+    assert.equal((await fetch(`${base}/`)).status, 200);
+    assert.match(await (await fetch(`${base}/llms.txt`)).text(), /^# Acme/);
+    const mcp = await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    assert.deepEqual((await mcp.json()).result.tools.map((t) => t.name), ["ask", "send_feedback"]);
+
+    // A folder name with URL characters is still that folder.
+    await rm(path.join(dir, "letter-server.mjs"));
+    const configPath = path.join(dir, "letter.config.mjs");
+    await writeFile(configPath, (await readFile(configPath, "utf8")).replace(".letter/dist", ".letter/dist#prod 100%"), "utf8");
+    assert.equal(await runCli(["deploy", "--target", "node"], dir), 0);
+    const { distDir } = await import(`data:text/javascript,${encodeURIComponent(
+      (await readFile(path.join(dir, "letter-server.mjs"), "utf8"))
+        .split("const port")[0]
+        .replace(/import \{ createNodeServer.*\n/, "")
+        .replaceAll("import.meta.url", JSON.stringify(pathToFileURL(path.join(dir, "letter-server.mjs")).href)) + "export { distDir };",
+    )}`);
+    assert.equal(distDir, path.join(dir, ".letter", "dist#prod 100%"));
+    assert.match(await readFile(path.join(distDir, "llms.txt"), "utf8"), /^# Acme/);
+    await writeFile(configPath, (await readFile(configPath, "utf8")).replace("dist#prod 100%", "dist"), "utf8");
+
+    // A server file the person already has is kept as it is.
+    await writeFile(path.join(dir, "letter-server.mjs"), "// mine\n", "utf8");
+    logs.length = 0;
+    assert.equal(await runCli(["deploy", "--target", "node"], dir), 0);
+    assert.equal(await readFile(path.join(dir, "letter-server.mjs"), "utf8"), "// mine\n");
+    assert.ok(logs.includes("Bundle ready at .letter/dist. Kept your letter-server.mjs."), logs.join("\n"));
+  } finally {
+    child?.kill();
+    console.log = origLog;
+    await rm(dir, { recursive: true, force: true });
   }
 });

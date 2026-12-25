@@ -125,6 +125,15 @@ Set `LETTER_API_KEY` in your GitHub Actions secrets so every push rebuilds and d
 npx @letterstory/letter deploy --target node     # or docker, worker (Cloudflare), vercel
 ```
 
+`--target node` builds `.letter/dist` and writes `letter-server.mjs` beside your config (once: a file already there is kept). Start it:
+
+```bash
+npm install @letterstory/letter
+PORT=4321 node letter-server.mjs   # serves /, /llms.txt, /ask and /mcp
+```
+
+`--target docker` writes the same server into `.letter/docker/` with a Dockerfile.
+
 Adapters ship in the package: `@letterstory/letter/node`, `/worker`, `/vercel` and `/next`. Events (what agents read and ask) go to the store you pick: `/stores/jsonl`, `/stores/sqlite`, `/stores/postgres` or `/stores/clickhouse`. Hosted on Letter, you see them in the Letter app for free.
 
 ## How it stays accurate
