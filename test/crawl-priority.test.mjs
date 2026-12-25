@@ -21,6 +21,8 @@ test("a capped crawl reads the homepage's key pages before sitemap posts", async
   assert.ok(routes.includes("/about"), routes.join(","));
   assert.ok(crawlRank("https://acme.com/pricing") < crawlRank("https://acme.com/blog/2025/post-1"));
   assert.ok(crawlRank("https://acme.com/features") < crawlRank("https://acme.com/some-page"));
+  assert.ok(crawlRank("https://acme.com/pricing/index.html") < crawlRank("https://acme.com/some-page"));
+  assert.ok(crawlRank("https://acme.com/pricing") < crawlRank("https://acme.com/pricing/index.html"));
 });
 
 test("a homepage that redirects to its own subdomain is crawled there; other hosts are refused", async () => {

@@ -475,14 +475,18 @@ const KEY_PAGE = /^\/(?:pricing|plans?|about|about-us|company|security|trust|faq
  */
 export function crawlRank(url: string): number {
   let path: string;
+  let found: string;
   try {
-    path = new URL(url).pathname.replace(/\/+$/, "") || "/";
+    found = new URL(url).pathname.replace(/\/+$/, "") || "/";
+    path = samePagePath(found);
   } catch {
     return 1e9;
   }
-  if (path === "/") return -100;
+  // /pricing/index.html ranks as /pricing, just behind that address itself.
+  const longer = path === found ? 0 : 1;
+  if (path === "/") return -100 + longer;
   const depth = path.split("/").filter(Boolean).length;
-  let score = depth * 10;
+  let score = depth * 10 + longer;
   if (KEY_PAGE.test(path)) score -= 25;
   if (/\/(?:19|20)\d\d\b|\/page\/\d+|\/tags?\/|\/authors?\//i.test(path)) score += 20;
   return score;
