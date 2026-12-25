@@ -924,8 +924,13 @@ function textOf(fragment: string): string {
     .trim();
 }
 
-const SVG_TAGS = new Set(
-  "svg g path rect circle ellipse line polyline polygon defs lineargradient radialgradient stop clippath mask symbol use text tspan pattern filter fegaussianblur feoffset feblend fecolormatrix feflood fecomposite femerge femergenode".split(" "),
+// A logo is also served as its own SVG file, where names are case-sensitive: `<clippath>` or `gradientunits` is ignored
+// and the logo draws wrong. Both allowlists are looked up in lower case and give back the name as SVG spells it.
+const byLowerCase = (names: string) => new Map(names.split(" ").map((name) => [name.toLowerCase(), name] as const));
+
+const SVG_TAGS = byLowerCase(
+  "svg g path rect circle ellipse line polyline polygon defs linearGradient radialGradient stop clipPath mask symbol use text tspan pattern filter " +
+    "feGaussianBlur feOffset feBlend feColorMatrix feFlood feComposite feMerge feMergeNode",
 );
 
 /** An inline SVG made safe to embed: no scripts, handlers, styles, foreign content or external refs; sized by height. */
@@ -950,8 +955,8 @@ export function sanitizeSvg(svg: string): { svg: string; square: boolean } | nul
       continue;
     }
     const closing = m[1] === "/";
-    const name = m[2].toLowerCase();
-    if (!SVG_TAGS.has(name)) continue;
+    const name = SVG_TAGS.get(m[2].toLowerCase());
+    if (!name) continue;
     if (closing) {
       out += `</${name}>`;
       depth = Math.max(0, depth - 1);
@@ -963,7 +968,7 @@ export function sanitizeSvg(svg: string): { svg: string; square: boolean } | nul
     const kept: string[] = [];
     for (const [k, v] of attrs) {
       const value = safeSvgAttr(k, v, ids);
-      if (value !== null) kept.push(` ${k}="${escapeAttr(value)}"`);
+      if (value !== null) kept.push(` ${SVG_ATTRS.get(k)}="${escapeAttr(value)}"`);
     }
     out += `<${name}${kept.join("")}${selfClosing ? "/>" : ">"}`;
     if (!selfClosing) depth++;
@@ -981,19 +986,19 @@ export function sanitizeSvg(svg: string): { svg: string; square: boolean } | nul
   const root = [...rootAttrs]
     .map(([k, v]) => [k, safeSvgAttr(k, v, ids)] as const)
     .filter(([k, v]) => v !== null && ["fill", "stroke", "stroke-width", "fill-rule", "clip-rule", "preserveaspectratio"].includes(k))
-    .map(([k, v]) => ` ${k}="${escapeAttr(v!)}"`)
+    .map(([k, v]) => ` ${SVG_ATTRS.get(k)}="${escapeAttr(v!)}"`)
     .join("");
   const fillAttr = hasFill ? "" : ' fill="currentColor"';
   out = out.replace(/^<svg\b[^>]*>/, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb.join(" ")}"${root}${fillAttr} role="img" aria-hidden="true">`);
   return { svg: out, square: vb[2] / vb[3] <= 1.4 };
 }
 
-const SVG_ATTRS = new Set(
-  ("d fill stroke stroke-width stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset fill-rule clip-rule " +
+const SVG_ATTRS = byLowerCase(
+  "d fill stroke stroke-width stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset fill-rule clip-rule " +
     "fill-opacity stroke-opacity opacity transform x y x1 y1 x2 y2 cx cy r rx ry fx fy width height points offset stop-color stop-opacity " +
-    "gradientunits gradienttransform spreadmethod patternunits patterntransform clippathunits maskunits id clip-path mask filter " +
-    "viewbox preserveaspectratio font-size font-family font-weight font-style text-anchor dominant-baseline letter-spacing " +
-    "stddeviation dx dy in in2 result mode values type operator k1 k2 k3 k4 flood-color flood-opacity color-interpolation-filters href xlink:href").split(" "),
+    "gradientUnits gradientTransform spreadMethod patternUnits patternTransform clipPathUnits maskUnits id clip-path mask filter " +
+    "viewBox preserveAspectRatio font-size font-family font-weight font-style text-anchor dominant-baseline letter-spacing " +
+    "stdDeviation dx dy in in2 result mode values type operator k1 k2 k3 k4 flood-color flood-opacity color-interpolation-filters href xlink:href",
 );
 
 /** One SVG attribute's value if it is safe to keep: presentational only, and url()/href only to an id in the same SVG. */

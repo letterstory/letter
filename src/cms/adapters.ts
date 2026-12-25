@@ -131,7 +131,8 @@ export function agentSiteEntryPoints({
 function formatLlmsSnippet(entry: AgentSiteEntryPoints, asks: boolean, customLlms?: string): string {
   if (!asks) return entry.llmsLinkOnly;
   if (customLlms && /\/ask\b/i.test(customLlms)) return entry.llmsLink;
-  return [entry.llmsLink, entry.llmsAsk].join("\n");
+  // Markdown joins a list item and the line under it into one paragraph, so the ask line needs a blank line.
+  return [entry.llmsLink, entry.llmsAsk].join("\n\n");
 }
 
 /**
@@ -259,7 +260,7 @@ function linkSection(options: LinkPromptOptions): { bare: string; agentOrigin: s
     const snippet = formatLlmsSnippet(entry, asks, customLlms);
     steps.push(
       snippet.includes("\n")
-        ? `In /llms.txt (create it if there is none), add near the top:\n   ${snippet.replaceAll("\n", "\n   ")}`
+        ? `In /llms.txt (create it if there is none), add near the top:\n   ${snippet.replace(/\n(?=.)/g, "\n   ")}`
         : `In /llms.txt (create it if there is none), add this line near the top: ${snippet}`,
     );
   }

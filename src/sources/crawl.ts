@@ -181,8 +181,8 @@ function htmlPageToMarkdown(html: string, title: string): string {
   const stripped = mainMatch ? mainMatch[1] : html.replace(/^[\s\S]*?<body[^>]*>/i, "").replace(/<\/body>[\s\S]*$/i, "");
   const hasExplicitH1 = /<h1[^>]*>[\s\S]*?<\/h1>/i.test(stripped);
   const withMarkers = stripped
-    // A code sample stays a fenced block, its lines unbroken and never read as page text.
-    .replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_, code: string) => `\n\`\`\`\n${code.replace(/<[^>]+>/g, "").replace(/\n/g, "\u0003")}\n\`\`\`\n`)
+    // A code sample stays a fenced block, its lines and indentation unbroken and never read as page text.
+    .replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_, code: string) => `\n\`\`\`\n${code.replace(/<[^>]+>/g, "").replace(/\n/g, "\u0003").replace(/ /g, "\u0004").replace(/\t/g, "\u0005")}\n\`\`\`\n`)
     .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, "\n\u0000H1\u0000 $1\n")
     .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, "\n\u0000H2\u0000 $1\n")
     .replace(/<h3[^>]*>([\s\S]*?)<\/h3>/gi, "\n\u0000H3\u0000 $1\n")
@@ -229,6 +229,8 @@ function htmlPageToMarkdown(html: string, title: string): string {
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .replace(/\u0003/g, "\n")
+    .replace(/\u0004/g, " ")
+    .replace(/\u0005/g, "\t")
     .trim();
 
   return hasExplicitH1 && cleaned.startsWith("# ") ? cleaned : `# ${title}\n\n${cleaned}`;

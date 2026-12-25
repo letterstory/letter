@@ -48,6 +48,50 @@ test("crawl: a cookie banner, a dialog and a site header are dropped; a card hea
   assert.match(doc.markdown, /Read the docs for setup\./);
 });
 
+test("crawl: a code block keeps its indentation", async () => {
+  const page = `<!doctype html><html><head><title>Quickstart</title></head><body><main><h1>Quickstart</h1>
+    <p>Call the client:</p>
+    <pre><code class="language-python">def handler(event):\n    if event.ok:\n        return 1\n    return 0</code></pre>
+    <p>Or build it:</p>
+    <pre><code>build:\n\tnpm run build</code></pre>
+    </main></body></html>`;
+  const fetchImpl = async (url) =>
+    String(url).endsWith("/") ? new Response(page, { headers: { "content-type": "text/html" } }) : new Response("", { status: 404 });
+  const [doc] = await crawlPublicSite({ siteUrl: "https://acme.example", maxPages: 1, fetchImpl });
+  assert.match(doc.markdown, /```\ndef handler\(event\):\n    if event\.ok:\n        return 1\n    return 0\n```/);
+  assert.match(doc.markdown, /```\nbuild:\n\tnpm run build\n```/);
+});
+
+test("repo: a code block in a page component keeps its indentation", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "letter-pre-"));
+  try {
+    await mkdir(path.join(root, "src/app/quickstart"), { recursive: true });
+    await writeFile(path.join(root, "package.json"), JSON.stringify({ dependencies: { next: "15.0.0" } }));
+    await writeFile(
+      path.join(root, "src/app/quickstart/page.tsx"),
+      `export default function Page({ host }: { host: string }) {\n  return (<main><h1>Quickstart</h1>\n    <p>Call   the client:</p>\n` +
+        `    <pre>{\`def handler(event):\n    if event.ok:\n        return 1\n    return 0\`}</pre>\n    <pre>{"env:\\n"}HOST: {host}{"\\n  PORT: 80"}</pre>\n` +
+        `    <pre className="shell"><code>{\`jobs:\n  test:\n    run: npm test\`}</code></pre>\n    <pre><code>a  <b>=</b>  1</code></pre>\n` +
+        `    {host && <pre><code>{\`if x:\n    y()\`}</code></pre>}\n    <p>Then deploy it.</p>\n  </main>);\n}\n`,
+    );
+    const docs = await extractRepoSources({ rootDir: root, siteUrl: "https://acme.example", contentDirs: ["src/app"] });
+    const page = docs.find((d) => d.route === "/quickstart");
+    assert.ok(page, `routes: ${docs.map((d) => d.route).join(" ")}`);
+    assert.match(page.markdown, /```\ndef handler\(event\):\n    if event\.ok:\n        return 1\n    return 0\n```/);
+    // <pre><code>, text written straight in it, and a sample inside a condition.
+    assert.match(page.markdown, /```\njobs:\n  test:\n    run: npm test\n```/);
+    assert.match(page.markdown, /```\na  =  1\n```/);
+    assert.match(page.markdown, /```\nif x:\n    y\(\)\n```/);
+    // `host` is only known at runtime: its line goes, the ones around it keep their place.
+    assert.match(page.markdown, /```\nenv:\n(?:\s*\n)?  PORT: 80\n```/);
+    assert.doesNotMatch(page.markdown, /[\u0000-\u0008\u000e-\u001f]|HOST/);
+    assert.match(page.markdown, /^Call the client:$/m);
+    assert.match(page.markdown, /^Then deploy it\.$/m);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("repo: constants fill the text they belong in, runtime values drop their sentence, a named import renders alone", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "letter-chrome-"));
   try {
