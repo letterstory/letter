@@ -249,6 +249,18 @@ test("letter.config.mjs brand: overrides win and are validated", () => {
   assert.deepEqual(applyBrandOverride(kit, false), DEFAULT_BRAND_KIT);
 });
 
+test("a logo keeps SVG's own spelling of case-sensitive elements and attributes", () => {
+  const logo = sanitizeSvg(
+    '<svg viewBox="0 0 40 20"><defs><clipPath id="mark" clipPathUnits="userSpaceOnUse"><rect width="20" height="20"/></clipPath>' +
+      '<linearGradient id="ink" gradientUnits="userSpaceOnUse" gradientTransform="rotate(90)"><stop offset="0"/></linearGradient></defs>' +
+      '<g clip-path="url(#mark)"><path fill="url(#ink)" d="M0 0H40V20H0Z"/></g></svg>',
+  );
+  assert.ok(logo);
+  assert.match(logo.svg, /<clipPath id="mark" clipPathUnits="userSpaceOnUse">.*<\/clipPath>/);
+  assert.match(logo.svg, /<linearGradient id="ink" gradientUnits="userSpaceOnUse" gradientTransform="rotate\(90\)">.*<\/linearGradient>/);
+  assert.ok(logo.svg.includes('clip-path="url(#mark)"'));
+});
+
 test("logo SVGs are stripped of scripts, handlers, styles, links and foreign content", () => {
   const dirty =
     '<svg width="120" height="30" onload="alert(1)" class="x"><script>alert(2)</script><style>body{display:none}</style>' +
