@@ -927,7 +927,17 @@ function linkOnly(line: string): boolean {
   return isLinkOnlyLine(segments);
 }
 
+// A fenced code sample's spaces are part of the code (Python, YAML), so only the text outside fences is tidied.
 function cleanupMarkdown(raw: string): string {
+  return raw
+    .split(/^(```[^\n]*\n[\s\S]*?\n```)$/m)
+    .map((part, i) => (i % 2 ? part.split("\n").map(dropHoles).join("\n").replace(/[\u0001\u0002]/g, "") : cleanupText(part)))
+    .filter(Boolean)
+    .join("\n\n")
+    .trim();
+}
+
+function cleanupText(raw: string): string {
   return raw
     .split("\n")
     .map(dropHoles)
