@@ -422,6 +422,8 @@ const LINK_OPEN = "\u0001";
 const LINK_CLOSE = "\u0002";
 
 interface RenderContext {
+  /** Inside a `<pre>`: spaces and line breaks are the content. */
+  pre?: boolean;
   vars: Record<string, string>;
   resolveComponent?: (tagName: string) => string | undefined;
   /** An imported constant's value, by the path used in the page (`SITE.name`). */
@@ -668,6 +670,11 @@ function findMatchingCloseTag(src: string, from: number, limit: number, tagName:
   return null;
 }
 
+/** Inside a `<pre>`, an inline tag (`<code>`, a highlighter's `<b>`) adds nothing to the sample: no backticks, no bold. */
+function keepsInner(lower: string, ctx: RenderContext): boolean {
+  return Boolean(ctx.pre) && !BLOCK_TAGS.has(lower);
+}
+
 function renderNodes(src: string, start: number, end: number, ctx: RenderContext): string {
   let out = "";
   let i = start;
@@ -744,14 +751,14 @@ function renderNodes(src: string, start: number, end: number, ctx: RenderContext
             continue;
           }
 
-          const inner = renderNodes(src, innerStart, innerEnd, ctx);
+          const inner = renderNodes(src, innerStart, innerEnd, lower === "pre" ? { ...ctx, pre: true } : ctx);
           const component = renderComponent(tagName, inner, ctx);
           if (component !== null) {
             out += component;
             i = nextIdx;
             continue;
           }
-          out += formatTag(lower, parsed.attrs, inner);
+          out += keepsInner(lower, ctx) ? inner : formatTag(lower, parsed.attrs, inner);
           i = nextIdx;
           continue;
         }
@@ -772,7 +779,9 @@ function renderNodes(src: string, start: number, end: number, ctx: RenderContext
     while (textEnd < end && src[textEnd] !== "<" && src[textEnd] !== "{") {
       textEnd++;
     }
-    out += normalizeInlineText(src.slice(i, textEnd));
+    const text = src.slice(i, textEnd);
+    // In a <pre>, a line break between two tags is still only how the source is laid out.
+    out += ctx.pre && !/^\s*\n\s*$/.test(text) ? decodeEntities(text) : normalizeInlineText(text);
     i = textEnd;
   }
 
@@ -838,14 +847,15 @@ function extractEmbeddedJsx(expr: string, ctx: RenderContext): string {
             continue;
           }
           if (closing) {
-            const inner = renderNodes(expr, parsed.end + 1, closing.closeStart, ctx);
+            const lower = tagName.toLowerCase();
+            const inner = renderNodes(expr, parsed.end + 1, closing.closeStart, lower === "pre" ? { ...ctx, pre: true } : ctx);
             const component = renderComponent(tagName, inner, ctx);
             if (component !== null) {
               parts.push(component);
               i = closing.closeEnd;
               continue;
             }
-            parts.push(formatTag(tagName.toLowerCase(), parsed.attrs, inner));
+            parts.push(keepsInner(lower, ctx) ? inner : formatTag(lower, parsed.attrs, inner));
             i = closing.closeEnd;
             continue;
           }

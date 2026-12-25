@@ -70,12 +70,18 @@ test("repo: a code block in a page component keeps its indentation", async () =>
     await writeFile(
       path.join(root, "src/app/quickstart/page.tsx"),
       `export default function Page({ host }: { host: string }) {\n  return (<main><h1>Quickstart</h1>\n    <p>Call   the client:</p>\n` +
-        `    <pre>{\`def handler(event):\n    if event.ok:\n        return 1\n    return 0\`}</pre>\n    <pre>{"env:\\n"}HOST: {host}{"\\n  PORT: 80"}</pre>\n    <p>Then deploy it.</p>\n  </main>);\n}\n`,
+        `    <pre>{\`def handler(event):\n    if event.ok:\n        return 1\n    return 0\`}</pre>\n    <pre>{"env:\\n"}HOST: {host}{"\\n  PORT: 80"}</pre>\n` +
+        `    <pre className="shell"><code>{\`jobs:\n  test:\n    run: npm test\`}</code></pre>\n    <pre><code>a  <b>=</b>  1</code></pre>\n` +
+        `    {host && <pre><code>{\`if x:\n    y()\`}</code></pre>}\n    <p>Then deploy it.</p>\n  </main>);\n}\n`,
     );
     const docs = await extractRepoSources({ rootDir: root, siteUrl: "https://acme.example", contentDirs: ["src/app"] });
     const page = docs.find((d) => d.route === "/quickstart");
     assert.ok(page, `routes: ${docs.map((d) => d.route).join(" ")}`);
     assert.match(page.markdown, /```\ndef handler\(event\):\n    if event\.ok:\n        return 1\n    return 0\n```/);
+    // <pre><code>, text written straight in it, and a sample inside a condition.
+    assert.match(page.markdown, /```\njobs:\n  test:\n    run: npm test\n```/);
+    assert.match(page.markdown, /```\na  =  1\n```/);
+    assert.match(page.markdown, /```\nif x:\n    y\(\)\n```/);
     // `host` is only known at runtime: its line goes, the ones around it keep their place.
     assert.match(page.markdown, /```\nenv:\n(?:\s*\n)?  PORT: 80\n```/);
     assert.doesNotMatch(page.markdown, /[\u0000-\u0008\u000e-\u001f]|HOST/);
