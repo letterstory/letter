@@ -1,0 +1,16 @@
+{
+  "name": "letter-skills",
+  "displayName": "Letter skills",
+  "version": "0.1.0",
+  "description": "Skills from Letter for coding agents. agent-crawl-discovery checks and fixes whether AI search crawlers and agents can find, reach and trust a website: robots.txt, sitemaps, llms.txt, agents.md, discovery files and the MCP server.",
+  "author": {
+    "name": "Letterstory",
+    "email": "support@letterstory.com",
+    "url": "https://letter.dev"
+  },
+  "homepage": "https://docs.letter.dev",
+  "repository": "https://github.com/letterstory/letter",
+  "license": "MIT",
+  "skills": "./skills/",
+  "keywords": ["agent-site", "llms-txt", "mcp", "ai-agents", "crawlers", "robots-txt", "letter"]
+}
