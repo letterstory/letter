@@ -43,15 +43,15 @@ npx @letterstory/letter init --focus found --json
 
 Before sending anything, `npx @letterstory/letter init --focus <id> --dry-run` shows the exact request and the file it would write, and sends and writes nothing. Use it when the user asks what is sent. It sends page paths, routes and titles, never source code. After login, starting the first experiment also sends the repo's file list and the text of its layout files (40 files, 200 KB at most) so the change comes back as exact files.
 
-## 3. Log in, without blocking
+## 3. Sign in, without blocking
 
-Logging in runs the full check (12 questions on all three), opens the first fix as a pull request and starts the weekly check. Ask: "Log in to check all 12 and open the fix?" If yes:
+Signing in runs the full check (12 questions on all three) and starts the weekly check. Ask: "Sign in to check all 12 questions?" If yes:
 
 ```bash
 npx @letterstory/letter login --no-wait
 ```
 
-It prints a code and a link and exits at once. Show both to the user: "First copy your code: ABCD-EFGH, then open the link." When they say they've confirmed in the browser, run:
+It prints a code and a link and exits at once. Show both to the user: "Code ABCD-EFGH" and the link (it already carries the code). When they say they've confirmed in the browser, run:
 
 ```bash
 npx @letterstory/letter status --wait --json
@@ -59,9 +59,9 @@ npx @letterstory/letter status --wait --json
 
 It never blocks more than 100 seconds. It signs in, links the file to the team's project, runs the full check and starts the first experiment. Never run `letter login` without `--no-wait` inside an agent: it would wait on the browser.
 
-With `--json`, `status --wait` hands you the first experiment instead of applying it: `experiment.files` (each `path`, `content`, `mode`), `experiment.branch`, `experiment.title` and `experiment.body`. Apply them on that branch with this repo's conventions, run its lint and type check, commit `letter.visibility.json` with them, and open the pull request with the user's own tools (`gh pr create --title "<title>" --body "<body>"`). Then run `npx @letterstory/letter status` and tell the user its last line. Never merge the pull request.
+With `--json`, `status --wait` hands you the first experiment instead of applying it: `experiment.files` (each `path`, `content`, `mode`), `experiment.branch`, `experiment.title` and `experiment.body`. Apply them on that branch with this repo's conventions, run its lint and type check, commit `letter.visibility.json` with them, ask "Push <branch> and open the pull request?", and only on yes push and open the pull request with the user's own tools (`gh pr create --title "<title>" --body "<body>"`). Then run `npx @letterstory/letter status` and tell the user its last line. Never merge the pull request.
 
-Without `--json`, the CLI applies the files itself on a new branch and runs the repo's formatter, `lint` and `typecheck` scripts (a failure is named in the PR body, never a stop), and opens the PR with `gh` when it's signed in, or prints `Next: git push -u origin <branch>`.
+Without `--json`, the CLI applies the files itself on a new branch and runs the repo's formatter, `lint` and `typecheck` scripts (a failure is named in the PR body, never a stop), and opens the PR with `gh` when it's signed in (asking first in a terminal), or prints `Next: git push -u origin <branch>`.
 
 When `experiment.files` is empty there is no pull request to open from the JSON: run each of `experiment.commands` from the repo root in order (for the Agent Site they are `npx @letterstory/letter build`, `deploy`, `install`), or, with no commands, follow `experiment.prompt` yourself: it says exactly what to add and where.
 

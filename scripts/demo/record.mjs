@@ -52,7 +52,7 @@ const env = {
   LETTER_API_URL: mock.base,
   LETTER_CONFIG_DIR: path.join(tmp, ".letter"),
   ...Object.fromEntries(Object.entries(gitEnv).filter(([k]) => k.startsWith("GIT_"))),
-  LETTER_DEMO_KEYS: "(1-4, Enter)=>\\r;(Y/n)=>\\r;Press Enter to open=>\\r",
+  LETTER_DEMO_KEYS: "(1-4, Enter)=>\\r;(Y/n)=>\\r;Enter opens the browser=>\\r;open the pull request?=>\\r",
   LETTER_DEMO_KEY_DELAY: "1.1",
 };
 // Async, so the mock in this process keeps answering while the session runs.

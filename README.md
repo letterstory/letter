@@ -22,23 +22,28 @@ npx @letterstory/letter init
 
 ```
 𝓛 Letter 1.0.0
-  Sends page text. Never source code.
+  Sends page text. Layout files only for a pull request
 ? What do you want first? Get found on Google and AI
 ✓ acme.com · Next.js 15 · 214 pages
+  Free
   ChatGPT     ● ◇ □ ◌  4/4 · 1 cited
   Claude      ○ ◇ □ ◌  4/4 · 0 cited
   Perplexity  ○ ◇ □ ◌  4/4 · 0 cited
 Cited on 1 of 4  ·  Rival cited on 3
-✓ Wrote letter.visibility.json
-? Log in to check all 12 and open the fix? (Y/n)
-  First copy your code: QKMV-7243 · Press Enter to open
+✓ Wrote letter.visibility.json  12 questions · 1 competitor · 1 experiment
+? Sign in to check all 12 questions? (Y/n) Yes
+  Code QKMV-7243 · Enter opens the browser
 ✓ Signed in as dana@acme.com
+✓ Linked to Acme
 Cited on 2 of 12  ·  Rival cited on 9
+  Sending the file list and 2 layout files
+✓ Add /compare/rival · branch letter/exp-vs-rival
+? Push letter/exp-vs-rival and open the pull request? (Y/n) Yes
 ✓ PR #214  Add /compare/rival
-Next check Monday.
+Next check Monday
 ```
 
-`init` asks what you want first: **Get found on Google and AI**, **See who visits**, **Edit pages with ⌘L** or **Make my site agent-ready** (arrow keys or 1–4; Enter takes the first). It reads the site from the repo when you're in one (stack, pages and the production URL from your framework config, `package.json`, a `CNAME`, `vercel.json`, `netlify.toml`, `next.config`, `.env` or the README), or from `--url`. Then, with no account, it asks ChatGPT, Claude and Perplexity 4 questions a buyer would ask and shows each answer as it lands, for 45 seconds at most. It writes what you decide to `letter.visibility.json` and offers to log in, which runs the full check (12 questions on all three), opens the first fix as a pull request with your own `git` and `gh` (after your repo's formatter, `lint` and `typecheck`, when it has them; a failing one is named in the pull request), and starts a free weekly check. An experiment that is commands, like the Agent Site's `build`, `deploy` and `install`, runs on Enter instead; one Letter can't place exactly comes as a prompt to paste into your coding agent.
+`init` asks what you want first: **Get found on Google and AI**, **See who visits**, **Edit pages with ⌘L** or **Make my site agent-ready** (arrow keys or 1–4; Enter takes the first). It reads the site from the repo when you're in one (stack, pages and the production URL from your framework config, `package.json`, a `CNAME`, `vercel.json`, `netlify.toml`, `next.config`, `.env` or the README), or from `--url`. Then, with no account, it asks ChatGPT, Claude and Perplexity 4 questions a buyer would ask and shows each answer as it lands, for 45 seconds at most. It writes what you decide to `letter.visibility.json` and offers to sign in, which runs the full check (12 questions on all three), then opens the first fix as a pull request with your own `git` and `gh` once you say yes to the push (after your repo's formatter, `lint` and `typecheck`, when it has them; a failing one is named in the pull request), and starts a free weekly check. An experiment that is commands, like the Agent Site's `build`, `deploy` and `install`, runs on Enter instead; one Letter can't place exactly comes as a prompt to paste into your coding agent.
 
 The first fix follows your choice: a page for the question you're least cited on, Letter's script in your layout (⌘L works once it deploys), or an Agent Site and its links.
 

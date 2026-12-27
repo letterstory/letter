@@ -129,14 +129,16 @@ test("CI defaults to found with one line, reads the repo, prints plain lines, an
     assert.match(r.out, /acme\.com · Next\.js 15 · 2 pages/);
     assert.match(r.out, /ChatGPT 4\/4 · cited on 1/);
     assert.match(r.out, /Cited on 1 of 4  ·  Rival cited on 3/);
-    assert.match(r.out, /Writing letter\.visibility\.json \(12 questions · 1 competitor · 1 experiment\)/);
+    assert.match(r.out, /^✓ Wrote letter\.visibility\.json {2}12 questions · 1 competitor · 1 experiment$/m);
+    assert.doesNotMatch(r.out, /Writing |Listed before writing/);
     assert.match(r.out, /Next: letter login --no-wait/);
     // No terminal: no colour, no cursor movement, lines only ever added.
     assert.doesNotMatch(r.out + r.err, ANSI);
     // Trust lines, once each.
-    for (const line of ["Sends page text. Never source code.", "Writes 1 file. Listed before writing.", "First check free. No card.", "Counts anonymous runs. LETTER_TELEMETRY=0 stops it."]) {
+    for (const line of ["Sends page text. Layout files only for a pull request", "Counts anonymous runs. LETTER_TELEMETRY=0 stops it."]) {
       assert.equal(r.out.split(line).length - 1, 1, line);
     }
+    assert.equal(r.out.split("\n  Free\n").length - 1, 1, "Free");
     const qc = s.mock.requests.find((q) => q.path === "/api/visibility/quick-check");
     assert.equal(qc.body.url, "https://acme.com");
     assert.equal(qc.body.focus, "found");
@@ -317,7 +319,8 @@ test("login --no-wait keeps the pending code (0600); status --wait signs in, lin
     assert.equal((await run(["init", "--focus", "found"], s.dir, { mock: s.mock, configDir: s.configDir })).code, 0);
     const login = await run(["login", "--no-wait"], s.dir, { mock: s.mock, configDir: s.configDir });
     assert.equal(login.code, 0, login.err);
-    assert.match(login.out, /First copy your code: QKMV-7243/);
+    assert.match(login.out, /^Code QKMV-7243$/m);
+    assert.doesNotMatch(login.out, /First copy/);
     assert.match(login.out, /\/connect\?code=QKMV-7243/);
     assert.match(login.out, /Next: letter status --wait/);
     const statePath = path.join(s.configDir, "state.json");
@@ -332,12 +335,14 @@ test("login --no-wait keeps the pending code (0600); status --wait signs in, lin
     const status = await run(["status", "--wait"], s.dir, { mock: s.mock, configDir: s.configDir });
     assert.equal(status.code, 0, status.err);
     assert.match(status.out, /Signed in as dana@acme\.com/);
-    assert.match(status.out, /Linked letter\.visibility\.json to prj_8f3k2m/);
+    assert.match(status.out, /Linked to Acme$/m);
+    assert.match(status.out, /Sending the file list and 2 layout files/);
+    assert.match(status.out, /^ {2}Writing the change$/m);
     assert.match(status.out, /ChatGPT 12\/12 · cited on 1/);
     assert.match(status.out, /Cited on 2 of 12  ·  Rival cited on 9/);
     assert.match(status.out, /Add \/compare\/rival · branch letter\/exp-vs-rival/);
     assert.match(status.out, /Next: git push -u origin letter\/exp-vs-rival/);
-    assert.match(status.out.trim().split("\n").at(-1), /^Next check Monday\.$/);
+    assert.match(status.out.trim().split("\n").at(-1), /^Next check Monday$/);
     const file = JSON.parse(await readFile(path.join(s.dir, FILE_NAME), "utf8"));
     assert.equal(file.project, "prj_8f3k2m");
     assert.deepEqual(Object.keys(file).slice(0, 4), ["$schema", "version", "project", "site"]);
@@ -366,6 +371,87 @@ test("login --no-wait keeps the pending code (0600); status --wait signs in, lin
     assert.equal(back.code, 0, back.err);
     assert.match(back.out, /Cited on 2 of 12  ·  Rival cited on 9/);
     assert.match(back.out, /Next: letter init \(opens the first pull request\)/);
+  } finally {
+    await s.done();
+  }
+});
+
+test("every poll of the quick check names the focus, so a cached check of the site hands back this person's experiment", async () => {
+  // Someone else's check of acme.com, started for the Agent Site, is the one the server hands back.
+  const s = await setup({ sharedFocus: "agents" });
+  try {
+    const r = await run(["init", "--focus", "found"], s.dir, { mock: s.mock, configDir: s.configDir });
+    assert.equal(r.code, 0, r.err);
+    const polls = s.mock.requests.filter((q) => q.method === "GET" && q.path.startsWith("/api/visibility/quick-check/"));
+    assert.ok(polls.length >= 1);
+    for (const q of polls) assert.equal(q.search, "?focus=found");
+    assert.deepEqual(JSON.parse(await readFile(path.join(s.dir, FILE_NAME), "utf8")).experiments.map((e) => e.id), ["exp_vs-rival"]);
+
+    // `status` refreshing a check still running sends it too.
+    const resultsPath = path.join(s.dir, ".letter", "visibility.json");
+    await writeFile(resultsPath, JSON.stringify({ ...JSON.parse(await readFile(resultsPath, "utf8")), status: "running" }));
+    const before = s.mock.requests.length;
+    assert.equal((await run(["status"], s.dir, { mock: s.mock, configDir: s.configDir })).code, 0);
+    const refresh = s.mock.requests.slice(before).filter((q) => q.path.startsWith("/api/visibility/quick-check/"));
+    assert.ok(refresh.length >= 1);
+    for (const q of refresh) assert.equal(q.search, "?focus=found");
+  } finally {
+    await s.done();
+  }
+});
+
+/** Answers each prompt as it appears on a terminal: [text to wait for, key to press]. */
+function promptedTty(answers) {
+  const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {} });
+  const stdout = sink(true);
+  const write = stdout.write;
+  const queue = [...answers];
+  stdout.write = (s) => {
+    write(s);
+    if (queue.length && stdout.text().includes(queue[0][0])) setTimeout(() => stdin.write(queue.shift()[1]), 5);
+    return true;
+  };
+  return { stdin, stdout };
+}
+
+test("in a terminal: one question to sign in, another right before the push; no leaves the commit on its branch", async () => {
+  const s = await setup();
+  try {
+    const gh = await fakeGitHub(s.dir);
+    try {
+      const { stdin, stdout } = promptedTty([
+        ["Sign in to check all 12 questions?", "\r"],
+        ["Push letter/exp-vs-rival and open the pull request?", "n"],
+      ]);
+      const code = await runCli(["init", "--focus", "found"], s.dir, {
+        env: { PATH: gh.env.PATH, HOME: path.dirname(s.configDir), ...GIT_ENV, LETTER_API_URL: s.mock.base, NO_COLOR: "1" },
+        tty: true,
+        stdin,
+        stdout,
+        stderr: stdout,
+        configDir: s.configDir,
+        pollMs: 5,
+        pollIntervalMs: 5,
+        sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5))),
+        openBrowser: false,
+      });
+      const out = stdout.text();
+      assert.equal(code, 0, out);
+      assert.match(out, /Sign in to check all 12 questions\? \(Y\/n\) Yes/);
+      assert.doesNotMatch(out, /Log in to check|open the fix/);
+      assert.match(out, /Code QKMV-7243/);
+      assert.match(out, /Waiting for the browser · \d+:\d\d left/);
+      assert.match(out, /Push letter\/exp-vs-rival and open the pull request\? \(Y\/n\) No/);
+      assert.match(out, /Next: git push -u origin letter\/exp-vs-rival, then gh pr create --fill/);
+      assert.doesNotMatch(out, /PR #214/);
+      assert.equal((await sh("git", ["branch", "--show-current"], s.dir)).stdout.trim(), "letter/exp-vs-rival");
+      assert.match((await sh("git", ["log", "-1", "--format=%s"], s.dir)).stdout, /^Add \/compare\/rival/);
+      assert.notEqual((await sh("git", ["ls-remote", "--heads", "origin", "letter/exp-vs-rival"], s.dir)).stdout.trim().length > 0, true, "nothing pushed");
+      await assert.rejects(stat(gh.log), "no gh pr create");
+      assert.equal(s.mock.experiments.get("exp_vs-rival").state, "proposed", "no PR, so no PATCH");
+    } finally {
+      await rm(gh.bin, { recursive: true, force: true });
+    }
   } finally {
     await s.done();
   }
@@ -612,7 +698,7 @@ test("Ctrl-C during the check stops with 130 and writes nothing", async () => {
     let out = "";
     child.stdout.on("data", (d) => {
       out += d;
-      if (out.includes("First check free")) setTimeout(() => child.kill("SIGINT"), 200);
+      if (/\n {2}Free\n/.test(out)) setTimeout(() => child.kill("SIGINT"), 200);
     });
     const code = await new Promise((resolve) => child.on("close", (c) => resolve(c)));
     assert.equal(code, 130);
@@ -701,6 +787,10 @@ test("the script experiment sends the layout's text, comes back as the exact fil
 
       assert.match(r.out, /✗ typecheck failed on this branch · the pull request says so/);
       assert.match(r.out, /PR #214/);
+      // A line as each stage starts, so minutes of work never sit silent.
+      const stages = ["Sending the file list and 2 layout files", "  Writing the change", "  Running lint (1 of 2)", "  Running typecheck (2 of 2)", "  Pushing letter/exp-visitors-script", "  Opening the pull request", "✓ PR #214"];
+      const at = stages.map((l) => r.out.indexOf(l));
+      assert.ok(at.every((i, k) => i >= 0 && (k === 0 || i > at[k - 1])), `${at}\n${r.out}`);
       const layout = await readFile(path.join(s.dir, "app", "layout.tsx"), "utf8");
       assert.ok(layout.includes(SCRIPT_TAG));
       assert.equal((await sh("git", ["status", "--porcelain"], s.dir)).stdout.trim(), "");
@@ -713,6 +803,13 @@ test("the script experiment sends the layout's text, comes back as the exact fil
       assert.equal(patched.state, "pr_open");
       assert.equal(patched.pr.number, 214);
       assert.match(patched.patchedProject ?? "", /^prj_/, "names the project, which an org with two projects needs");
+
+      // Coming back: the gap is coloured as init colours it (red when behind), and the PR's link isn't repeated.
+      const back = await run(["status"], s.dir, { mock: s.mock, configDir: s.configDir, env: { FORCE_COLOR: "1" } });
+      assert.equal(back.code, 0, back.err);
+      assert.match(back.out, /\x1b\[31mCited on 2 of 12\x1b\[39m {2}\S+·\S+ {2}Rival cited on 9/);
+      assert.doesNotMatch(back.out, /✓\S* Cited/);
+      assert.match(back.out, /Next:\S* merge PR #214$/m);
     } finally {
       await rm(gh.bin, { recursive: true, force: true });
     }
@@ -734,7 +831,7 @@ test("a script it couldn't place comes back as a prompt: printed for their agent
     assert.match(r.out, /Add Letter's script to the layout\. Paste this into your coding agent:/);
     assert.match(r.out, /<script src="https:\/\/lettervisit\.com\/v\.js"/);
     assert.doesNotMatch(r.out, /branch letter\//);
-    assert.match(r.out.trim().split("\n").at(-1), /^Next check Monday\.$/);
+    assert.match(r.out.trim().split("\n").at(-1), /^Next check Monday$/);
     assert.notEqual((await sh("git", ["branch", "--show-current"], s.dir)).stdout.trim(), "letter/exp-visitors-script");
     assert.equal(s.mock.experiments.get("exp_visitors-script").state, "proposed", "no PR, so no PATCH");
   } finally {

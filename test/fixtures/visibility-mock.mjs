@@ -44,7 +44,8 @@ function readBody(req) {
 
 /**
  * Options: answerEveryMs (quick check pace), fullAnswerEveryMs, approveAfterMs (device login), quick ("limit",
- * "unreachable", "needs_production_url", "check_off", "old_client", "never" to never finish), user (email shown).
+ * "unreachable", "needs_production_url", "check_off", "old_client", "never" to never finish), user (email shown),
+ * sharedFocus (the quick check is a cached one someone else started with this focus).
  */
 export async function startVisibilityMock(options = {}) {
   const opts = { answerEveryMs: 0, fullAnswerEveryMs: 0, approveAfterMs: 0, user: "dana@acme.com", ...options };
@@ -84,7 +85,8 @@ export async function startVisibilityMock(options = {}) {
     };
   }
 
-  function checkView(run) {
+  /** `fileFocus`: the focus the file's experiment is built for (the quick check's ?focus=; else the run's). */
+  function checkView(run, fileFocus = run.focus ?? focus) {
     const { answers, asked, total, checkedQs, citedQs, rival } = answersFor(run, Date.now());
     const never = run.kind === "quick" && opts.quick === "never";
     const done = !never && answers.length >= total;
@@ -105,7 +107,7 @@ export async function startVisibilityMock(options = {}) {
         focus,
         questions: QUESTIONS.map((q, i) => (i === 1 ? { ...q, page: "docs/quickstart.mdx" } : q)),
         competitors: [{ domain: "rival.com", name: "Rival" }],
-        experiments: [EXPERIMENTS[focus]],
+        experiments: [EXPERIMENTS[fileFocus] ?? EXPERIMENTS[focus]],
       },
       expiresAt: new Date(Date.now() + 7 * 864e5).toISOString(),
     };
@@ -154,7 +156,8 @@ export async function startVisibilityMock(options = {}) {
       site = body.url;
       focus = body.focus;
       const runId = `qc_${runs.size + 1}a2b3c`;
-      runs.set(runId, { kind: "quick", startedAt: Date.now(), claim: "lct_demo_claim_token_123456" });
+      // Quick checks of one site are shared and cached: the run keeps the focus of whoever started it.
+      runs.set(runId, { kind: "quick", startedAt: Date.now(), claim: "lct_demo_claim_token_123456", focus: opts.sharedFocus ?? body.focus });
       return send(res, 202, {
         runId,
         claimToken: "lct_demo_claim_token_123456",
@@ -167,7 +170,10 @@ export async function startVisibilityMock(options = {}) {
     if (req.method === "GET" && m) {
       const run = runs.get(m[1]);
       if (!run || req.headers["x-letter-claim"] !== run.claim) return fail(res, 401, "unauthorized", "Wrong claim");
-      return send(res, 200, checkView(run));
+      const asked = url.searchParams.get("focus");
+      if (asked !== null && !EXPERIMENTS[asked]) return fail(res, 400, "invalid_focus", "focus must be one of found, visitors, edit, agents");
+      // Without ?focus= the cached run hands back the experiment of whoever started it.
+      return send(res, 200, checkView(run, asked ?? run.focus));
     }
     if (req.method === "POST" && p === "/api/oauth/device_authorization") {
       const code = `QKMV-${7243 + devices.size}`;
