@@ -41,7 +41,7 @@ npx @letterstory/letter init --focus found --json
 
 `letter.visibility.json` holds what they decide (questions, competitors, experiments). Show them the questions and say they can edit the text of any question in the file; ids stay. Results never go in the file. `.letter/` is gitignored.
 
-Before sending anything, `npx @letterstory/letter init --focus <id> --dry-run` shows the exact request and the file it would write, and sends and writes nothing. Use it when the user asks what is sent. It sends page paths, routes and titles, never source code.
+Before sending anything, `npx @letterstory/letter init --focus <id> --dry-run` shows the exact request and the file it would write, and sends and writes nothing. Use it when the user asks what is sent. It sends page paths, routes and titles, never source code. After login, starting the first experiment also sends the repo's file list and the text of its layout files (40 files, 200 KB at most) so the change comes back as exact files.
 
 ## 3. Log in, without blocking
 
@@ -61,7 +61,9 @@ It never blocks more than 100 seconds. It signs in, links the file to the team's
 
 With `--json`, `status --wait` hands you the first experiment instead of applying it: `experiment.files` (each `path`, `content`, `mode`), `experiment.branch`, `experiment.title` and `experiment.body`. Apply them on that branch with this repo's conventions, run its lint and type check, commit `letter.visibility.json` with them, and open the pull request with the user's own tools (`gh pr create --title "<title>" --body "<body>"`). Then run `npx @letterstory/letter status` and tell the user its last line. Never merge the pull request.
 
-Without `--json`, the CLI applies the files itself on a new branch and opens the PR with `gh` when it's signed in, or prints `Next: git push -u origin <branch>`.
+Without `--json`, the CLI applies the files itself on a new branch and runs the repo's formatter, `lint` and `typecheck` scripts (a failure is named in the PR body, never a stop), and opens the PR with `gh` when it's signed in, or prints `Next: git push -u origin <branch>`.
+
+When `experiment.files` is empty there is no pull request to open from the JSON: run each of `experiment.commands` from the repo root in order (for the Agent Site they are `npx @letterstory/letter build`, `deploy`, `install`), or, with no commands, follow `experiment.prompt` yourself: it says exactly what to add and where.
 
 ## Exit code 2: it needs an answer
 

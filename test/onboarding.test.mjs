@@ -7,10 +7,11 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { runCli } from "../lib/cli.mjs";
-import { gapCounts, isLegacyInit, isPreviewUrl, productionUrlCandidates, wantsDeviceFlow } from "../lib/onboard.mjs";
+import { PassThrough } from "node:stream";
+import { CONTENTS_MAX_BYTES, gapCounts, isLegacyInit, isPreviewUrl, layoutFilesToSend, ownCommand, productionUrlCandidates, wantsDeviceFlow } from "../lib/onboard.mjs";
 import { agentName, colorLevel, createTerm, unicodeSafe } from "../lib/term.mjs";
 import { FILE_NAME, parseFile, serializeFile } from "../lib/visibility-file.mjs";
-import { startVisibilityMock } from "./fixtures/visibility-mock.mjs";
+import { AGENT_SITE_COMMANDS, SCRIPT_TAG, startVisibilityMock } from "./fixtures/visibility-mock.mjs";
 import { inferRepoSiteUrl } from "../dist/index.js";
 
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "letter.mjs");
@@ -348,8 +349,14 @@ test("login --no-wait keeps the pending code (0600); status --wait signs in, lin
     assert.match(committed, /letter\.visibility\.json/);
     const start = s.mock.requests.find((q) => q.path === "/api/visibility/experiments/exp_vs-rival/start");
     assert.equal(start.headers.authorization, "Bearer oauth_access_demo");
-    assert.equal(start.body.repo.framework, "next");
+    assert.equal(start.body.repo.framework, "next-app");
+    // The whole listing (for detection and collisions) and the layout's text (for an exact change).
     assert.ok(start.body.repo.files.includes("app/layout.tsx"));
+    assert.ok(start.body.repo.files.includes("app/pricing/page.tsx"));
+    assert.ok(start.body.repo.files.includes("package.json"));
+    assert.match(start.body.repo.contents["app/layout.tsx"], /metadataBase/);
+    assert.match(start.body.repo.contents["package.json"], /acme-web/);
+    assert.equal(start.body.repo.contents["app/page.tsx"], undefined);
     const saved = JSON.parse(await readFile(path.join(s.configDir, "config.json"), "utf8"));
     assert.equal(saved.oauth.access_token, "oauth_access_demo");
     assert.equal(JSON.parse(await readFile(statePath, "utf8")).pendingLogin, null);
@@ -615,5 +622,164 @@ test("Ctrl-C during the check stops with 130 and writes nothing", async () => {
     await mock.close();
     await rm(dir, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// The experiment start: layout contents, files-less experiments, and the repo's own checks before the PR
+
+/** Signs in with --no-wait, then `status --wait` runs the full check and the experiment. */
+async function signInAndStart(s, focus, opts = {}) {
+  const init = await run(["init", "--focus", focus], s.dir, { mock: s.mock, configDir: s.configDir });
+  assert.equal(init.code, 0, init.err);
+  await opts.afterInit?.();
+  assert.equal((await run(["login", "--no-wait"], s.dir, { mock: s.mock, configDir: s.configDir })).code, 0);
+  return run(["status", "--wait", ...(opts.argv ?? [])], s.dir, { mock: s.mock, configDir: s.configDir, ...opts.run });
+}
+
+/** A `gh` that is signed in and records the pull request it's asked for, and a bare origin to push to. */
+async function fakeGitHub(dir) {
+  const bin = await mkdtemp(path.join(os.tmpdir(), "letter-gh-"));
+  const origin = path.join(bin, "origin.git");
+  await sh("git", ["init", "-q", "--bare", origin], bin);
+  await sh("git", ["remote", "add", "origin", origin], dir);
+  const log = path.join(bin, "gh-args.json");
+  await writeFile(
+    path.join(bin, "gh"),
+    `#!${process.execPath}\nconst a = process.argv.slice(2);\nif (a[0] === "pr") { require("fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify(a)); console.log("https://github.com/acme/web/pull/214"); }\n`,
+    { mode: 0o755 },
+  );
+  return { bin, log, env: { PATH: `${bin}${path.delimiter}${process.env.PATH}` } };
+}
+
+test("layout files to send: layouts first, per package folder, nothing from node_modules or tests", () => {
+  const paths = [
+    "README.md",
+    "app/page.tsx",
+    "next.config.mjs",
+    "package.json",
+    "app/layout.tsx",
+    "middleware.ts",
+    "apps/web/package.json",
+    "apps/web/pages/_app.tsx",
+    "apps/web/pages/_document.tsx",
+    "apps/docs/src/layouts/Base.astro",
+    "apps/docs/package.json",
+    "examples/demo/package.json",
+    "examples/demo/app/layout.tsx",
+    "node_modules/x/index.html",
+    "public/index.html",
+  ];
+  const sent = layoutFilesToSend(paths);
+  assert.deepEqual(sent.slice(0, 3), ["app/layout.tsx", "apps/web/pages/_app.tsx", "apps/web/pages/_document.tsx"]);
+  for (const p of ["package.json", "middleware.ts", "next.config.mjs", "apps/docs/src/layouts/Base.astro", "public/index.html"]) assert.ok(sent.includes(p), p);
+  for (const p of ["README.md", "app/page.tsx", "examples/demo/app/layout.tsx", "node_modules/x/index.html"]) assert.ok(!sent.includes(p), p);
+  assert.deepEqual(ownCommand("npx @letterstory/letter deploy"), { name: "deploy", rest: "" });
+  assert.deepEqual(ownCommand("letter install --host agents.acme.com"), { name: "install", rest: "--host agents.acme.com" });
+  assert.equal(ownCommand("npm run build"), null);
+});
+
+test("the script experiment sends the layout's text, comes back as the exact file, and the repo's failing typecheck is in the PR", async () => {
+  const s = await setup({});
+  try {
+    // A repo with its own checks: lint passes, typecheck fails; a big file is left out of the contents.
+    const pkg = { name: "acme-web", dependencies: { next: "15.1.0" }, scripts: { lint: "node -e \"process.exit(0)\"", typecheck: "node -e \"console.error('app/layout.tsx(3,1): error TS2304'); process.exit(2)\"" } };
+    await writeFile(path.join(s.dir, "package.json"), JSON.stringify(pkg));
+    await writeFile(path.join(s.dir, "package-lock.json"), "{}\n");
+    await writeFile(path.join(s.dir, "middleware.ts"), `// ${"x".repeat(CONTENTS_MAX_BYTES)}\n`);
+    await sh("git", ["add", "-A"], s.dir);
+    await sh("git", ["commit", "-qm", "checks"], s.dir);
+    const gh = await fakeGitHub(s.dir);
+    try {
+      const r = await signInAndStart(s, "visitors", { run: { gh: undefined, env: gh.env } });
+      assert.equal(r.code, 0, r.err);
+      const start = s.mock.requests.find((q) => q.path === "/api/visibility/experiments/exp_visitors-script/start").body;
+      assert.equal(start.project, "prj_8f3k2m");
+      assert.match(start.repo.contents["app/layout.tsx"], /metadataBase/);
+      assert.equal(start.repo.contents["middleware.ts"], undefined, "past the 200 KB cap");
+      assert.ok(start.repo.files.includes("middleware.ts"));
+
+      assert.match(r.out, /✗ typecheck failed on this branch · the pull request says so/);
+      assert.match(r.out, /PR #214/);
+      const layout = await readFile(path.join(s.dir, "app", "layout.tsx"), "utf8");
+      assert.ok(layout.includes(SCRIPT_TAG));
+      assert.equal((await sh("git", ["status", "--porcelain"], s.dir)).stdout.trim(), "");
+      const args = JSON.parse(await readFile(gh.log, "utf8"));
+      const body = args[args.indexOf("--body") + 1];
+      assert.match(body, /^Experiment body\n\n\*\*Checks\.\*\* /);
+      assert.match(body, /`npm run typecheck` failed/);
+      assert.match(body, /lint passed/);
+      const patched = s.mock.experiments.get("exp_visitors-script");
+      assert.equal(patched.state, "pr_open");
+      assert.equal(patched.pr.number, 214);
+    } finally {
+      await rm(gh.bin, { recursive: true, force: true });
+    }
+  } finally {
+    await s.done();
+  }
+});
+
+test("a script it couldn't place comes back as a prompt: printed for their agent, and no branch", async () => {
+  const s = await setup();
+  try {
+    const r = await signInAndStart(s, "visitors", {
+      afterInit: async () => {
+        await sh("git", ["mv", "app/layout.tsx", "app/root.tsx"], s.dir);
+        await sh("git", ["commit", "-qm", "no layout"], s.dir);
+      },
+    });
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /Add Letter's script to the layout\. Paste this into your coding agent:/);
+    assert.match(r.out, /<script src="https:\/\/lettervisit\.com\/v\.js"/);
+    assert.doesNotMatch(r.out, /branch letter\//);
+    assert.match(r.out.trim().split("\n").at(-1), /^Next check Monday\.$/);
+    assert.notEqual((await sh("git", ["branch", "--show-current"], s.dir)).stdout.trim(), "letter/exp-visitors-script");
+    assert.equal(s.mock.experiments.get("exp_visitors-script").state, "proposed", "no PR, so no PATCH");
+  } finally {
+    await s.done();
+  }
+});
+
+test("the Agent Site experiment is our own commands: listed with no terminal and in --json, run on Enter in one", async () => {
+  const s = await setup();
+  try {
+    const plain = await signInAndStart(s, "agents");
+    assert.equal(plain.code, 0, plain.err);
+    assert.match(plain.out, /Add an Agent Site\. Run these from the repo root:/);
+    for (const c of AGENT_SITE_COMMANDS) assert.ok(plain.out.includes(`$ ${c}`), c);
+    assert.match(plain.out, /Next: npx @letterstory\/letter build/);
+    assert.doesNotMatch(plain.out, /Paste this/);
+    assert.equal((await sh("git", ["branch", "--show-current"], s.dir)).stdout.trim().startsWith("letter/"), false);
+
+    assert.equal((await run(["login", "--no-wait"], s.dir, { mock: s.mock, configDir: s.configDir })).code, 0);
+    const json = await run(["status", "--wait", "--json"], s.dir, { mock: s.mock, configDir: s.configDir });
+    assert.equal(json.code, 0, json.err);
+    const result = JSON.parse(json.out.trim().split("\n").at(-1));
+    assert.deepEqual(result.experiment.commands, AGENT_SITE_COMMANDS);
+    assert.match(result.experiment.prompt, /Agent Site/);
+    assert.deepEqual(result.experiment.files, []);
+
+    assert.equal((await run(["login", "--no-wait"], s.dir, { mock: s.mock, configDir: s.configDir })).code, 0);
+    const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {} });
+    stdin.write("\r");
+    const ran = [];
+    const tty = await run(["status", "--wait"], s.dir, {
+      mock: s.mock,
+      configDir: s.configDir,
+      tty: true,
+      stdin,
+      env: { NO_COLOR: "1" },
+      runOwnCommand: async (cwd, name, rest) => {
+        ran.push(name);
+        assert.equal(cwd, s.dir);
+        return 0;
+      },
+    });
+    assert.equal(tty.code, 0, tty.err);
+    assert.deepEqual(ran, ["build", "deploy", "install"]);
+    assert.match(tty.out, /Run them now\? \(Y\/n\) Yes/);
+  } finally {
+    await s.done();
   }
 });

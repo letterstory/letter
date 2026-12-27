@@ -51,6 +51,7 @@ node bin/letter.mjs test "How much does it cost?"
 - Add or change a test in `test/` with every behaviour change. Use `test/fixtures/` rather than the network.
 - Use Conventional Commit subjects (`feat(cli): …`, `fix(crawl): …`).
 - The door's output: every error is one line plus one `Next:` line with a run id; a question for the user is exit 2 with JSON on stdout; without a TTY nothing redraws.
+- The first experiment: the server gets the repo's file list and its layout files' text (`layoutFilesToSend`, 40 files / 200 KB). Files become a branch and PR after the repo's own formatter, `lint` and `typecheck` (`runRepoChecks`, 120 s each, a failure is named in the PR, a missing tool is skipped). No files means commands (our own `build`/`deploy`/`install` run on Enter in a TTY) or a prompt to print; never a PR.
 
 ## Using Letter on another site
 

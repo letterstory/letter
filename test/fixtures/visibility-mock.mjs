@@ -19,6 +19,9 @@ const QUESTIONS = [
   "Invoice API that works with QuickBooks",
 ].map((text) => ({ id: `q_${text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60)}`, text }));
 
+export const AGENT_SITE_COMMANDS = ["npx @letterstory/letter build", "npx @letterstory/letter deploy", "npx @letterstory/letter install"];
+export const SCRIPT_TAG = '// <script src="https://lettervisit.com/v.js" data-key="pk_demo" async></script>';
+
 const EXPERIMENTS = {
   found: { id: "exp_vs-rival", kind: "page", title: "Rival comparison page", question: QUESTIONS[0].id, metric: "cited_share", check: "weekly" },
   visitors: { id: "exp_visitors-script", kind: "script", title: "Letter's script in the layout", metric: "agent_reads", check: "weekly" },
@@ -245,15 +248,25 @@ export async function startVisibilityMock(options = {}) {
           title: "Add /compare/rival",
           body: "Experiment: a page answering \"Best invoicing API for startups\".\nMetric: cited_share, checked weekly.\nUndo: revert this PR.",
           commands: [],
+          prompt: null,
         });
       }
+      const branch = `letter/${exp.id.replace(/^exp_/, "exp-")}`;
+      if (exp.kind === "agent_site") {
+        // As the app answers: no files, our own commands, and a prompt for an agent.
+        return send(res, 200, { kind: "agent_site", files: [], branch, title: "Add an Agent Site", body: "Experiment body", commands: AGENT_SITE_COMMANDS, prompt: "Set up the Agent Site for acme.com: run npx @letterstory/letter build, deploy, then install." });
+      }
+      // The script: exact files when the layout's text came with the start, otherwise a prompt for their agent.
+      const layout = body.repo?.contents?.["app/layout.tsx"];
+      const files = typeof layout === "string" ? [{ path: "app/layout.tsx", mode: "patch", content: layout.replace("export default", `${SCRIPT_TAG}\nexport default`) }] : [];
       return send(res, 200, {
         kind: exp.kind,
-        files: exp.kind === "script" ? [{ path: "app/layout.tsx", mode: "create", content: "export default function Layout({ children }) { return children; }\n" }] : [],
-        branch: `letter/${exp.id.replace(/^exp_/, "exp-")}`,
-        title: exp.title,
+        files,
+        branch,
+        title: "Add Letter's script to the layout",
         body: "Experiment body",
         commands: [],
+        prompt: files.length ? null : "Add this script tag to the <head> of every public page: <script src=\"https://lettervisit.com/v.js\" data-key=\"pk_demo\" async></script>",
       });
     }
     m = p.match(/^\/api\/visibility\/experiments\/([^/]+)$/);
