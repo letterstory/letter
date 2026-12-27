@@ -272,7 +272,7 @@ export async function startVisibilityMock(options = {}) {
     m = p.match(/^\/api\/visibility\/experiments\/([^/]+)$/);
     if (req.method === "PATCH" && m) {
       const e = experiments.get(m[1]) ?? { ...EXPERIMENTS.found };
-      experiments.set(m[1], { ...e, state: body.state, pr: body.pr });
+      experiments.set(m[1], { ...e, state: body.state, pr: body.pr, patchedProject: body.project ?? null });
       return send(res, 200, { ok: true });
     }
     if (req.method === "POST" && p === "/api/visibility/feedback") return send(res, 200, { ok: true });

@@ -712,6 +712,7 @@ test("the script experiment sends the layout's text, comes back as the exact fil
       const patched = s.mock.experiments.get("exp_visitors-script");
       assert.equal(patched.state, "pr_open");
       assert.equal(patched.pr.number, 214);
+      assert.match(patched.patchedProject ?? "", /^prj_/, "names the project, which an org with two projects needs");
     } finally {
       await rm(gh.bin, { recursive: true, force: true });
     }
