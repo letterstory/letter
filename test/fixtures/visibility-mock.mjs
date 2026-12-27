@@ -72,22 +72,26 @@ export async function startVisibilityMock(options = {}) {
         mentioned: q === 0,
         citedInstead: rivalCited(q, e) ? ["rival.com", "g2.com"] : ["g2.com"],
       })),
-      asked: all.length,
-      rival: landed.filter(({ q, e }) => rivalCited(q, e)).length,
+      // Counted by question, as the app does: a question is cited when any engine cites it.
+      asked: qs,
+      total: all.length,
+      checkedQs: new Set(landed.map(({ q }) => q)).size,
+      citedQs: new Set(landed.filter(({ q, e }) => (run.kind === "quick" ? quickCited(q, e) : fullCited(q, e))).map(({ q }) => q)).size,
+      rival: new Set(landed.filter(({ q, e }) => rivalCited(q, e)).map(({ q }) => q)).size,
     };
   }
 
   function checkView(run) {
-    const { answers, asked, rival } = answersFor(run, Date.now());
+    const { answers, asked, total, checkedQs, citedQs, rival } = answersFor(run, Date.now());
     const never = run.kind === "quick" && opts.quick === "never";
-    const done = !never && answers.length >= asked;
+    const done = !never && answers.length >= total;
     return {
       status: done ? "done" : "running",
       engines: ENGINES,
       answers: never ? answers.slice(0, Math.min(answers.length, 5)) : answers,
       summary: {
-        cited: answers.filter((a) => a.cited).length,
-        checked: never ? Math.min(answers.length, 5) : answers.length,
+        cited: citedQs,
+        checked: never ? Math.min(checkedQs, 2) : checkedQs,
         asked,
         rival: { domain: "rival.com", name: "Rival", cited: rival },
       },

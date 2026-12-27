@@ -286,7 +286,7 @@ test("the quick check stops waiting at its limit and prints a partial count", as
   try {
     const r = await run(["init", "--focus", "found"], s.dir, { mock: s.mock, configDir: s.configDir, quickCheckMs: 60 });
     assert.equal(r.code, 0, r.err);
-    assert.match(r.out, /Stopped waiting at 0 s · 5 of 12 answers in/);
+    assert.match(r.out, /Stopped waiting at 0 s · \d of 4 questions in/);
     assert.match(r.out, /Cited on \d of \d checked/);
     assert.ok(await stat(path.join(s.dir, FILE_NAME)));
   } finally {
@@ -519,7 +519,7 @@ test("the gap counts questions, so 1 of 4 and 2 of 12 read on one scale", () => 
     { questionId: "q1", engine: "claude", cited: false, citedInstead: ["rival.com"] },
     { questionId: "q2", engine: "chatgpt", cited: false, citedInstead: ["rival.com"] },
   ];
-  const g = gapCounts({ summary: { cited: 1, checked: 3, asked: 12, rival: { domain: "rival.com", name: "Rival", cited: 2 } }, answers, engines: ["chatgpt", "claude", "perplexity"] });
+  const g = gapCounts({ summary: { cited: 1, checked: 3, asked: 4, rival: { domain: "rival.com", name: "Rival", cited: 2 } }, answers, engines: ["chatgpt", "claude", "perplexity"] });
   assert.deepEqual(g, { cited: 1, of: 4, checked: 2, partial: true, rival: { name: "Rival", cited: 2 } });
 });
 
