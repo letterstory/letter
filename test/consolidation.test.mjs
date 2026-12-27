@@ -129,7 +129,11 @@ test("inferRepoSiteUrl and CLI init without --url infer siteUrl instead of examp
     await writeFile(path.join(dir, "src/app/page.tsx"), `export default function Page() { return <h1>Acme</h1>; }\n`, "utf8");
 
     assert.equal(await inferRepoSiteUrl(dir), "https://acme.io");
-    assert.equal(await runCli(["init"], dir), 0);
+    // The door's Agent Site path infers the URL from the repo too, and writes letter.config.mjs as before.
+    assert.equal(
+      await runCli(["init", "--focus", "agents", "--no-check"], dir, { env: { PATH: process.env.PATH }, tty: false, configDir: path.join(dir, ".cfg") }),
+      0,
+    );
     const cfg = await readFile(path.join(dir, "letter.config.mjs"), "utf8");
     assert.match(cfg, /siteUrl: "https:\/\/acme\.io"/);
     assert.match(cfg, /agentHost: "letter\.acme\.io"/);

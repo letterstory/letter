@@ -1,0 +1,619 @@
+// The onboarding door (`letter init`), login, status, remove and feedback, against a local mock of the contract.
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { runCli } from "../lib/cli.mjs";
+import { gapCounts, isLegacyInit, isPreviewUrl, productionUrlCandidates, wantsDeviceFlow } from "../lib/onboard.mjs";
+import { agentName, colorLevel, createTerm, unicodeSafe } from "../lib/term.mjs";
+import { FILE_NAME, parseFile, serializeFile } from "../lib/visibility-file.mjs";
+import { startVisibilityMock } from "./fixtures/visibility-mock.mjs";
+import { inferRepoSiteUrl } from "../dist/index.js";
+
+const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "letter.mjs");
+const ANSI = /\x1b\[/;
+
+function sink(isTTY = false) {
+  const chunks = [];
+  return { isTTY, write: (s) => (chunks.push(String(s)), true), text: () => chunks.join("") };
+}
+
+/** A Next.js repo with a production URL in its layout, in git. */
+async function nextRepo({ git = true } = {}) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-onb-"));
+  await mkdir(path.join(dir, "app", "pricing"), { recursive: true });
+  await writeFile(path.join(dir, "package.json"), JSON.stringify({ name: "acme-web", dependencies: { next: "15.1.0" } }));
+  await writeFile(path.join(dir, "app", "layout.tsx"), `export const metadata = { metadataBase: new URL("https://acme.com") };\nexport default function L({ children }) { return children; }\n`);
+  await writeFile(path.join(dir, "app", "page.tsx"), "export default function P() { return <main><h1>Acme</h1><p>Invoices from code.</p></main>; }\n");
+  await writeFile(path.join(dir, "app", "pricing", "page.tsx"), "export default function P() { return <main><h1>Pricing</h1><p>Free to start.</p></main>; }\n");
+  if (git) {
+    await sh("git", ["init", "-q"], dir);
+    await sh("git", ["add", "-A"], dir);
+    await sh("git", ["commit", "-qm", "init"], dir);
+  }
+  return dir;
+}
+
+const GIT_ENV = { GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "T", GIT_COMMITTER_EMAIL: "t@example.com" };
+
+function sh(cmd, args, cwd, env = {}) {
+  return new Promise((resolve) => execFile(cmd, args, { cwd, env: { ...process.env, ...GIT_ENV, ...env } }, (err, stdout, stderr) => resolve({ code: err ? err.code : 0, stdout, stderr })));
+}
+
+/** In-process run with captured streams, a clean env (no agent, no CI unless asked) and fast polling. */
+async function run(argv, cwd, { mock, env = {}, tty = false, configDir, ...rest } = {}) {
+  const stdout = sink(tty);
+  const stderr = sink(tty);
+  const code = await runCli(argv, cwd, {
+    env: { PATH: process.env.PATH, HOME: configDir ? path.dirname(configDir) : os.tmpdir(), ...GIT_ENV, ...(mock ? { LETTER_API_URL: mock.base } : {}), ...env },
+    tty,
+    configDir,
+    stdout,
+    stderr,
+    pollMs: 5,
+    pollIntervalMs: 5,
+    sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5))),
+    gh: false,
+    openBrowser: false,
+    ...rest,
+  });
+  return { code, out: stdout.text(), err: stderr.text() };
+}
+
+async function setup(mockOptions = {}) {
+  const mock = await startVisibilityMock(mockOptions);
+  const dir = await nextRepo();
+  const configDir = path.join(await mkdtemp(path.join(os.tmpdir(), "letter-home-")), ".letter");
+  return {
+    mock,
+    dir,
+    configDir,
+    async done() {
+      await mock.close();
+      await rm(dir, { recursive: true, force: true });
+      await rm(path.dirname(configDir), { recursive: true, force: true });
+    },
+  };
+}
+
+test("an agent without --focus gets exit 2 and the four choices as JSON on stdout, and nothing is written", async () => {
+  const s = await setup();
+  try {
+    for (const env of [{ CLAUDECODE: "1" }, { CODEX_SANDBOX: "seatbelt" }, { CURSOR_AGENT: "1" }, {}]) {
+      const r = await run(["init"], s.dir, { mock: s.mock, configDir: s.configDir, env, tty: !Object.keys(env).length ? false : true });
+      assert.equal(r.code, 2);
+      const lines = r.out.trim().split("\n");
+      assert.equal(lines.length, 1, "stdout is the JSON alone");
+      const asked = JSON.parse(lines[0]);
+      assert.equal(asked.needs, "focus");
+      assert.equal(asked.question, "What do you want first?");
+      assert.deepEqual(
+        asked.choices.map((c) => c.label),
+        ["Get found on Google and AI", "See who visits", "Edit pages with ⌘L", "Make my site agent-ready"],
+      );
+      assert.deepEqual(asked.choices.map((c) => c.id), ["found", "visitors", "edit", "agents"]);
+    }
+    await assert.rejects(stat(path.join(s.dir, FILE_NAME)));
+    assert.equal(s.mock.requests.length, 0);
+  } finally {
+    await s.done();
+  }
+});
+
+test("the real binary with no terminal exits 2 with the focus question", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-bin-"));
+  try {
+    const env = { PATH: process.env.PATH, HOME: dir, LETTER_CONFIG_DIR: path.join(dir, ".letter") };
+    const child = spawn(process.execPath, [BIN, "init"], { cwd: dir, env, stdio: ["pipe", "pipe", "pipe"] });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    const code = await new Promise((resolve) => child.on("close", resolve));
+    assert.equal(code, 2);
+    assert.equal(JSON.parse(out.trim()).needs, "focus");
+    assert.doesNotMatch(out, ANSI);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("CI defaults to found with one line, reads the repo, prints plain lines, and writes the file in stable order", async () => {
+  const s = await setup();
+  try {
+    const r = await run(["init"], s.dir, { mock: s.mock, configDir: s.configDir, env: { CI: "true" } });
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /CI: starting with Get found on Google and AI/);
+    assert.match(r.out, /acme\.com · Next\.js 15 · 2 pages/);
+    assert.match(r.out, /ChatGPT 4\/4 · cited on 1/);
+    assert.match(r.out, /Cited on 1 of 4  ·  Rival cited on 3/);
+    assert.match(r.out, /Writing letter\.visibility\.json \(12 questions · 1 competitor · 1 experiment\)/);
+    assert.match(r.out, /Next: letter login --no-wait/);
+    // No terminal: no colour, no cursor movement, lines only ever added.
+    assert.doesNotMatch(r.out + r.err, ANSI);
+    // Trust lines, once each.
+    for (const line of ["Sends page text. Never source code.", "Writes 1 file. Listed before writing.", "First check free. No card.", "Counts anonymous runs. LETTER_TELEMETRY=0 stops it."]) {
+      assert.equal(r.out.split(line).length - 1, 1, line);
+    }
+    const qc = s.mock.requests.find((q) => q.path === "/api/visibility/quick-check");
+    assert.equal(qc.body.url, "https://acme.com");
+    assert.equal(qc.body.focus, "found");
+    assert.equal(qc.body.repo.framework, "next");
+    assert.deepEqual(qc.body.repo.pages.map((p) => p.url).sort(), ["/", "/pricing"]);
+    assert.ok(qc.body.repo.pages.every((p) => !("markdown" in p)), "never source or page code from the repo");
+    assert.match(qc.body.machine, /'s /);
+    assert.equal(qc.headers["x-letter-client"], "letter-cli/1.0.0");
+    const text = await readFile(path.join(s.dir, FILE_NAME), "utf8");
+    assert.deepEqual(Object.keys(JSON.parse(text)), ["$schema", "version", "site", "focus", "questions", "competitors", "experiments"]);
+    assert.match(text, /^\{\n  "\$schema": "https:\/\/letter\.dev\/schemas\/visibility\.v1\.json",\n  "version": 1,\n/);
+    assert.match(text, /\n    \{ "id": "q_best-invoicing-api-for-startups", "text": "Best invoicing API for startups" \},\n/);
+    assert.ok(text.endsWith("}\n"));
+    const results = JSON.parse(await readFile(path.join(s.dir, ".letter", "visibility.json"), "utf8"));
+    assert.equal(results.runId, "qc_1a2b3c");
+    assert.equal(results.answers.length, 12);
+    assert.equal(await readFile(path.join(s.dir, ".gitignore"), "utf8"), ".letter/\n");
+    const state = JSON.parse(await readFile(path.join(s.configDir, "state.json"), "utf8"));
+    assert.equal(state.claims["acme.com"].token, "lct_demo_claim_token_123456");
+    assert.equal((await stat(path.join(s.configDir, "state.json"))).mode & 0o777, 0o600);
+
+    // Second run: trust lines are not repeated.
+    const again = await run(["init"], s.dir, { mock: s.mock, configDir: s.configDir, env: { CI: "true" } });
+    assert.doesNotMatch(again.out, /Sends page text/);
+  } finally {
+    await s.done();
+  }
+});
+
+test("safe to re-run: the file is read and never overwritten; --force only checks again", async () => {
+  const s = await setup();
+  try {
+    assert.equal((await run(["init", "--focus", "found"], s.dir, { mock: s.mock, configDir: s.configDir })).code, 0);
+    const p = path.join(s.dir, FILE_NAME);
+    const edited = (await readFile(p, "utf8")).replace("Best invoicing API for startups", "Best invoicing API for a small team");
+    await writeFile(p, edited);
+    const checks = () => s.mock.requests.filter((q) => q.path === "/api/visibility/quick-check").length;
+
+    const again = await run(["init"], s.dir, { mock: s.mock, configDir: s.configDir });
+    assert.equal(again.code, 0, again.err);
+    assert.equal(checks(), 1, "no second check");
+    assert.match(again.out, /Cited on 1 of 4/);
+    assert.match(again.out, /Kept letter\.visibility\.json/);
+    assert.equal(await readFile(p, "utf8"), edited);
+
+    const forced = await run(["init", "--force"], s.dir, { mock: s.mock, configDir: s.configDir });
+    assert.equal(forced.code, 0, forced.err);
+    assert.equal(checks(), 2);
+    assert.equal(await readFile(p, "utf8"), edited, "--force never rewrites the file");
+
+    // A changed --focus is the person's decision: only that key changes.
+    const refocused = await run(["init", "--focus", "visitors"], s.dir, { mock: s.mock, configDir: s.configDir });
+    assert.equal(refocused.code, 0);
+    assert.equal(await readFile(p, "utf8"), edited.replace('"focus": "found"', '"focus": "visitors"'));
+  } finally {
+    await s.done();
+  }
+});
+
+test("--dry-run shows the exact payload and the file diff, sends nothing and writes nothing", async () => {
+  const s = await setup();
+  try {
+    const r = await run(["init", "--focus", "found", "--dry-run"], s.dir, { mock: s.mock, configDir: s.configDir });
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /Would send POST http:\/\/127\.0\.0\.1:\d+\/api\/visibility\/quick-check/);
+    const json = r.out.slice(r.out.indexOf("{"), r.out.indexOf("\n}\n") + 2);
+    const payload = JSON.parse(json);
+    assert.deepEqual(Object.keys(payload), ["url", "focus", "repo", "machine"]);
+    assert.match(r.out, /^\+ {3}"focus": "found",$/m);
+    assert.match(r.out, /\+ \.letter\/ {3}\(\.gitignore\)/);
+    assert.match(r.out, /Nothing written\./);
+    assert.equal(s.mock.requests.length, 0);
+    await assert.rejects(stat(path.join(s.dir, FILE_NAME)));
+    await assert.rejects(stat(path.join(s.dir, ".gitignore")));
+  } finally {
+    await s.done();
+  }
+});
+
+test("exit codes: limit 3, unreachable 4, offline 5, old client 1, needs URL 2, check off 0; each error is one line, one Next, a run id", async () => {
+  const cases = [
+    ["limit", 3, /Free check used for acme\.com today · run qc_|Free check used for acme\.com today · run lr_/, /Next: letter login/],
+    ["unreachable", 4, /ChatGPT blocked by Cloudflare/, /Next: allow AI crawlers/],
+    ["old_client", 1, /Update: npx @letterstory\/letter@latest/, /Next: /],
+  ];
+  for (const [quick, exit, line, next] of cases) {
+    const s = await setup({ quick });
+    try {
+      const r = await run(["init", "--focus", "found"], s.dir, { mock: s.mock, configDir: s.configDir });
+      assert.equal(r.code, exit, quick);
+      const errLines = r.err.trim().split("\n");
+      assert.equal(errLines.length, 2, r.err);
+      assert.match(errLines[0], line);
+      assert.match(errLines[0], / · run (lr|qc)_[0-9a-z]+$/);
+      assert.match(errLines[1], next);
+      await assert.rejects(stat(path.join(s.dir, FILE_NAME)));
+    } finally {
+      await s.done();
+    }
+  }
+
+  const needsUrl = await setup({ quick: "needs_production_url" });
+  try {
+    const r = await run(["init", "--focus", "found"], needsUrl.dir, { mock: needsUrl.mock, configDir: needsUrl.configDir });
+    assert.equal(r.code, 2);
+    assert.deepEqual(JSON.parse(r.out.trim().split("\n").at(-1)), { needs: "url", question: "Production URL?", choices: [], hint: "letter init --url https://yoursite.com" });
+  } finally {
+    await needsUrl.done();
+  }
+
+  const off = await setup({ quick: "check_off" });
+  try {
+    const r = await run(["init", "--focus", "found"], off.dir, { mock: off.mock, configDir: off.configDir });
+    assert.equal(r.code, 0);
+    assert.match(r.out, /acme\.com · Next\.js 15 · 2 pages/);
+    assert.match(r.out, /reading only/);
+    await assert.rejects(stat(path.join(off.dir, FILE_NAME)));
+  } finally {
+    await off.done();
+  }
+
+  const offline = await setup();
+  try {
+    const r = await run(["init", "--focus", "found"], offline.dir, { configDir: offline.configDir, env: { LETTER_API_URL: "http://127.0.0.1:9" } });
+    assert.equal(r.code, 5);
+    assert.match(r.err, /Can't reach 127\.0\.0\.1:9/);
+  } finally {
+    await offline.done();
+  }
+});
+
+test("a preview URL is never checked: the door asks for the production URL", async () => {
+  const s = await setup();
+  try {
+    const r = await run(["init", "--focus", "found", "https://acme-git-main.vercel.app"], s.dir, { mock: s.mock, configDir: s.configDir });
+    assert.equal(r.code, 2);
+    const asked = JSON.parse(r.out.trim());
+    assert.equal(asked.needs, "url");
+    assert.deepEqual(asked.found, ["https://acme-git-main.vercel.app"]);
+    assert.equal(s.mock.requests.length, 0);
+  } finally {
+    await s.done();
+  }
+});
+
+test("the quick check stops waiting at its limit and prints a partial count", async () => {
+  const s = await setup({ quick: "never", answerEveryMs: 1 });
+  try {
+    const r = await run(["init", "--focus", "found"], s.dir, { mock: s.mock, configDir: s.configDir, quickCheckMs: 60 });
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /Stopped waiting at 0 s · 5 of 12 answers in/);
+    assert.match(r.out, /Cited on \d of \d checked/);
+    assert.ok(await stat(path.join(s.dir, FILE_NAME)));
+  } finally {
+    await s.done();
+  }
+});
+
+test("--json: stdout carries one JSON object; human lines go to stderr", async () => {
+  const s = await setup();
+  try {
+    const r = await run(["init", "--focus", "found", "--json"], s.dir, { mock: s.mock, configDir: s.configDir });
+    assert.equal(r.code, 0, r.err);
+    const out = JSON.parse(r.out);
+    assert.equal(out.focus, "found");
+    assert.equal(out.file, FILE_NAME);
+    assert.deepEqual(out.gap, { cited: 1, of: 4, checked: 4, partial: false, rival: { name: "Rival", cited: 3 } });
+    assert.equal(out.next, "letter login --no-wait");
+    assert.match(r.err, /Wrote letter\.visibility\.json/);
+  } finally {
+    await s.done();
+  }
+});
+
+test("login --no-wait keeps the pending code (0600); status --wait signs in, links the project, checks all 12, and leaves a branch", async () => {
+  const s = await setup();
+  try {
+    assert.equal((await run(["init", "--focus", "found"], s.dir, { mock: s.mock, configDir: s.configDir })).code, 0);
+    const login = await run(["login", "--no-wait"], s.dir, { mock: s.mock, configDir: s.configDir });
+    assert.equal(login.code, 0, login.err);
+    assert.match(login.out, /First copy your code: QKMV-7243/);
+    assert.match(login.out, /\/connect\?code=QKMV-7243/);
+    assert.match(login.out, /Next: letter status --wait/);
+    const statePath = path.join(s.configDir, "state.json");
+    assert.equal((await stat(statePath)).mode & 0o777, 0o600);
+    assert.equal(JSON.parse(await readFile(statePath, "utf8")).pendingLogin.userCode, "QKMV-7243");
+    const device = s.mock.requests.find((q) => q.path === "/api/oauth/device_authorization").body;
+    assert.equal(device.claim_token, "lct_demo_claim_token_123456");
+    assert.equal(device.focus, "found");
+    assert.match(device.machine, /'s /);
+    for (const scope of ["visibility:read", "visibility:write", "org_config:write", "provisioning:write"]) assert.ok(device.scope.split(" ").includes(scope), scope);
+
+    const status = await run(["status", "--wait"], s.dir, { mock: s.mock, configDir: s.configDir });
+    assert.equal(status.code, 0, status.err);
+    assert.match(status.out, /Signed in as dana@acme\.com/);
+    assert.match(status.out, /Linked letter\.visibility\.json to prj_8f3k2m/);
+    assert.match(status.out, /ChatGPT 12\/12 · cited on 1/);
+    assert.match(status.out, /Cited on 2 of 12  ·  Rival cited on 9/);
+    assert.match(status.out, /Add \/compare\/rival · branch letter\/exp-vs-rival/);
+    assert.match(status.out, /Next: git push -u origin letter\/exp-vs-rival/);
+    assert.match(status.out.trim().split("\n").at(-1), /^Next check Monday\.$/);
+    const file = JSON.parse(await readFile(path.join(s.dir, FILE_NAME), "utf8"));
+    assert.equal(file.project, "prj_8f3k2m");
+    assert.deepEqual(Object.keys(file).slice(0, 4), ["$schema", "version", "project", "site"]);
+    const branch = (await sh("git", ["branch", "--show-current"], s.dir)).stdout.trim();
+    assert.equal(branch, "letter/exp-vs-rival");
+    const committed = (await sh("git", ["show", "--name-only", "--format=%s", "HEAD"], s.dir)).stdout;
+    assert.match(committed, /^Add \/compare\/rival\n/);
+    assert.match(committed, /app\/compare\/rival\/page\.tsx/);
+    assert.match(committed, /letter\.visibility\.json/);
+    const start = s.mock.requests.find((q) => q.path === "/api/visibility/experiments/exp_vs-rival/start");
+    assert.equal(start.headers.authorization, "Bearer oauth_access_demo");
+    assert.equal(start.body.repo.framework, "next");
+    assert.ok(start.body.repo.files.includes("app/layout.tsx"));
+    const saved = JSON.parse(await readFile(path.join(s.configDir, "config.json"), "utf8"));
+    assert.equal(saved.oauth.access_token, "oauth_access_demo");
+    assert.equal(JSON.parse(await readFile(statePath, "utf8")).pendingLogin, null);
+
+    // Coming back: bare `letter` is status, with one Next line.
+    const back = await run([], s.dir, { mock: s.mock, configDir: s.configDir });
+    assert.equal(back.code, 0, back.err);
+    assert.match(back.out, /Cited on 2 of 36|Cited on 2 of 12/);
+    assert.match(back.out, /Next: letter init \(opens the first pull request\)/);
+  } finally {
+    await s.done();
+  }
+});
+
+test("status --wait never waits past its limit: exit 2 asks for the login again", async () => {
+  const s = await setup({ approve: false });
+  try {
+    await run(["init", "--focus", "found"], s.dir, { mock: s.mock, configDir: s.configDir });
+    await run(["login", "--no-wait"], s.dir, { mock: s.mock, configDir: s.configDir });
+    const r = await run(["status", "--wait"], s.dir, { mock: s.mock, configDir: s.configDir, waitMs: 80 });
+    assert.equal(r.code, 2);
+    const asked = JSON.parse(r.out.trim().split("\n").at(-1));
+    assert.equal(asked.needs, "login");
+    assert.equal(asked.next, "letter status --wait");
+  } finally {
+    await s.done();
+  }
+});
+
+test("a teammate's file with a project skips the anonymous check", async () => {
+  const s = await setup();
+  try {
+    const file = { $schema: "https://letter.dev/schemas/visibility.v1.json", version: 1, project: "prj_8f3k2m", site: "https://acme.com", focus: "found", questions: [], competitors: [], experiments: [] };
+    await writeFile(path.join(s.dir, FILE_NAME), serializeFile(file));
+    const r = await run(["init"], s.dir, { mock: s.mock, configDir: s.configDir });
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /acme\.com is set up for a team\. Log in to see its last result\./);
+    assert.match(r.out, /Next: letter login --no-wait/);
+    assert.equal(s.mock.requests.filter((q) => q.path === "/api/visibility/quick-check").length, 0);
+
+    await writeFile(path.join(s.configDir, "config.json"), JSON.stringify({ apiUrl: s.mock.base, oauth: { access_token: "oauth_access_demo" } }));
+    const signedIn = await run(["init", "--no-check"], s.dir, { mock: s.mock, configDir: s.configDir });
+    assert.equal(signedIn.code, 0, signedIn.err);
+    assert.ok(s.mock.requests.some((q) => q.path === "/api/visibility" && q.search === "?project=prj_8f3k2m"));
+    assert.match(signedIn.out, /No full check yet/);
+    assert.match(signedIn.out, /Next: letter init \(runs the full check\)/);
+  } finally {
+    await s.done();
+  }
+});
+
+test("remove lists and deletes its files, the .gitignore line and the login; feedback sends the last run id", async () => {
+  const s = await setup();
+  try {
+    await run(["init", "--focus", "found"], s.dir, { mock: s.mock, configDir: s.configDir });
+    const fb = await run(["feedback", "the", "check", "was", "slow"], s.dir, { mock: s.mock, configDir: s.configDir });
+    assert.equal(fb.code, 0, fb.err);
+    const sent = s.mock.requests.find((q) => q.path === "/api/visibility/feedback").body;
+    assert.equal(sent.text, "the check was slow");
+    assert.equal(sent.runId, "qc_1a2b3c");
+    assert.match(fb.out, /run qc_1a2b3c/);
+
+    await writeFile(path.join(s.configDir, "config.json"), JSON.stringify({ apiUrl: s.mock.base, oauth: { access_token: "oauth_access_demo", refresh_token: "r" } }));
+    const refused = await run(["remove"], s.dir, { mock: s.mock, configDir: s.configDir });
+    assert.equal(refused.code, 1);
+    assert.match(refused.err, /Next: letter remove --yes/);
+    const r = await run(["remove", "--yes"], s.dir, { mock: s.mock, configDir: s.configDir });
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /- letter\.visibility\.json/);
+    assert.match(r.out, /- \.letter\/visibility\.json/);
+    assert.match(r.out, /- \.letter\/ line in \.gitignore/);
+    assert.match(r.out, /- Letter login on this machine/);
+    await assert.rejects(stat(path.join(s.dir, FILE_NAME)));
+    await assert.rejects(stat(path.join(s.dir, ".letter", "visibility.json")));
+    await assert.rejects(stat(path.join(s.configDir, "config.json")));
+    await assert.rejects(stat(path.join(s.configDir, "state.json")));
+    assert.equal(await readFile(path.join(s.dir, ".gitignore"), "utf8"), "");
+    assert.ok(s.mock.requests.some((q) => q.path === "/api/oauth/revoke"));
+  } finally {
+    await s.done();
+  }
+});
+
+test("init --focus agents writes letter.config.mjs as before; init <url> with a config keeps its 0.9 meaning", async () => {
+  const s = await setup();
+  try {
+    const r = await run(["init", "--focus", "agents"], s.dir, { mock: s.mock, configDir: s.configDir });
+    assert.equal(r.code, 0, r.err);
+    const cfg = await readFile(path.join(s.dir, "letter.config.mjs"), "utf8");
+    assert.match(cfg, /siteUrl: "https:\/\/acme\.com"/);
+    assert.equal(JSON.parse(await readFile(path.join(s.dir, FILE_NAME), "utf8")).focus, "agents");
+    // A second door run never touches the config.
+    await writeFile(path.join(s.dir, "letter.config.mjs"), `${cfg}// mine\n`);
+    assert.equal((await run(["init", "--focus", "agents", "--force"], s.dir, { mock: s.mock, configDir: s.configDir })).code, 0);
+    assert.match(await readFile(path.join(s.dir, "letter.config.mjs"), "utf8"), /\/\/ mine/);
+
+    assert.equal(isLegacyInit(["https://acme.com"], {}), true);
+    assert.equal(isLegacyInit([], { url: "https://acme.com" }), true);
+    assert.equal(isLegacyInit([], { name: "Acme" }), true);
+    assert.equal(isLegacyInit(["https://acme.com"], { focus: "found" }), false);
+    assert.equal(isLegacyInit([], {}), false);
+    assert.equal(isLegacyInit([], { app: "apps/web", yes: true }), false);
+  } finally {
+    await s.done();
+  }
+});
+
+test("--app puts the file in the app's folder", async () => {
+  const s = await setup();
+  try {
+    const app = path.join(s.dir, "apps", "web");
+    await mkdir(path.join(app, "app"), { recursive: true });
+    await writeFile(path.join(app, "package.json"), JSON.stringify({ name: "web", dependencies: { next: "14.2.0" } }));
+    await writeFile(path.join(app, "app", "layout.tsx"), `export const metadata = { metadataBase: new URL("https://web.acme.com") };\nexport default function L({ children }) { return children; }\n`);
+    await writeFile(path.join(app, "app", "page.tsx"), "export default function P() { return <h1>Web</h1>; }\n");
+    const r = await run(["init", "--focus", "found", "--app", "apps/web"], s.dir, { mock: s.mock, configDir: s.configDir });
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /web\.acme\.com · Next\.js 14/);
+    assert.equal(JSON.parse(await readFile(path.join(app, FILE_NAME), "utf8")).site, "https://web.acme.com");
+    assert.ok(await stat(path.join(app, ".letter", "visibility.json")));
+  } finally {
+    await s.done();
+  }
+});
+
+test("the file: stable key order, one item per line, refusals with their line number", () => {
+  const text = serializeFile({
+    experiments: [],
+    focus: "found",
+    questions: [{ text: "Best invoicing API", id: "q_best", page: null }],
+    site: "https://acme.com",
+    competitors: [{ name: "Rival", domain: "rival.com" }],
+    version: 1,
+    $schema: "https://letter.dev/schemas/visibility.v1.json",
+    project: "prj_8f3k2m",
+    mine: "kept",
+  });
+  assert.equal(
+    text,
+    `{
+  "$schema": "https://letter.dev/schemas/visibility.v1.json",
+  "version": 1,
+  "project": "prj_8f3k2m",
+  "site": "https://acme.com",
+  "focus": "found",
+  "questions": [
+    { "id": "q_best", "text": "Best invoicing API", "page": null }
+  ],
+  "competitors": [
+    { "domain": "rival.com", "name": "Rival" }
+  ],
+  "experiments": [],
+  "mine": "kept"
+}
+`,
+  );
+  assert.equal(serializeFile(parseFile(text)), text);
+  const branded = text.replace("Best invoicing API", "Is Acme the best invoicing API");
+  assert.throws(() => parseFile(branded), /line 8: a question can't name the brand \("acme"\)/);
+  assert.throws(() => parseFile(text.replace('"version": 1,', '"version": 1')), /line \d+: not valid JSON/);
+  assert.throws(() => parseFile(text.replace('"found"', '"growth"')), /line 6: focus must be one of/);
+});
+
+test("the gap counts questions, so 1 of 4 and 2 of 12 read on one scale", () => {
+  const answers = [
+    { questionId: "q1", engine: "chatgpt", cited: true, citedInstead: [] },
+    { questionId: "q1", engine: "claude", cited: false, citedInstead: ["rival.com"] },
+    { questionId: "q2", engine: "chatgpt", cited: false, citedInstead: ["rival.com"] },
+  ];
+  const g = gapCounts({ summary: { cited: 1, checked: 3, asked: 12, rival: { domain: "rival.com", name: "Rival", cited: 2 } }, answers, engines: ["chatgpt", "claude", "perplexity"] });
+  assert.deepEqual(g, { cited: 1, of: 4, checked: 2, partial: true, rival: { name: "Rival", cited: 2 } });
+});
+
+test("device flow is chosen by environment; agents are recognised", () => {
+  assert.equal(wantsDeviceFlow({ SSH_CONNECTION: "1 2 3 4" }, "darwin", true), true);
+  assert.equal(wantsDeviceFlow({ CODESPACES: "true" }, "darwin", true), true);
+  assert.equal(wantsDeviceFlow({ REMOTE_CONTAINERS: "true" }, "darwin", true), true);
+  assert.equal(wantsDeviceFlow({}, "linux", true), true, "Linux without a display");
+  assert.equal(wantsDeviceFlow({ DISPLAY: ":0" }, "linux", true), false);
+  assert.equal(wantsDeviceFlow({ WAYLAND_DISPLAY: "wayland-0" }, "linux", true), false);
+  assert.equal(wantsDeviceFlow({}, "darwin", false), true, "no terminal");
+  assert.equal(wantsDeviceFlow({}, "darwin", true), false);
+  assert.equal(wantsDeviceFlow({}, "win32", true), false);
+  assert.equal(agentName({ CLAUDECODE: "1" }), "claude-code");
+  assert.equal(agentName({ CODEX_HOME: "/x" }), "codex");
+  assert.equal(agentName({ CURSOR_AGENT: "1" }), "cursor");
+  assert.equal(agentName({ CURSOR_TRACE_ID: "abc" }), null, "Cursor's own terminal, for people");
+  assert.equal(agentName({}), null);
+});
+
+test("NO_COLOR, TERM=dumb and FORCE_COLOR; ASCII where Unicode isn't safe", () => {
+  assert.equal(colorLevel({ NO_COLOR: "1", COLORTERM: "truecolor" }, true), 0);
+  assert.equal(colorLevel({ TERM: "dumb" }, true), 0);
+  assert.equal(colorLevel({}, false), 0);
+  assert.equal(colorLevel({ FORCE_COLOR: "3" }, false), 3);
+  assert.equal(colorLevel({ FORCE_COLOR: "1", NO_COLOR: "1" }, false), 1);
+  assert.equal(colorLevel({ FORCE_COLOR: "0", COLORTERM: "truecolor" }, true), 0);
+  assert.equal(colorLevel({ COLORTERM: "truecolor" }, true), 3);
+  assert.equal(colorLevel({ TERM: "xterm-256color" }, true, "linux"), 2);
+  assert.equal(unicodeSafe({}, "win32"), false, "old Windows console");
+  assert.equal(unicodeSafe({ WT_SESSION: "x" }, "win32"), true, "Windows Terminal");
+  assert.equal(unicodeSafe({ TERM: "linux" }, "linux"), false);
+
+  const out = sink(true);
+  const t = createTerm({ stdout: out, stderr: out, stdin: { isTTY: true }, env: { NO_COLOR: "1", TERM: "xterm-256color" }, platform: "linux" });
+  t.done("Wrote letter.visibility.json");
+  t.error("Free check used", "letter login");
+  assert.equal(out.text(), "✓ Wrote letter.visibility.json\n✗ Free check used\n  Next: letter login\n");
+  assert.equal(t.live, true, "NO_COLOR keeps the layout, drops the colour");
+
+  const ascii = sink(false);
+  const w = createTerm({ stdout: ascii, stderr: ascii, env: {}, platform: "win32" });
+  w.done("ok");
+  assert.equal(ascii.text(), "+ ok\n");
+
+  const dumb = createTerm({ stdout: sink(true), env: { TERM: "dumb" }, platform: "linux" });
+  assert.equal(dumb.live, false);
+  assert.equal(createTerm({ stdout: sink(true), env: { CI: "true" }, platform: "linux" }).live, false);
+});
+
+test("the production URL comes from config, CNAME, vercel.json, next.config, .env and README; previews are set apart", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-url-"));
+  try {
+    await writeFile(path.join(dir, "package.json"), JSON.stringify({ name: "acme-site", homepage: "https://acme-site.vercel.app" }));
+    await writeFile(path.join(dir, "README.md"), "Live at https://www.acme.io and docs on https://github.com/acme/site\n");
+    let found = await productionUrlCandidates(dir, ".", inferRepoSiteUrl);
+    assert.deepEqual(found.production.map((f) => [f.url, f.from]), [["https://www.acme.io", "README"]]);
+    assert.deepEqual(found.previews.map((f) => f.url), ["https://acme-site.vercel.app"]);
+
+    await mkdir(path.join(dir, "public"));
+    await writeFile(path.join(dir, "public", "CNAME"), "acme.dev\n");
+    await writeFile(path.join(dir, ".env.production"), "NEXT_PUBLIC_SITE_URL=https://acme.app\n");
+    await writeFile(path.join(dir, "next.config.mjs"), 'export default { env: { SITE_URL: process.env.SITE_URL || "https://acme.net" } };\n');
+    found = await productionUrlCandidates(dir, ".", inferRepoSiteUrl);
+    assert.deepEqual(found.production.map((f) => f.url), ["https://acme.dev", "https://acme.net", "https://acme.app", "https://www.acme.io"]);
+
+    assert.equal(isPreviewUrl("http://localhost:3000"), true);
+    assert.equal(isPreviewUrl("https://x.netlify.app"), true);
+    assert.equal(isPreviewUrl("https://x.pages.dev"), true);
+    assert.equal(isPreviewUrl("https://acme.com"), false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("Ctrl-C during the check stops with 130 and writes nothing", async () => {
+  const mock = await startVisibilityMock({ answerEveryMs: 2000 });
+  const dir = await nextRepo();
+  const home = await mkdtemp(path.join(os.tmpdir(), "letter-sigint-"));
+  try {
+    const env = { PATH: process.env.PATH, HOME: home, LETTER_CONFIG_DIR: path.join(home, ".letter"), LETTER_API_URL: mock.base };
+    const child = spawn(process.execPath, [BIN, "init", "--focus", "found"], { cwd: dir, env, stdio: ["pipe", "pipe", "pipe"] });
+    let out = "";
+    child.stdout.on("data", (d) => {
+      out += d;
+      if (out.includes("First check free")) setTimeout(() => child.kill("SIGINT"), 200);
+    });
+    const code = await new Promise((resolve) => child.on("close", (c) => resolve(c)));
+    assert.equal(code, 130);
+    assert.match(out, /Stopped\. Nothing written\./);
+    await assert.rejects(stat(path.join(dir, FILE_NAME)));
+  } finally {
+    await mock.close();
+    await rm(dir, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
