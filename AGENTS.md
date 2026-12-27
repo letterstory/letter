@@ -1,6 +1,6 @@
 # AGENTS.md
 
-`@letterstory/letter` builds an **Agent Site** from a repo or a public URL: every page as Markdown, a grounded `/ask`, a Streamable HTTP `/mcp` server and the discovery files agents read (`llms.txt`, `agents.md`, `openapi.json`, `.well-known/*`). Docs: <https://docs.letter.dev>. Product: <https://letter.dev>.
+`@letterstory/letter` is two things. `letter init` is the onboarding door: it checks whether AI assistants cite a site, writes `letter.visibility.json` and opens the first fix as a pull request (the contract with the app is in `lib/api.mjs` and `test/fixtures/visibility-mock.mjs`). And it builds an **Agent Site** from a repo or a public URL: every page as Markdown, a grounded `/ask`, a Streamable HTTP `/mcp` server and the discovery files agents read (`llms.txt`, `agents.md`, `openapi.json`, `.well-known/*`). Docs: <https://docs.letter.dev>. Product: <https://letter.dev>.
 
 ## Install and run checks
 
@@ -17,7 +17,7 @@ CI runs exactly these two. Run both before opening a pull request. `npm test` se
 Try the CLI from a checkout after `npm run build`:
 
 ```bash
-node bin/letter.mjs init https://acme.com   # or: init --url https://acme.com inside a site's repo
+node bin/letter.mjs init https://acme.com   # the Agent Site init; or: init --url https://acme.com inside a site's repo
 node bin/letter.mjs build                   # writes .letter/dist
 node bin/letter.mjs dev                     # serves it on http://localhost:4321
 node bin/letter.mjs test "How much does it cost?"
@@ -35,6 +35,10 @@ node bin/letter.mjs test "How much does it cost?"
 | `src/adapters/` | Where it runs: `node`, `worker` (Cloudflare), `vercel`, `next` (middleware). |
 | `src/stores/` | Where events go: `jsonl`, `sqlite`, `postgres`, `clickhouse`. |
 | `lib/cli.mjs`, `bin/letter.mjs` | The `letter` command. |
+| `lib/onboard.mjs` | `init` (the door), `login`, `status`, `remove`, `feedback`. |
+| `lib/term.mjs` | Colour, Unicode and TTY detection, the glyph, the shape meter, prompts. |
+| `lib/visibility-file.mjs`, `lib/api.mjs` | `letter.visibility.json` (order, checks, diff) and the API client, exit codes and `~/.letter/state.json`. |
+| `scripts/demo/` | Records a terminal demo against the mock (`node scripts/demo/record.mjs`). |
 | `test/` | `node:test` suites (`*.test.mjs`) and `test/fixtures/`. |
 | `skills/` | Skills for coding agents. Each has a `SKILL.md` with a `name` and a `description` that says when to use it. |
 | `plugins/claude-code/`, `plugins/codex/` | The Claude Code and Codex plugins that set an Agent Site up for a user's repo. |
@@ -46,6 +50,7 @@ node bin/letter.mjs test "How much does it cost?"
 - Hand-written pages in a site's `agent-site/*.md` are never overwritten by a build; `letter check` flags them as stale instead.
 - Add or change a test in `test/` with every behaviour change. Use `test/fixtures/` rather than the network.
 - Use Conventional Commit subjects (`feat(cli): …`, `fix(crawl): …`).
+- The door's output: every error is one line plus one `Next:` line with a run id; a question for the user is exit 2 with JSON on stdout; without a TTY nothing redraws.
 
 ## Using Letter on another site
 

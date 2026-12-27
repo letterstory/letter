@@ -104,6 +104,13 @@ export async function startVisibilityMock(options = {}) {
     };
   }
 
+  function byQuestion(view) {
+    const qs = new Set(view.answers.map((a) => a.questionId));
+    const cited = new Set(view.answers.filter((a) => a.cited).map((a) => a.questionId));
+    const rival = new Set(view.answers.filter((a) => a.citedInstead.includes("rival.com")).map((a) => a.questionId));
+    return { cited: cited.size, asked: qs.size, rival: { domain: "rival.com", name: "Rival", cited: rival.size }, checkedAt: new Date().toISOString(), stable: true };
+  }
+
   const send = (res, status, body) => {
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(body));
@@ -198,7 +205,8 @@ export async function startVisibilityMock(options = {}) {
         site,
         focus,
         file: null,
-        latest: fullView && fullView.status === "done" ? { cited: fullView.summary.cited, asked: fullView.summary.asked, rival: fullView.summary.rival, checkedAt: new Date().toISOString(), stable: true } : null,
+        // Counted by question, as the Visibility page reads: "2 of 12".
+        latest: fullView && fullView.status === "done" ? byQuestion(fullView) : null,
         next: { checkAt: "2027-01-04T09:00:00.000Z" },
         experiments: anyExp.map((e) => ({ id: e.id, kind: e.kind, title: e.title, state: e.state ?? "proposed", pr: e.pr ?? null })),
         nextStep: !fullView ? "run_full_check" : exps.some((e) => e.state === "pr_open") ? "merge_pr" : "start_experiment",

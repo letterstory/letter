@@ -357,7 +357,7 @@ test("login --no-wait keeps the pending code (0600); status --wait signs in, lin
     // Coming back: bare `letter` is status, with one Next line.
     const back = await run([], s.dir, { mock: s.mock, configDir: s.configDir });
     assert.equal(back.code, 0, back.err);
-    assert.match(back.out, /Cited on 2 of 36|Cited on 2 of 12/);
+    assert.match(back.out, /Cited on 2 of 12  ·  Rival cited on 9/);
     assert.match(back.out, /Next: letter init \(opens the first pull request\)/);
   } finally {
     await s.done();

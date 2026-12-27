@@ -30,6 +30,7 @@ Always run the CLI as `npx @letterstory/letter`. Bare `npx letter` is an unrelat
    ```bash
    npx @letterstory/letter init https://<your-domain>
    ```
+   Always pass the URL (as above) or `--url`: that is the Agent Site `init`, unchanged since 0.9. A bare `init` with neither is Letter's onboarding door; inside an agent it exits with code 2 and asks "What do you want first?" (see the `letter-start` skill, and "Exit code 2" below). `init --focus agents` is the door's own Agent Site path: it runs the AI visibility check, writes `letter.visibility.json`, and writes `letter.config.mjs` the same way when there isn't one.
    `init` probes the live site to detect the builder (or pass `--builder webflow|framer|wordpress|shopify|squarespace|wix|custom`). Step 7 links the Agent Site from the site (`--emit` on `install` writes a drop-in WordPress MU-plugin).
    Repo mode auto-detects the public web app across root apps, subfolder apps (e.g. `landing/`, `web/`, `site/`), and npm/yarn/pnpm workspace monorepos (`apps/*`, `packages/*`), supporting Next.js App & Pages Router (`app`, `src/app`, `pages`, `src/pages`), Astro, Remix/React Router (`app/routes`), SvelteKit (`src/routes`), Vite SPAs, static HTML, and pure `docs`/`content` repos, and finds `openapi.json` / `openapi.yaml`. In a monorepo with multiple web apps, pass `--app <subdir>` to target a specific app. To expose OpenAPI `GET` endpoints as read-only MCP tools, add `openApi: { registerGetTools: true }` to `letter.config.mjs`.
 
@@ -118,3 +119,7 @@ If one exists, keep it and its `config` and add the two `agentProxy` lines insid
 - **Never** proxy private or authenticated routes. The proxy bypasses `/api`, `/auth`, `/dashboard`, `/admin`, `/login`, `/oauth`, `/invite`, `/.well-known/oauth-authorization-server` and `/.well-known/acme-challenge`. Read the existing middleware for every other signed-in or staff prefix and pass the full list as `passthroughPrefixes` (it replaces the defaults, so include them).
 - Keep the proxy fail-open: on timeout or error `agentProxy` returns `null` and the app serves the request.
 - Do not modify existing auth or API middleware logic.
+
+## Exit code 2
+
+Since 1.0, a command that needs an answer from the user exits with code 2 and prints JSON on stdout, for example `{"needs":"focus","question":"What do you want first?","choices":[...]}` from a bare `init`, `{"needs":"url","question":"Production URL?"}` when only a preview or localhost address was found, or `{"needs":"login",...}` when a login still waits on the browser. It is not a failure: ask the user the `question` (the focus choices word for word: Get found on Google and AI · See who visits · Edit pages with ⌘L · Make my site agent-ready), then run the command again with the answer (`--focus <id>`, `--url https://…`, or `status --wait`). Inside an agent, log in with `npx @letterstory/letter login --no-wait`, show the user the code and link, then run `npx @letterstory/letter status --wait` (100 seconds at most). Other codes: 3 limit reached, 4 site unreachable, 5 offline; each error prints one `Next:` line to follow.

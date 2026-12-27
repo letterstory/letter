@@ -1,0 +1,4 @@
+interface:
+  display_name: "Letter: AI visibility"
+  short_description: "See if AI assistants cite your site, then open the fix"
+  default_prompt: "Check whether AI assistants cite this site with npx @letterstory/letter init, asking me what I want first."
