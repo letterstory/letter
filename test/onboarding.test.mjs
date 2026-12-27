@@ -241,7 +241,7 @@ test("exit codes: limit 3, unreachable 4, offline 5, old client 1, needs URL 2, 
   try {
     const r = await run(["init", "--focus", "found"], needsUrl.dir, { mock: needsUrl.mock, configDir: needsUrl.configDir });
     assert.equal(r.code, 2);
-    assert.deepEqual(JSON.parse(r.out.trim().split("\n").at(-1)), { needs: "url", question: "Production URL?", choices: [], hint: "letter init --url https://yoursite.com" });
+    assert.deepEqual(JSON.parse(r.out.trim().split("\n").at(-1)), { needs: "url", question: "Production URL?", choices: [], hint: "letter init --url https://yoursite.com", ifNone: "https://app.letterstory.com/start" });
   } finally {
     await needsUrl.done();
   }

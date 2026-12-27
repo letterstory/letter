@@ -70,7 +70,7 @@ Exit code 2 is not a failure. Stdout's last line is JSON saying what to ask:
 | `needs` | Ask the user | Then run |
 |---|---|---|
 | `focus` | "What do you want first?" with the four choices, word for word | `init --focus <id>` |
-| `url` | "Production URL?" (`found` lists previews it saw; never use a preview or localhost) | `init --focus <id> --url https://…` |
+| `url` | "Production URL?" (`found` lists previews it saw; never use a preview or localhost). If they have no website yet, give them the `ifNone` link | `init --focus <id> --url https://…` |
 | `login` | "Confirm the code in your browser" with `link` | `status --wait` |
 
 Other exit codes: 0 done; 1 error; 3 limit reached (free check used for that site today: suggest logging in); 4 the site can't be reached (say the line it printed, for example that ChatGPT is blocked by Cloudflare); 5 offline; 130 stopped. Every error prints one line with a run id and one `Next:` line: do what the `Next:` line says rather than retrying blindly, and if it keeps failing run `npx @letterstory/letter feedback "<what happened>"`.
