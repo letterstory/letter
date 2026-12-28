@@ -172,7 +172,8 @@ async function inferBloodWebOutDir(appAbsDir: string): Promise<string | null> {
   for (const rel of BLOOD_WEB_MAIN_PATHS) {
     try {
       const raw = await readFile(path.join(appAbsDir, rel), "utf8");
-      const m = raw.match(/\bweb_build\.Site\.(?:new|for_subpath)\(\s*"([^"]+)"/);
+      const uncommented = raw.replace(/(^|[^\S\n])\/\/[^\n]*/gm, "$1");
+      const m = uncommented.match(/\bweb_build\.Site\.(?:new|for_subpath)\(\s*"([^"]+)"/);
       if (!m) continue;
       const cleaned = m[1].replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
       if (!cleaned || cleaned.startsWith("/") || cleaned.split("/").includes("..")) continue;
@@ -716,7 +717,7 @@ export async function inferRepoSiteUrl(repoRoot: string, appRoot?: string): Prom
       }
     }
 
-    for (const rel of ["main.blood", "builder/main.blood", "src/main.blood"]) {
+    for (const rel of BLOOD_WEB_MAIN_PATHS) {
       try {
         const text = await readFile(path.join(dir, rel), "utf8");
         const m = text.match(/\bsite\.origin\s*=\s*"(https?:\/\/[^"]+)"/);

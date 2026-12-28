@@ -559,8 +559,8 @@ test("structure: Blood Web repos (root dist/ and subfolder site/dist/assets/) in
   const unbuiltDir = await mkdtemp(path.join(os.tmpdir(), "letter-blood-unbuilt-"));
   try {
     const files = {
-      "package.blood": `Package { name: "landing" deps: [Dep { name: "web_build", caps: [.Fs, .Stdio] }] }\n`,
-      "main.blood": `let site = web_build.Site.new("target/landing-dist")\nsite.origin = "https://landing.example"\n`,
+      "app/package.blood": `Package { name: "landing" deps: [Dep { name: "web_build", caps: [.Fs, .Stdio] }] }\n`,
+      "app/main.blood": `// let site = web_build.Site.new("old-dist")\nlet site = web_build.Site.new("target/landing-dist")\nsite.origin = "https://landing.example"\n`,
     };
     for (const [relPath, content] of Object.entries(files)) {
       const full = path.join(unbuiltDir, relPath);
