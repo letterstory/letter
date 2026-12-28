@@ -156,16 +156,16 @@ const BLOOD_WEB_PACKAGE_PATHS = ["package.blood", "builder/package.blood", "app/
 const BLOOD_WEB_MAIN_PATHS = ["main.blood", "builder/main.blood", "app/main.blood", "src/main.blood"] as const;
 const BLOOD_WEB_DIST_CANDIDATES = ["dist/assets", "dist", "target/dist"] as const;
 
-async function isBloodWebPackage(appAbsDir: string): Promise<boolean> {
+async function findBloodWebPackage(appAbsDir: string): Promise<string | null> {
   for (const rel of BLOOD_WEB_PACKAGE_PATHS) {
     try {
       const raw = await readFile(path.join(appAbsDir, rel), "utf8");
-      if (BLOOD_WEB_DEP_RE.test(raw)) return true;
+      if (BLOOD_WEB_DEP_RE.test(raw)) return rel;
     } catch {
       // file absent
     }
   }
-  return false;
+  return null;
 }
 
 async function inferBloodWebOutDir(appAbsDir: string): Promise<string | null> {
@@ -326,7 +326,8 @@ async function inspectAppDir(rootDir: string, appAbsDir: string): Promise<Detect
   }
 
   // 5b. Blood Web (anomalyco/blood-web): package.blood referencing `web` or `web_build`
-  if (await isBloodWebPackage(appAbsDir)) {
+  const bloodPkgRel = await findBloodWebPackage(appAbsDir);
+  if (bloodPkgRel) {
     const inferredOut = await inferBloodWebOutDir(appAbsDir);
     const candidates = inferredOut
       ? [inferredOut, ...BLOOD_WEB_DIST_CANDIDATES.filter((c) => c !== inferredOut)]
@@ -338,17 +339,28 @@ async function inspectAppDir(rootDir: string, appAbsDir: string): Promise<Detect
         break;
       }
     }
-    const fallbackOut = joinRel(inferredOut ?? "dist");
-    return {
-      appRoot: appRel,
-      framework: "blood-web",
-      contentDirs: [
-        ...builtDirs,
-        ...extraContentDirs,
-        ...(builtDirs.length === 0 && extraContentDirs.length === 0 ? [fallbackOut] : []),
-      ],
-      score: scoreFor(95),
-    };
+    // If matched via a nested `app/package.blood` and `app/` holds its own built output while root does not,
+    // let `app/` be detected as its own nested app root rather than claiming the repository root.
+    let nestedSelfContained = false;
+    if (builtDirs.length === 0 && bloodPkgRel === "app/package.blood") {
+      const nestedAppDir = path.join(appAbsDir, "app");
+      for (const candidate of candidates) {
+        if (await hasNonShellIndexHtml(path.join(nestedAppDir, candidate))) {
+          nestedSelfContained = true;
+          break;
+        }
+      }
+    }
+    if (!nestedSelfContained) {
+      const fallbackDirs =
+        builtDirs.length === 0 && extraContentDirs.length === 0 && inferredOut ? [joinRel(inferredOut)] : [];
+      return {
+        appRoot: appRel,
+        framework: "blood-web",
+        contentDirs: [...builtDirs, ...extraContentDirs, ...fallbackDirs],
+        score: scoreFor(95),
+      };
+    }
   }
 
   // 6. Static HTML site: index.html with real body content

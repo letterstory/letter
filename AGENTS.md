@@ -23,7 +23,7 @@ node bin/letter.mjs dev                     # serves it on http://localhost:4321
 node bin/letter.mjs test "How much does it cost?"
 ```
 
-`deploy` uploads to Letter and needs an account, so don't run it while testing a change.
+`deploy` uploads the build to Letter (an unlisted preview works signed out; claiming a public address needs an account), so don't run it while testing a change.
 
 ## Where things live
 
@@ -38,7 +38,8 @@ node bin/letter.mjs test "How much does it cost?"
 | `test/` | `node:test` suites (`*.test.mjs`) and `test/fixtures/`. |
 | `skills/` | Skills for coding agents. Each has a `SKILL.md` with a `name` and a `description` that says when to use it. |
 | `plugins/claude-code/`, `plugins/codex/` | The Claude Code and Codex plugins that set an Agent Site up for a user's repo. |
-| `.claude-plugin/` | `plugin.json` for this repo's own skills, and `marketplace.json` listing the plugins above. |
+| `.claude-plugin/` | `plugin.json` for this repo's own skills, and `marketplace.json` listing the Claude Code plugin. |
+| `.agents/plugins/` | `marketplace.json` listing the Codex plugin. |
 
 ## Conventions
 

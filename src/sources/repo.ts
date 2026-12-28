@@ -538,6 +538,9 @@ async function classifyDir(relDir: string, absDir: string): Promise<DirKind> {
     if (await hasMatchingFile(absDir, /^\+page\.(svelte|md|svx)$/i, 4)) {
       return "sveltekit-routes";
     }
+    if (existsSync(path.join(absDir, "index.html")) && !(await hasMatchingFile(absDir, /\.(tsx|jsx|ts|js)$/i, 2))) {
+      return "static-html";
+    }
     return "remix-routes";
   }
 
@@ -548,6 +551,12 @@ async function classifyDir(relDir: string, absDir: string): Promise<DirKind> {
   }
 
   if (last === "app" || lastTwo === "src/app") {
+    if (
+      existsSync(path.join(absDir, "index.html")) &&
+      !(await hasMatchingFile(absDir, /^(page|layout)\.(tsx|jsx|mdx|ts|js)$/, 3))
+    ) {
+      return "static-html";
+    }
     return "next-app";
   }
 

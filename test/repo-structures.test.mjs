@@ -574,4 +574,80 @@ test("structure: Blood Web repos (root dist/ and subfolder site/dist/assets/) in
   } finally {
     await rm(unbuiltDir, { recursive: true, force: true });
   }
+
+  // 4. Self-contained nested app/ Blood Web site preserves appRoot "app" and contentDirs ["app/dist"]
+  const nestedDir = await mkdtemp(path.join(os.tmpdir(), "letter-blood-nested-"));
+  try {
+    const files = {
+      "app/package.blood": `Package { name: "nested" deps: [Dep { name: "web_build", caps: [.Fs, .Stdio] }] }\n`,
+      "app/main.blood": `let site = web_build.Site.new("dist")\nsite.origin = "https://nested.example"\n`,
+      "app/dist/index.html": `<!doctype html><html><head><title>Nested Blood</title></head><body><main><h1>Nested</h1><p>Self-contained Blood Web app in app/.</p></main></body></html>`,
+    };
+    for (const [relPath, content] of Object.entries(files)) {
+      const full = path.join(nestedDir, relPath);
+      await mkdir(path.dirname(full), { recursive: true });
+      await writeFile(full, content, "utf8");
+    }
+    const initCode = await runCli(["init", "--offline", "--name", "Nested"], nestedDir);
+    assert.equal(initCode, 0);
+    const configRaw = await readFile(path.join(nestedDir, "letter.config.mjs"), "utf8");
+    assert.match(configRaw, /contentDirs:\s*\["app\/dist"\]/);
+    const buildCode = await runCli(["build"], nestedDir);
+    assert.equal(buildCode, 0);
+    const manifest = JSON.parse(await readFile(path.join(nestedDir, ".letter/dist/manifest.json"), "utf8"));
+    assert.deepEqual(manifest.pages.map((p) => p.route), ["/"]);
+  } finally {
+    await rm(nestedDir, { recursive: true, force: true });
+  }
+
+  // 5. Custom Blood Web output dir named target/app is classified as static-html, not next-app
+  const customAppDir = await mkdtemp(path.join(os.tmpdir(), "letter-blood-target-app-"));
+  try {
+    const files = {
+      "package.blood": `Package { name: "custom" deps: [Dep { name: "web_build", caps: [.Fs, .Stdio] }] }\n`,
+      "main.blood": `let site = web_build.Site.new("target/app")\nsite.origin = "https://custom-app.example"\n`,
+      "target/app/index.html": `<!doctype html><html><head><title>Custom App</title></head><body><main><h1>Custom App</h1><p>Static HTML built into target/app.</p></main></body></html>`,
+    };
+    for (const [relPath, content] of Object.entries(files)) {
+      const full = path.join(customAppDir, relPath);
+      await mkdir(path.dirname(full), { recursive: true });
+      await writeFile(full, content, "utf8");
+    }
+    const initCode = await runCli(["init", "--offline", "--name", "Custom App"], customAppDir);
+    assert.equal(initCode, 0);
+    const buildCode = await runCli(["build"], customAppDir);
+    assert.equal(buildCode, 0);
+    const manifest = JSON.parse(await readFile(path.join(customAppDir, ".letter/dist/manifest.json"), "utf8"));
+    assert.deepEqual(manifest.pages.map((p) => p.route), ["/"]);
+  } finally {
+    await rm(customAppDir, { recursive: true, force: true });
+  }
+
+  // 6. Early init before build (no Site.new) defers contentDirs discovery so later dist/assets builds to /
+  const earlyDir = await mkdtemp(path.join(os.tmpdir(), "letter-blood-early-"));
+  try {
+    const files = {
+      "package.blood": `Package { name: "early" deps: [Dep { name: "web_build", caps: [.Fs, .Stdio] }] }\n`,
+    };
+    for (const [relPath, content] of Object.entries(files)) {
+      const full = path.join(earlyDir, relPath);
+      await mkdir(path.dirname(full), { recursive: true });
+      await writeFile(full, content, "utf8");
+    }
+    const initCode = await runCli(["init", "--offline", "--url", "https://early.example", "--name", "Early"], earlyDir);
+    assert.equal(initCode, 0);
+    // Build output appears later in dist/assets/
+    await mkdir(path.join(earlyDir, "dist/assets"), { recursive: true });
+    await writeFile(
+      path.join(earlyDir, "dist/assets/index.html"),
+      `<!doctype html><html><head><title>Early</title></head><body><main><h1>Early</h1><p>Built into dist/assets after init.</p></main></body></html>`,
+      "utf8",
+    );
+    const buildCode = await runCli(["build"], earlyDir);
+    assert.equal(buildCode, 0);
+    const manifest = JSON.parse(await readFile(path.join(earlyDir, ".letter/dist/manifest.json"), "utf8"));
+    assert.deepEqual(manifest.pages.map((p) => p.route), ["/"]);
+  } finally {
+    await rm(earlyDir, { recursive: true, force: true });
+  }
 });

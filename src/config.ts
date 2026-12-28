@@ -216,7 +216,7 @@ export function resolveConfig(raw: AgentSiteConfig): ResolvedAgentSiteConfig {
     siteUrl: normalizedSiteUrl,
     agentHost: raw.agentHost?.trim() || defaultAgentHost(normalizedSiteUrl),
     source: raw.source,
-    contentDirs: raw.contentDirs?.length
+    contentDirs: Array.isArray(raw.contentDirs)
       ? raw.contentDirs
       : ["docs", "content", "src/content", "pages", "src/pages", "app", "src/app"],
     overridesDir: raw.overridesDir || "agent-site",
