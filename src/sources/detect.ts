@@ -153,7 +153,7 @@ async function readPackageDeps(appAbsDir: string): Promise<Record<string, string
 
 const BLOOD_WEB_DEP_RE = /\bDep\s*\{\s*name\s*:\s*"(?:web_build|web)"/;
 const BLOOD_WEB_PACKAGE_PATHS = ["package.blood", "builder/package.blood", "app/package.blood"] as const;
-const BLOOD_WEB_MAIN_PATHS = ["main.blood", "builder/main.blood", "src/main.blood"] as const;
+const BLOOD_WEB_MAIN_PATHS = ["main.blood", "builder/main.blood", "app/main.blood", "src/main.blood"] as const;
 const BLOOD_WEB_DIST_CANDIDATES = ["dist/assets", "dist", "target/dist"] as const;
 
 async function isBloodWebPackage(appAbsDir: string): Promise<boolean> {
