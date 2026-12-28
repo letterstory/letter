@@ -351,25 +351,41 @@ async function inspectAppDir(rootDir: string, appAbsDir: string): Promise<Detect
     // If matched via a nested `app/package.blood` and `app/` holds its own built output while root has no
     // non-shell build, prefer `app/` as its own nested app root (or return it directly for non-root workspaces).
     let nestedSelfContained = false;
+    let nestedNonShell: string | null = null;
     if (builtDirs.length === 0 && bloodPkgRel === "app/package.blood") {
-      const nestedAppDir = path.join(appAbsDir, "app");
-      const nestedBuilt = (await findNonShellCandidate(nestedAppDir)) ?? (await findAnyHtmlCandidate(nestedAppDir));
-      if (nestedBuilt) {
-        if (appRel === ".") {
-          nestedSelfContained = true;
-        } else {
-          return {
-            appRoot: joinRel("app"),
-            framework: "blood-web",
-            contentDirs: [joinRel(`app/${nestedBuilt}`), ...extraContentDirs],
-            score: scoreFor(95),
-          };
-        }
+      nestedNonShell = await findNonShellCandidate(path.join(appAbsDir, "app"));
+    }
+    if (nestedNonShell) {
+      if (appRel === ".") {
+        nestedSelfContained = true;
+      } else {
+        return {
+          appRoot: joinRel("app"),
+          framework: "blood-web",
+          contentDirs: [joinRel(`app/${nestedNonShell}`), ...extraContentDirs],
+          score: scoreFor(95),
+        };
       }
     }
     if (!nestedSelfContained && builtDirs.length === 0) {
       const rootAnyHtml = await findAnyHtmlCandidate(appAbsDir);
-      if (rootAnyHtml) builtDirs.push(joinRel(rootAnyHtml));
+      if (rootAnyHtml) {
+        builtDirs.push(joinRel(rootAnyHtml));
+      } else if (bloodPkgRel === "app/package.blood") {
+        const nestedAnyHtml = await findAnyHtmlCandidate(path.join(appAbsDir, "app"));
+        if (nestedAnyHtml) {
+          if (appRel === ".") {
+            nestedSelfContained = true;
+          } else {
+            return {
+              appRoot: joinRel("app"),
+              framework: "blood-web",
+              contentDirs: [joinRel(`app/${nestedAnyHtml}`), ...extraContentDirs],
+              score: scoreFor(95),
+            };
+          }
+        }
+      }
     }
     if (!nestedSelfContained) {
       const fallbackDirs =
