@@ -273,7 +273,7 @@ test("CLI login OAuth 2.1 PKCE discovers metadata, verifies S256 & state, and st
     const apiBase = `http://127.0.0.1:${server.address().port}`;
 
     // 1. Happy path: browser callback returns matching state + auth code
-    const code = await runCli(["login", "--url", apiBase, "--no-open"], configDir, {
+    const code = await runCli(["login", "--browser", "--url", apiBase, "--no-open"], configDir, {
       configDir,
       openBrowser: false,
       onAuthUrl: async (authUrlStr) => {
@@ -304,7 +304,7 @@ test("CLI login OAuth 2.1 PKCE discovers metadata, verifies S256 & state, and st
 
     // 2. Unverified callback with wrong state gets 400 and does NOT abort legitimate login
     let wrongStateStatus = null;
-    const retryCode = await runCli(["login", "--url", apiBase, "--no-open"], configDir, {
+    const retryCode = await runCli(["login", "--browser", "--url", apiBase, "--no-open"], configDir, {
       configDir,
       openBrowser: false,
       onAuthUrl: async (authUrlStr) => {
@@ -636,8 +636,18 @@ test("init refuses without --url and ignores .letter/ in an existing .gitignore"
   try {
     await writeFile(path.join(dir, ".gitignore"), "node_modules", "utf8");
     // No URL given and none to infer: nothing is written, so no built page or answer ever says example.com.
-    assert.equal(await runCli(["init"], dir), 1);
+    assert.equal(await runCli(["init", "--name", "Acme"], dir), 1);
     assert.match(errors.join("\n"), /No site URL found\. Pass your production URL: letter init --url https:\/\/yoursite\.com/);
+    // A bare init is the onboarding door: with nobody to answer, it asks for the focus (exit 2) and writes nothing.
+    const logs = [];
+    const log = console.log;
+    console.log = (msg) => logs.push(String(msg));
+    try {
+      assert.equal(await runCli(["init"], dir, { env: { PATH: process.env.PATH }, tty: false, configDir: path.join(dir, ".cfg") }), 2);
+    } finally {
+      console.log = log;
+    }
+    assert.equal(JSON.parse(logs.at(-1)).needs, "focus");
     await assert.rejects(readFile(path.join(dir, "letter.config.mjs"), "utf8"));
     assert.equal(await readFile(path.join(dir, ".gitignore"), "utf8"), "node_modules");
     assert.equal(await runCli(["init", "--url", "https://acme.com"], dir), 0);
@@ -799,8 +809,20 @@ test("CLI connect reports Local HTTPS as pending until CNAME points to Letter", 
 });
 
 test("CLI login pins default OAuth scopes for PKCE and device flows, with --scope opt-in", async () => {
-  assert.deepEqual(DEFAULT_OAUTH_SCOPES, ["visitors:read", "visitors:write", "site:read", "offline_access"]);
-  assert.equal(DEFAULT_OAUTH_SCOPE, "visitors:read visitors:write site:read offline_access");
+  assert.deepEqual(DEFAULT_OAUTH_SCOPES, [
+    "visitors:read",
+    "visitors:write",
+    "site:read",
+    "offline_access",
+    "visibility:read",
+    "visibility:write",
+    "org_config:write",
+    "provisioning:write",
+  ]);
+  assert.equal(
+    DEFAULT_OAUTH_SCOPE,
+    "visitors:read visitors:write site:read offline_access visibility:read visibility:write org_config:write provisioning:write",
+  );
 
   const configDir = await mkdtemp(path.join(os.tmpdir(), "letter-cli-scopes-"));
   const origLog = console.log;
@@ -866,7 +888,7 @@ test("CLI login pins default OAuth scopes for PKCE and device flows, with --scop
 
     // 1. Default PKCE login sends narrowed default scopes
     assert.equal(
-      await runCli(["login", "--url", apiBase, "--no-open"], configDir, {
+      await runCli(["login", "--browser", "--url", apiBase, "--no-open"], configDir, {
         configDir,
         openBrowser: false,
         onAuthUrl: async (authUrlStr) => {
@@ -883,7 +905,7 @@ test("CLI login pins default OAuth scopes for PKCE and device flows, with --scop
     // 2. Opt-in broader scope via --scope on PKCE login
     const broaderPkceScope = "visitors:read visitors:write site:read site:write offline_access";
     assert.equal(
-      await runCli(["login", "--url", apiBase, "--no-open", "--scope", broaderPkceScope], configDir, {
+      await runCli(["login", "--browser", "--url", apiBase, "--no-open", "--scope", broaderPkceScope], configDir, {
         configDir,
         openBrowser: false,
         onAuthUrl: async (authUrlStr) => {

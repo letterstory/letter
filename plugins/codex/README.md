@@ -34,7 +34,15 @@ mkdir -p ~/.agents/skills && cp -r /tmp/letter/plugins/codex/skills/letter-agent
 
 ## Usage
 
-In your website repository, ask Codex:
+To see whether ChatGPT, Claude and Perplexity cite your site, and open the first fix as a pull request, ask Codex in your website repository:
+
+```
+$letter-start check whether AI assistants cite this site
+```
+
+It asks "What do you want first?" with Letter's four choices, then runs `npx @letterstory/letter init --focus <choice>`, logs in without blocking (`login --no-wait`, then `status --wait`) and opens the pull request with your own tools.
+
+To set up an Agent Site, ask Codex:
 
 ```
 $letter-agent-site set up an Agent Site for this repo and deploy it

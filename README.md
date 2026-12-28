@@ -8,11 +8,116 @@
   <a href="https://docs.letter.dev/"><img alt="Docs" src="https://img.shields.io/badge/docs-docs.letter.dev-111111"></a>
 </p>
 
-AI agents read your website before they recommend you. Letter gives them a version built for them: every page as clean Markdown, an `/ask` endpoint that answers with quotes from your own pages, an MCP server, and the discovery files agents look for.
+AI assistants answer your buyers' questions, and cite someone. `npx @letterstory/letter init` shows whether it's you, then opens the fix as a pull request.
+
+AI agents read your website before they recommend you. Letter also gives them a version built for them: every page as clean Markdown, an `/ask` endpoint that answers with quotes from your own pages, an MCP server, and the discovery files agents look for.
 
 It builds from your repo or from your public URL, and it runs anywhere. Host it free on Letter, or on your own servers.
 
-## Quickstart
+## Start here: do AI assistants cite you?
+
+```bash
+npx @letterstory/letter init
+```
+
+```
+𝓛 Letter 1.0.0
+  Sends page text. Layout files only for a pull request
+? What do you want first? Get found on Google and AI
+✓ acme.com · Next.js 15 · 214 pages
+  Free
+  ChatGPT     ● ◇ □ ◌  4/4 · 1 cited
+  Claude      ○ ◇ □ ◌  4/4 · 0 cited
+  Perplexity  ○ ◇ □ ◌  4/4 · 0 cited
+Cited on 1 of 4  ·  Rival cited on 3
+✓ Wrote letter.visibility.json  12 questions · 1 competitor · 1 experiment
+? Sign in to check all 12 questions? (Y/n) Yes
+  Code QKMV-7243 · Enter opens the browser
+✓ Signed in as dana@acme.com
+✓ Linked to Acme
+Cited on 2 of 12  ·  Rival cited on 9
+  Sending the file list and 2 layout files
+✓ Add /compare/rival · branch letter/exp-vs-rival
+? Push letter/exp-vs-rival and open the pull request? (Y/n) Yes
+✓ PR #214  Add /compare/rival
+Next check Monday
+```
+
+`init` asks what you want first: **Get found on Google and AI**, **See who visits**, **Edit pages with ⌘L** or **Make my site agent-ready** (arrow keys or 1–4; Enter takes the first). It reads the site from the repo when you're in one (stack, pages and the production URL from your framework config, `package.json`, a `CNAME`, `vercel.json`, `netlify.toml`, `next.config`, `.env` or the README), or from `--url`. Then, with no account, it asks ChatGPT, Claude and Perplexity 4 questions a buyer would ask and shows each answer as it lands, for 45 seconds at most. It writes what you decide to `letter.visibility.json` and offers to sign in, which runs the full check (12 questions on all three), then opens the first fix as a pull request with your own `git` and `gh` once you say yes to the push (after your repo's formatter, `lint` and `typecheck`, when it has them; a failing one is named in the pull request), and starts a free weekly check. An experiment that is commands, like the Agent Site's `build`, `deploy` and `install`, runs on Enter instead; one Letter can't place exactly comes as a prompt to paste into your coding agent.
+
+The first fix follows your choice: a page for the question you're least cited on, Letter's script in your layout (⌘L works once it deploys), or an Agent Site and its links.
+
+Run it again any time: it reads the file, shows the last result and never overwrites what you edited. `--force` checks again. In a monorepo, `init --app apps/web` puts the file in that app's folder. A teammate's file already has a `project`: `init` shows the team's last result instead of checking again.
+
+| Command | What it does |
+|---|---|
+| `letter init` | The steps above. `--focus found\|visitors\|edit\|agents`, `--url`, `--app`, `--yes`, `--json`, `--dry-run` (shows the exact request and the file diff; sends and writes nothing), `--no-check`, `--device`, `--no-wait`, `--quiet`, `--force`. |
+| `letter status` | The latest result and one `Next:` line. A bare `letter` in a set-up repo does the same. `--questions` lists every question; `--wait` finishes a pending login or check, 100 seconds at most. |
+| `letter login` | Logs in. The device flow is chosen over SSH, in Codespaces and devcontainers, on Linux with no display, or with no terminal; `--device` and `--browser` choose. `--no-wait` prints the link and code and exits. |
+| `letter remove` | Lists and deletes `letter.visibility.json`, `.letter/visibility.json` and the `.gitignore` line, then logs out. |
+| `letter feedback "…"` | Sends a note to the Letter team with the last run id. |
+
+### From a coding agent
+
+Inside Claude Code, Codex or Cursor (or with no terminal), `init` never waits on a menu. Without `--focus` it exits with code 2 and prints the question on stdout:
+
+```json
+{"needs":"focus","question":"What do you want first?","choices":[{"id":"found","label":"Get found on Google and AI","flag":"--focus found"}, ...]}
+```
+
+The agent asks you, then runs `init --focus found`. To log in it runs `letter login --no-wait`, shows you the link and code, and runs `letter status --wait` once you've confirmed. With `--json`, stdout is one JSON object and the first fix's files are handed to the agent to apply. In CI (`CI=true`) the focus defaults to `found`.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | OK |
+| 1 | Error |
+| 2 | Needs an answer: stdout is `{"needs":"focus"\|"url"\|"login","question":…,"choices":[…]}` |
+| 3 | Limit reached |
+| 4 | Site unreachable |
+| 5 | Offline |
+| 130 | Stopped (Ctrl-C). Nothing is written before the end |
+
+Every error is one line with a run id, then one `Next:` line.
+
+### `letter.visibility.json`
+
+It holds only what you decide: the questions, the competitors, the experiments and, after the first login, a public project id. Results never go in it; they live in Letter and in `.letter/visibility.json`, which `init` adds to `.gitignore`. Keys keep a fixed order, one item per line, so a change is a one-line diff. Ids never change, so edit any question's text. At most 12 questions and 5 competitors; a question that names your brand is refused with its line number.
+
+```json
+{
+  "$schema": "https://letter.dev/schemas/visibility.v1.json",
+  "version": 1,
+  "project": "prj_8f3k2m",
+  "site": "https://acme.com",
+  "focus": "found",
+  "questions": [
+    { "id": "q_best-invoicing-api", "text": "Best invoicing API for startups", "page": "app/api/page.tsx" }
+  ],
+  "competitors": [
+    { "domain": "rival.com", "name": "Rival" }
+  ],
+  "experiments": [
+    { "id": "exp_vs-rival", "kind": "page", "title": "Acme vs Rival page", "question": "q_best-invoicing-api", "metric": "cited_share", "check": "weekly" }
+  ]
+}
+```
+
+### What we send and store
+
+- **Sent:** the site's URL, the focus you picked, your framework and each page's path, route and title (at most 300), and your machine's name for the login screen (`dana's MacBook`). No source code before you log in: Letter reads the page text from your live site. After login, the first experiment also sends the repo's file list and the text of its layout files (`app/layout.tsx`, `pages/_document.tsx`, `src/layouts/*.astro`, `index.html`, `package.json`, middleware and framework config; 40 files and 200 KB at most) so the change comes back as exact files. `--dry-run` prints the exact request.
+- **Stored by Letter, signed out:** the site, its 12 questions and the answers, and a hashed IP. Deleted after 7 days unless you log in from the same machine, which keeps it.
+- **On your machine:** `~/.letter/config.json` (your login) and `~/.letter/state.json` (the anonymous result's claim token, a pending login code, which notes you've seen), both readable only by you. `letter remove` deletes them.
+- **No card.** The first check is free; the weekly check is on Letter.
+
+### Telemetry
+
+Letter counts anonymous runs of the check to see how many reach a result. Set `LETTER_TELEMETRY=0` (or `DO_NOT_TRACK=1`) to stop it; the CLI then sends `x-letter-telemetry: off` with each call.
+
+### Networks and terminals
+
+Needs Node 20 or later, and runs from `npx`, `pnpm dlx`, `bunx` or `yarn dlx`. Behind a proxy, set `HTTPS_PROXY` (and `NO_PROXY`): on Node 24 the CLI routes through it on its own; on Node 22.21 and later, also set `NODE_USE_ENV_PROXY=1`. Node 20 can't use a proxy for these calls. Colours follow `NO_COLOR`, `FORCE_COLOR` and `TERM=dumb`; with no terminal, output only adds lines. Where Unicode isn't safe (older Windows consoles) the shapes are plain ASCII; `LETTER_ASCII=1` forces that. `LETTER_API_URL` points the CLI at another Letter.
+
+## Agent Site quickstart
 
 ```bash
 npx @letterstory/letter init https://acme.com
@@ -162,7 +267,7 @@ Adapters ship in the package: `@letterstory/letter/node`, `/worker`, `/vercel` a
 
 | Command | What it does |
 |---|---|
-| `letter init [url] [--ci]` | Writes `letter.config.mjs`. With a URL it crawls the site; with `--url` or nothing it reads your repo. Pass `--ci` to also add the GitHub Action workflow. |
+| `letter init <url> [--ci]` | Writes `letter.config.mjs`. With a URL it crawls the site; with `--url <url>` it reads your repo. Pass `--ci` to also add the GitHub Action workflow. `init --focus agents` does the same from the onboarding door. A bare `init` is the door above. |
 | `letter ci` | Writes `.github/workflows/letter-agent-site.yml` to rebuild and deploy on push. |
 | `letter build` | Builds the Agent Site into `.letter/dist`. |
 | `letter dev` | Runs it locally on port 4321. |
@@ -170,7 +275,8 @@ Adapters ship in the package: `@letterstory/letter/node`, `/worker`, `/vercel` a
 | `letter check` | Flags hand-written pages whose source changed. |
 | `letter deploy [--target …]` | Deploys to Letter, or builds for Node, Docker, Cloudflare or Vercel. |
 | `letter connect [host]` | Connects your own domain and checks its DNS and certificate. |
-| `letter login` | Signs in (browser, `--device` or `--key`). |
+| `letter login` | Signs in (device flow or browser, chosen by environment; `--device`, `--browser`, `--no-wait` or `--key`). |
+| `letter status` · `remove` · `feedback` | See [Start here](#start-here-do-ai-assistants-cite-you). |
 | `letter keys` | Which model key your hosted Agent Site answers on. `letter keys set openai` (or `anthropic`, `openrouter`, `typesafe`: answers with quotes from your sources only) reads the key from stdin, a hidden prompt, `--from-env` (`LETTER_OPENAI_API_KEY` etc.) or `--key`; `letter keys remove <provider>` takes it off. |
 
 ## Configuration
