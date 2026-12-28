@@ -803,7 +803,7 @@ function filePathToRoute(relFromDir: string, dirPrefix: string, kind: DirKind, a
   return joined ? `/${joined}` : "/";
 }
 
-async function walkFiles(dir: string, kind: DirKind, out: string[], depth = 0): Promise<void> {
+async function walkFiles(dir: string, kind: DirKind, out: string[], depth = 0, skipRootDocs = false): Promise<void> {
   if (kind === "vite-spa") {
     for (const candidate of [
       path.join(dir, "src", "App.tsx"),
@@ -832,8 +832,8 @@ async function walkFiles(dir: string, kind: DirKind, out: string[], depth = 0): 
       if (kind === "next-app" && (entry.name.startsWith("_") || INTERCEPTING_SEGMENT.test(entry.name))) continue;
       if (kind === "pages-or-astro" && depth === 0 && entry.name.toLowerCase() === "api") continue;
       if (kind === "sveltekit-routes" && depth === 0 && entry.name.toLowerCase() === "api") continue;
-      if (kind === "static-html" && depth === 0 && entry.name.toLowerCase() === "docs") continue;
-      await walkFiles(full, kind, out, depth + 1);
+      if (kind === "static-html" && skipRootDocs && depth === 0 && entry.name.toLowerCase() === "docs") continue;
+      await walkFiles(full, kind, out, depth + 1, skipRootDocs);
     } else {
       const lowerName = entry.name.toLowerCase();
       const ext = path.extname(lowerName);
@@ -903,7 +903,8 @@ export async function extractRepoSources(options: {
     const appRoot = deriveAppRoot(rootDir, relDir, kind);
     const dirPrefix = deriveDirPrefix(relDir, kind);
     const files: string[] = [];
-    await walkFiles(absDir, kind, files);
+    const skipRootDocs = kind === "static-html" && absDir === rootDir;
+    await walkFiles(absDir, kind, files, 0, skipRootDocs);
     // Process concrete non-localized routes before `[locale]`/`[lang]` routes so static pages win on collision.
     files.sort((a, b) => {
       const aLoc = /(?:^|[/\\])\[(locale|lang|language)\](?:[/\\]|$)/i.test(path.relative(absDir, a)) ? 1 : 0;

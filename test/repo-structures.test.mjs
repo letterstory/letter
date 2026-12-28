@@ -512,12 +512,13 @@ test("structure: Blood Web repos (root dist/ and subfolder site/dist/assets/) in
       "main.blood": `namespace landing\npriv fn build() {\n  let site = web_build.Site.new("dist")\n  site.origin = "https://blood-demo.example"\n}\n`,
       "dist/index.html": `<!doctype html><html><head><title>Blood Demo</title><meta name="description" content="Pure Blood web app."></head><body><main><h1>Blood Demo</h1><p>Zero JS static pages with lazy WebAssembly islands.</p></main><script type="module" src="/assets/blood-dom.af55e690db1e.js"></script></body></html>`,
       "dist/pricing/index.html": `<!doctype html><html><head><title>Pricing</title></head><body><main><h1>Pricing</h1><p>Open source under the MIT license.</p></main></body></html>`,
+      "dist/docs/index.html": `<!doctype html><html><head><title>Docs</title></head><body><main><h1>Docs</h1><p>Install Blood with the shell script.</p></main></body></html>`,
       "dist/404.html": `<!doctype html><html><head><title>Not Found</title></head><body><h1>404</h1></body></html>`,
       "dist/assets/blood-dom.af55e690db1e.js": `export {};`,
     },
     { question: "What license is Blood Demo under?" },
   );
-  assert.deepEqual([...rootBlood.pagesByRoute.keys()].sort(), ["/", "/pricing"]);
+  assert.deepEqual([...rootBlood.pagesByRoute.keys()].sort(), ["/", "/docs", "/pricing"]);
   assert.match(rootBlood.configRaw, /contentDirs:\s*\["dist"\]/);
   assert.match(rootBlood.pagesByRoute.get("/pricing").markdown, /MIT license/);
 
