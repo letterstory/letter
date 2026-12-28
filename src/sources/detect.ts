@@ -153,6 +153,7 @@ async function readPackageDeps(appAbsDir: string): Promise<Record<string, string
 
 const BLOOD_WEB_DEP_RE = /\bDep\s*\{\s*name\s*:\s*"(?:web_build|web)"/;
 const BLOOD_WEB_PACKAGE_PATHS = ["package.blood", "builder/package.blood", "app/package.blood"] as const;
+const BLOOD_WEB_MAIN_PATHS = ["main.blood", "builder/main.blood", "src/main.blood"] as const;
 const BLOOD_WEB_DIST_CANDIDATES = ["dist/assets", "dist", "target/dist"] as const;
 
 async function isBloodWebPackage(appAbsDir: string): Promise<boolean> {
@@ -165,6 +166,22 @@ async function isBloodWebPackage(appAbsDir: string): Promise<boolean> {
     }
   }
   return false;
+}
+
+async function inferBloodWebOutDir(appAbsDir: string): Promise<string | null> {
+  for (const rel of BLOOD_WEB_MAIN_PATHS) {
+    try {
+      const raw = await readFile(path.join(appAbsDir, rel), "utf8");
+      const m = raw.match(/\bweb_build\.Site\.(?:new|for_subpath)\(\s*"([^"]+)"/);
+      if (!m) continue;
+      const cleaned = m[1].replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+      if (!cleaned || cleaned.startsWith("/") || cleaned.split("/").includes("..")) continue;
+      return cleaned;
+    } catch {
+      // file absent
+    }
+  }
+  return null;
 }
 
 async function hasNonShellIndexHtml(absDir: string): Promise<boolean> {
@@ -309,17 +326,26 @@ async function inspectAppDir(rootDir: string, appAbsDir: string): Promise<Detect
 
   // 5b. Blood Web (anomalyco/blood-web): package.blood referencing `web` or `web_build`
   if (await isBloodWebPackage(appAbsDir)) {
+    const inferredOut = await inferBloodWebOutDir(appAbsDir);
+    const candidates = inferredOut
+      ? [inferredOut, ...BLOOD_WEB_DIST_CANDIDATES.filter((c) => c !== inferredOut)]
+      : [...BLOOD_WEB_DIST_CANDIDATES];
     const builtDirs: string[] = [];
-    for (const candidate of BLOOD_WEB_DIST_CANDIDATES) {
+    for (const candidate of candidates) {
       if (await hasNonShellIndexHtml(path.join(appAbsDir, candidate))) {
         builtDirs.push(joinRel(candidate));
         break;
       }
     }
+    const fallbackOut = joinRel(inferredOut ?? "dist");
     return {
       appRoot: appRel,
       framework: "blood-web",
-      contentDirs: [...builtDirs, ...extraContentDirs, ...(builtDirs.length === 0 && extraContentDirs.length === 0 ? [joinRel("dist")] : [])],
+      contentDirs: [
+        ...builtDirs,
+        ...extraContentDirs,
+        ...(builtDirs.length === 0 && extraContentDirs.length === 0 ? [fallbackOut] : []),
+      ],
       score: scoreFor(95),
     };
   }

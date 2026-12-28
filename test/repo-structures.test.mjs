@@ -553,4 +553,24 @@ test("structure: Blood Web repos (root dist/ and subfolder site/dist/assets/) in
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+
+  // 3. Unbuilt Worker repo and custom out_dir (target/landing-dist) inferred from web_build.Site.new(...)
+  const unbuiltDir = await mkdtemp(path.join(os.tmpdir(), "letter-blood-unbuilt-"));
+  try {
+    const files = {
+      "package.blood": `Package { name: "landing" deps: [Dep { name: "web_build", caps: [.Fs, .Stdio] }] }\n`,
+      "main.blood": `let site = web_build.Site.new("target/landing-dist")\nsite.origin = "https://landing.example"\n`,
+    };
+    for (const [relPath, content] of Object.entries(files)) {
+      const full = path.join(unbuiltDir, relPath);
+      await mkdir(path.dirname(full), { recursive: true });
+      await writeFile(full, content, "utf8");
+    }
+    const initCode = await runCli(["init", "--offline", "--name", "Landing"], unbuiltDir);
+    assert.equal(initCode, 0);
+    const configRaw = await readFile(path.join(unbuiltDir, "letter.config.mjs"), "utf8");
+    assert.match(configRaw, /contentDirs:\s*\["target\/landing-dist"\]/);
+  } finally {
+    await rm(unbuiltDir, { recursive: true, force: true });
+  }
 });
