@@ -332,28 +332,47 @@ async function inspectAppDir(rootDir: string, appAbsDir: string): Promise<Detect
     const candidates = inferredOut
       ? [inferredOut, ...BLOOD_WEB_DIST_CANDIDATES.filter((c) => c !== inferredOut)]
       : [...BLOOD_WEB_DIST_CANDIDATES];
-    const builtDirs: string[] = [];
-    for (const candidate of candidates) {
-      if (await hasNonShellIndexHtml(path.join(appAbsDir, candidate))) {
-        builtDirs.push(joinRel(candidate));
-        break;
+    const findBuiltCandidate = async (baseDir: string): Promise<string | null> => {
+      for (const candidate of candidates) {
+        if (await hasNonShellIndexHtml(path.join(baseDir, candidate))) return candidate;
       }
-    }
+      for (const candidate of candidates) {
+        const candAbs = path.join(baseDir, candidate);
+        if ((await isDir(candAbs)) && (await dirContainsMatchingFile(candAbs, /\.html?$/i, 3))) return candidate;
+      }
+      return null;
+    };
+    const builtDirs: string[] = [];
+    const rootBuilt = await findBuiltCandidate(appAbsDir);
+    if (rootBuilt) builtDirs.push(joinRel(rootBuilt));
     // If matched via a nested `app/package.blood` and `app/` holds its own built output while root does not,
-    // let `app/` be detected as its own nested app root rather than claiming the repository root.
+    // let `app/` be detected as its own nested app root (or return it directly for non-root workspaces like `site/app`).
     let nestedSelfContained = false;
     if (builtDirs.length === 0 && bloodPkgRel === "app/package.blood") {
       const nestedAppDir = path.join(appAbsDir, "app");
-      for (const candidate of candidates) {
-        if (await hasNonShellIndexHtml(path.join(nestedAppDir, candidate))) {
+      const nestedBuilt = await findBuiltCandidate(nestedAppDir);
+      if (nestedBuilt) {
+        if (appRel === ".") {
           nestedSelfContained = true;
-          break;
+        } else {
+          return {
+            appRoot: joinRel("app"),
+            framework: "blood-web",
+            contentDirs: [joinRel(`app/${nestedBuilt}`), ...extraContentDirs],
+            score: scoreFor(95),
+          };
         }
       }
     }
     if (!nestedSelfContained) {
       const fallbackDirs =
-        builtDirs.length === 0 && extraContentDirs.length === 0 && inferredOut ? [joinRel(inferredOut)] : [];
+        builtDirs.length === 0 && extraContentDirs.length === 0
+          ? inferredOut
+            ? [joinRel(inferredOut)]
+            : appRel === "."
+              ? []
+              : [joinRel("dist")]
+          : [];
       return {
         appRoot: appRel,
         framework: "blood-web",

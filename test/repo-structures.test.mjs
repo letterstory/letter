@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { runCli } from "../lib/cli.mjs";
+import { detectRepoStructure } from "../dist/sources/detect.js";
 
 /**
  * Helper: writes a map of relative-path -> file-content into a fresh temp directory,
@@ -649,5 +650,63 @@ test("structure: Blood Web repos (root dist/ and subfolder site/dist/assets/) in
     assert.deepEqual(manifest.pages.map((p) => p.route), ["/"]);
   } finally {
     await rm(earlyDir, { recursive: true, force: true });
+  }
+
+  // 7. Workspace Blood Web site in site/app/ with built output is not dropped
+  const wsDir = await mkdtemp(path.join(os.tmpdir(), "letter-blood-ws-"));
+  try {
+    const files = {
+      "site/app/package.blood": `Package { name: "ws" deps: [Dep { name: "web", caps: [.Fs] }] }\n`,
+      "site/app/dist/index.html": `<!doctype html><html><head><title>WS</title></head><body><main><h1>Workspace Site</h1><p>Built inside site/app/dist.</p></main></body></html>`,
+    };
+    for (const [relPath, content] of Object.entries(files)) {
+      const full = path.join(wsDir, relPath);
+      await mkdir(path.dirname(full), { recursive: true });
+      await writeFile(full, content, "utf8");
+    }
+    const detected = await detectRepoStructure(wsDir);
+    assert.equal(detected.primary?.framework, "blood-web");
+    assert.equal(detected.primary?.appRoot, "site/app");
+    assert.deepEqual(detected.contentDirs, ["site/app/dist"]);
+  } finally {
+    await rm(wsDir, { recursive: true, force: true });
+  }
+
+  // 8. Built Blood Web site with short/missing index.html still indexes other HTML pages
+  const shortHomeDir = await mkdtemp(path.join(os.tmpdir(), "letter-blood-short-"));
+  try {
+    const files = {
+      "package.blood": `Package { name: "short" deps: [Dep { name: "web_build", caps: [.Fs] }] }\n`,
+      "dist/index.html": `<!doctype html><html><body><h1>Hi</h1></body></html>`,
+      "dist/pricing.html": `<!doctype html><html><head><title>Pricing</title></head><body><main><h1>Pricing</h1><p>Starter plan is $29 per month.</p></main></body></html>`,
+    };
+    for (const [relPath, content] of Object.entries(files)) {
+      const full = path.join(shortHomeDir, relPath);
+      await mkdir(path.dirname(full), { recursive: true });
+      await writeFile(full, content, "utf8");
+    }
+    const detected = await detectRepoStructure(shortHomeDir);
+    assert.equal(detected.primary?.framework, "blood-web");
+    assert.deepEqual(detected.contentDirs, ["dist"]);
+  } finally {
+    await rm(shortHomeDir, { recursive: true, force: true });
+  }
+
+  // 9. Unbuilt non-root Blood Web app preserves its directory for --app selection
+  const subAppDir = await mkdtemp(path.join(os.tmpdir(), "letter-blood-subapp-"));
+  try {
+    const files = {
+      "apps/marketing/package.blood": `Package { name: "mkt" deps: [Dep { name: "web_build", caps: [.Fs] }] }\n`,
+    };
+    for (const [relPath, content] of Object.entries(files)) {
+      const full = path.join(subAppDir, relPath);
+      await mkdir(path.dirname(full), { recursive: true });
+      await writeFile(full, content, "utf8");
+    }
+    const detected = await detectRepoStructure(subAppDir);
+    assert.equal(detected.primary?.appRoot, "apps/marketing");
+    assert.deepEqual(detected.contentDirs, ["apps/marketing/dist"]);
+  } finally {
+    await rm(subAppDir, { recursive: true, force: true });
   }
 });
