@@ -568,7 +568,11 @@ async function classifyDir(relDir: string, absDir: string): Promise<DirKind> {
     return "content";
   }
 
-  if (existsSync(path.join(absDir, "index.html"))) {
+  if (
+    existsSync(path.join(absDir, "index.html")) ||
+    ((last === "dist" || last === "out" || last === "build" || lastTwo === "dist/assets") &&
+      (await hasMatchingFile(absDir, /\.html?$/i, 3)))
+  ) {
     return "static-html";
   }
 

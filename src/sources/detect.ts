@@ -332,10 +332,13 @@ async function inspectAppDir(rootDir: string, appAbsDir: string): Promise<Detect
     const candidates = inferredOut
       ? [inferredOut, ...BLOOD_WEB_DIST_CANDIDATES.filter((c) => c !== inferredOut)]
       : [...BLOOD_WEB_DIST_CANDIDATES];
-    const findBuiltCandidate = async (baseDir: string): Promise<string | null> => {
+    const findNonShellCandidate = async (baseDir: string): Promise<string | null> => {
       for (const candidate of candidates) {
         if (await hasNonShellIndexHtml(path.join(baseDir, candidate))) return candidate;
       }
+      return null;
+    };
+    const findAnyHtmlCandidate = async (baseDir: string): Promise<string | null> => {
       for (const candidate of candidates) {
         const candAbs = path.join(baseDir, candidate);
         if ((await isDir(candAbs)) && (await dirContainsMatchingFile(candAbs, /\.html?$/i, 3))) return candidate;
@@ -343,14 +346,14 @@ async function inspectAppDir(rootDir: string, appAbsDir: string): Promise<Detect
       return null;
     };
     const builtDirs: string[] = [];
-    const rootBuilt = await findBuiltCandidate(appAbsDir);
-    if (rootBuilt) builtDirs.push(joinRel(rootBuilt));
-    // If matched via a nested `app/package.blood` and `app/` holds its own built output while root does not,
-    // let `app/` be detected as its own nested app root (or return it directly for non-root workspaces like `site/app`).
+    const rootNonShell = await findNonShellCandidate(appAbsDir);
+    if (rootNonShell) builtDirs.push(joinRel(rootNonShell));
+    // If matched via a nested `app/package.blood` and `app/` holds its own built output while root has no
+    // non-shell build, prefer `app/` as its own nested app root (or return it directly for non-root workspaces).
     let nestedSelfContained = false;
     if (builtDirs.length === 0 && bloodPkgRel === "app/package.blood") {
       const nestedAppDir = path.join(appAbsDir, "app");
-      const nestedBuilt = await findBuiltCandidate(nestedAppDir);
+      const nestedBuilt = (await findNonShellCandidate(nestedAppDir)) ?? (await findAnyHtmlCandidate(nestedAppDir));
       if (nestedBuilt) {
         if (appRel === ".") {
           nestedSelfContained = true;
@@ -363,6 +366,10 @@ async function inspectAppDir(rootDir: string, appAbsDir: string): Promise<Detect
           };
         }
       }
+    }
+    if (!nestedSelfContained && builtDirs.length === 0) {
+      const rootAnyHtml = await findAnyHtmlCandidate(appAbsDir);
+      if (rootAnyHtml) builtDirs.push(joinRel(rootAnyHtml));
     }
     if (!nestedSelfContained) {
       const fallbackDirs =
