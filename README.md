@@ -20,7 +20,7 @@ npx @letterstory/letter build
 npx @letterstory/letter deploy
 ```
 
-Inside your site's repo, run `init --url https://acme.com` instead. It reads your pages from the code (Markdown, MDX, Next.js, Astro, OpenAPI) and doesn't miss any that a crawl can't reach. If the repo has no public pages (a Shopify theme, a Worker, a login-only or browser-rendered app), `build` reads the live site instead. A live page whose HTML has almost no text (an app that renders in the browser) is read as a browser renders it when you're signed in with `letter login`; signed out, `build` warns about it instead.
+Inside your site's repo, run `init --url https://acme.com` instead. It reads your pages from the code (Markdown, MDX, Next.js, Astro, Blood Web, OpenAPI) and doesn't miss any that a crawl can't reach. If the repo has no public pages (a Shopify theme, a Worker, a login-only or browser-rendered app), `build` reads the live site instead. A live page whose HTML has almost no text (an app that renders in the browser) is read as a browser renders it when you're signed in with `letter login`; signed out, `build` warns about it instead.
 
 Then link the Agent Site from your site, so agents find it. `install` prints what to add, for a repo or a site builder alike: a visually hidden first line in the layout, a footer link (with `/llms.txt` linked too) and a link plus ask line in `/llms.txt`, all in one prompt for your coding agent:
 
@@ -105,6 +105,21 @@ const agentSite = createNextAgentSiteProxy({ agentOrigin: "https://letter.acme.c
 export async function middleware(request: Request) {
   return (await agentSite(request)) ?? undefined;
 }
+```
+
+Level 2 in a Cloudflare Worker (including [`blood-web`](https://github.com/anomalyco/blood-web) `blood-worker.js` sites):
+
+```ts
+// worker.js
+import { createWorkerAgentSiteProxy } from "@letterstory/letter/worker";
+
+const agentSite = createWorkerAgentSiteProxy({ agentOrigin: "https://letter.acme.com" });
+
+export default {
+  async fetch(request, env, ctx) {
+    return (await agentSite(request)) ?? handleBloodWorker(request, env, ctx);
+  },
+};
 ```
 
 Level 2 serves `/llms.txt` from the Agent Site instead of your own file, so your own `llms.txt` (and the Agent Site link line in it) is no longer served. Keep the footer link, and the head link, on your pages.

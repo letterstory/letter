@@ -109,6 +109,16 @@ test("detectSitePlatform identifies top CMS builders and frameworks", () => {
         html: `<!doctype html><html><head><script src="/_next/static/chunks/main.js"></script></head><body><script id="__NEXT_DATA__">{}</script></body></html>`,
       },
     },
+    {
+      name: "Blood Web",
+      id: "blood_web",
+      kind: "framework",
+      reading: {
+        url: "https://blood-lang.org/",
+        headers: { server: "cloudflare" },
+        html: `<!doctype html><html><head></head><body><div data-bw-island="hero" data-bw-src="/assets/page.6683d382ee6e.wasm" data-bw-on="load"><span data-b="1"><!--b:2-->Blood</span></div><script type="module" src="/assets/blood-dom.af55e690db1e.js"></script></body></html>`,
+      },
+    },
   ];
 
   for (const c of cases) {
@@ -119,6 +129,15 @@ test("detectSitePlatform identifies top CMS builders and frameworks", () => {
     assert.equal(result.confidence, "high");
     assert.ok(result.evidence.length > 0);
   }
+
+  const bloodTier1 = detectSitePlatform({
+    url: "https://example.org/",
+    headers: {},
+    html: `<!doctype html><html><body><h1>Tier 1</h1><script type="module" src="/assets/blood-dom.af55e690db1e.js"></script></body></html>`,
+  });
+  assert.equal(bloodTier1?.id, "blood_web");
+  assert.equal(bloodTier1?.kind, "framework");
+  assert.equal(bloodTier1?.confidence, "medium");
 });
 
 test("detectSitePlatform records secondary strong signals in `also` and ignores leftover assets", () => {
