@@ -20,6 +20,7 @@ export const SITE_FRAMEWORK_IDS = [
   "jekyll",
   "docusaurus",
   "github_pages",
+  "blood_web",
 ] as const;
 
 export type SiteFrameworkId = (typeof SITE_FRAMEWORK_IDS)[number];
@@ -41,6 +42,7 @@ export const SITE_PLATFORM_IDS = [
   "jekyll",
   "docusaurus",
   "github_pages",
+  "blood_web",
 ] as const;
 
 export type SitePlatformId = (typeof SITE_PLATFORM_IDS)[number];
@@ -282,6 +284,33 @@ const PLATFORMS: ReadonlyArray<{
     kind: "framework",
     signals: [
       { kind: "header", text: "served by GitHub.com", strong: true, test: header("server", /^github\.com$/i) },
+    ],
+  },
+  {
+    id: "blood_web",
+    name: "Blood Web",
+    kind: "framework",
+    mass: ["data-bw-island", "blood-dom", "<!--b:"],
+    signals: [
+      { kind: "html", text: "data-bw-island attribute", strong: true, test: has("data-bw-island") },
+      {
+        kind: "asset",
+        text: "blood-dom runtime script",
+        strong: true,
+        test: (r) => /blood-dom(?:\.[0-9a-f]+)?(?:\.min)?\.js\b/i.test(r.lower),
+      },
+      {
+        kind: "html",
+        text: "blood-web hydration markers",
+        strong: true,
+        test: (r) => /<!--b:\d+-->/.test(r.html) && r.lower.includes("data-b="),
+      },
+      {
+        kind: "html",
+        text: "data-bw island attributes",
+        strong: false,
+        test: (r) => r.lower.includes("data-bw-src=") || r.lower.includes("data-bw-on="),
+      },
     ],
   },
 ];

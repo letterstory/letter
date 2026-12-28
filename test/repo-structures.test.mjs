@@ -503,3 +503,54 @@ test("ask tokenization: non-ASCII Unicode pages (Arabic, accented Latin) answer 
   );
   assert.deepEqual([...accentedSite.pagesByRoute.keys()], ["/"]);
 });
+
+test("structure: Blood Web repos (root dist/ and subfolder site/dist/assets/) infer site.origin and build pages", async () => {
+  // 1. Root Blood Web landing site (e.g. anomalyco/blood-web examples/landing)
+  const rootBlood = await runOneShotFixture(
+    {
+      "package.blood": `Package {\n  name: "landing"\n  src: "."\n  deps: [\n    Dep { name: "web", caps: [] }\n    Dep { name: "web_build", caps: [.Fs, .Stdio] }\n  ]\n}\n`,
+      "main.blood": `namespace landing\npriv fn build() {\n  let site = web_build.Site.new("dist")\n  site.origin = "https://blood-demo.example"\n}\n`,
+      "dist/index.html": `<!doctype html><html><head><title>Blood Demo</title><meta name="description" content="Pure Blood web app."></head><body><main><h1>Blood Demo</h1><p>Zero JS static pages with lazy WebAssembly islands.</p></main><script type="module" src="/assets/blood-dom.af55e690db1e.js"></script></body></html>`,
+      "dist/pricing/index.html": `<!doctype html><html><head><title>Pricing</title></head><body><main><h1>Pricing</h1><p>Open source under the MIT license.</p></main></body></html>`,
+      "dist/404.html": `<!doctype html><html><head><title>Not Found</title></head><body><h1>404</h1></body></html>`,
+      "dist/assets/blood-dom.af55e690db1e.js": `export {};`,
+    },
+    { question: "What license is Blood Demo under?" },
+  );
+  assert.deepEqual([...rootBlood.pagesByRoute.keys()].sort(), ["/", "/pricing"]);
+  assert.match(rootBlood.configRaw, /contentDirs:\s*\["dist"\]/);
+  assert.match(rootBlood.pagesByRoute.get("/pricing").markdown, /MIT license/);
+
+  // 2. Subfolder site/ with Cloudflare Worker layout (site/builder/package.blood + site/dist/assets/) and auto-inferred site.origin
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-blood-sub-"));
+  try {
+    const files = {
+      "site/builder/package.blood": `Package {\n  name: "site_builder"\n  deps: [Dep { name: "web_build", caps: [.Fs, .Stdio] }]\n}\n`,
+      "site/builder/main.blood": `namespace site_builder\npriv fn build() {\n  let site = web_build.Site.new("dist/assets")\n  site.origin = "https://blood-lang.example"\n}\n`,
+      "site/dist/assets/index.html": `<!doctype html><html><head><title>Blood Lang</title></head><body><main><h1>Blood</h1><p>Incremental checks finish in 0.2 seconds across 3.6 million lines.</p></main></body></html>`,
+      "site/dist/worker/server.wasm": `wasm`,
+    };
+    for (const [relPath, content] of Object.entries(files)) {
+      const full = path.join(dir, relPath);
+      await mkdir(path.dirname(full), { recursive: true });
+      await writeFile(full, content, "utf8");
+    }
+
+    // No --url flag: init should infer site.origin from site/builder/main.blood
+    const initCode = await runCli(["init", "--offline", "--name", "Blood Lang"], dir);
+    assert.equal(initCode, 0, "init without --url should infer site.origin from Blood Web builder");
+    const configRaw = await readFile(path.join(dir, "letter.config.mjs"), "utf8");
+    assert.match(configRaw, /siteUrl:\s*"https:\/\/blood-lang\.example"/);
+    assert.match(configRaw, /contentDirs:\s*\["site\/dist\/assets"\]/);
+
+    const buildCode = await runCli(["build"], dir);
+    assert.equal(buildCode, 0, "build should succeed on site/dist/assets");
+    const manifest = JSON.parse(await readFile(path.join(dir, ".letter/dist/manifest.json"), "utf8"));
+    assert.deepEqual(
+      manifest.pages.map((p) => p.route),
+      ["/"],
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

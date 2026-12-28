@@ -9,6 +9,7 @@ export type DetectedFramework =
   | "remix"
   | "sveltekit"
   | "vite"
+  | "blood-web"
   | "static-html"
   | "docs";
 
@@ -150,6 +151,22 @@ async function readPackageDeps(appAbsDir: string): Promise<Record<string, string
   }
 }
 
+const BLOOD_WEB_DEP_RE = /\bDep\s*\{\s*name\s*:\s*"(?:web_build|web)"/;
+const BLOOD_WEB_PACKAGE_PATHS = ["package.blood", "builder/package.blood", "app/package.blood"] as const;
+const BLOOD_WEB_DIST_CANDIDATES = ["dist/assets", "dist", "target/dist"] as const;
+
+async function isBloodWebPackage(appAbsDir: string): Promise<boolean> {
+  for (const rel of BLOOD_WEB_PACKAGE_PATHS) {
+    try {
+      const raw = await readFile(path.join(appAbsDir, rel), "utf8");
+      if (BLOOD_WEB_DEP_RE.test(raw)) return true;
+    } catch {
+      // file absent
+    }
+  }
+  return false;
+}
+
 async function hasNonShellIndexHtml(absDir: string): Promise<boolean> {
   const idxPath = path.join(absDir, "index.html");
   if (!(await isFile(idxPath))) return false;
@@ -287,6 +304,23 @@ async function inspectAppDir(rootDir: string, appAbsDir: string): Promise<Detect
       framework: "vite",
       contentDirs: [appRel, ...extraContentDirs],
       score: scoreFor(90),
+    };
+  }
+
+  // 5b. Blood Web (anomalyco/blood-web): package.blood referencing `web` or `web_build`
+  if (await isBloodWebPackage(appAbsDir)) {
+    const builtDirs: string[] = [];
+    for (const candidate of BLOOD_WEB_DIST_CANDIDATES) {
+      if (await hasNonShellIndexHtml(path.join(appAbsDir, candidate))) {
+        builtDirs.push(joinRel(candidate));
+        break;
+      }
+    }
+    return {
+      appRoot: appRel,
+      framework: "blood-web",
+      contentDirs: [...builtDirs, ...extraContentDirs, ...(builtDirs.length === 0 && extraContentDirs.length === 0 ? [joinRel("dist")] : [])],
+      score: scoreFor(95),
     };
   }
 
@@ -647,6 +681,19 @@ export async function inferRepoSiteUrl(repoRoot: string, appRoot?: string): Prom
       try {
         const text = await readFile(path.join(dir, rel), "utf8");
         const m = text.match(/\bsite\s*:\s*["'`](https?:\/\/[^"'`]+)["'`]/);
+        if (m) {
+          const origin = parsePublicOrigin(m[1]);
+          if (origin) return origin;
+        }
+      } catch {
+        // file absent
+      }
+    }
+
+    for (const rel of ["main.blood", "builder/main.blood", "src/main.blood"]) {
+      try {
+        const text = await readFile(path.join(dir, rel), "utf8");
+        const m = text.match(/\bsite\.origin\s*=\s*"(https?:\/\/[^"]+)"/);
         if (m) {
           const origin = parsePublicOrigin(m[1]);
           if (origin) return origin;

@@ -15,6 +15,7 @@ import {
 } from "../dist/index.js";
 import { createNextAgentSiteProxy } from "../dist/adapters/next.js";
 import { createNodeServer } from "../dist/adapters/node.js";
+import { createWorkerAgentSiteProxy } from "../dist/adapters/worker.js";
 
 test("compiles repo sources, detects stale curated overrides, and serves all protocols", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "letter-agent-site-"));
@@ -178,6 +179,22 @@ test("Next.js proxy forwards agent paths, bypasses private prefixes, and fails o
   // Fails open on upstream failure
   assert.equal(await proxy(new Request("https://acme.com/boom.md")), null);
   assert.equal(seen.length, 3);
+});
+
+test("Cloudflare Worker proxy delegates agent paths and falls through to origin Worker", async () => {
+  const proxy = createWorkerAgentSiteProxy({
+    agentOrigin: "https://letter.blood-lang.example",
+    fetchImpl: async (url) =>
+      new Response(`proxied:${url}`, { status: 200, headers: { "content-type": "text/markdown" } }),
+  });
+
+  const llms = await proxy(new Request("https://blood-lang.example/llms.txt"));
+  assert.equal(llms?.status, 200);
+  assert.equal(llms?.headers.get("x-letter-served"), "1");
+  assert.equal(await llms?.text(), "proxied:https://letter.blood-lang.example/llms.txt");
+
+  assert.equal(await proxy(new Request("https://blood-lang.example/", { headers: { accept: "text/html" } })), null);
+  assert.equal(await proxy(new Request("https://blood-lang.example/api/stars")), null);
 });
 
 test("ClickHouse / ObsessionDB EventStore posts JSONEachRow with Bearer auth", async () => {
