@@ -73,7 +73,7 @@ Always run the CLI as `npx @letterstory/letter`. Bare `npx letter` is an unrelat
    ```bash
    npx @letterstory/letter install --host "<host from the deployed URL>"
    ```
-   The CLI writes these edits on this machine from that host and `letter.config.mjs`; none of the text comes from a server. Make them on a new branch. There are three: a visually hidden first line in the shared layout, a footer link (with `/llms.txt` linked from the footer too) and a link plus ask line in `/llms.txt`. Change nothing else. Open a pull request; do not deploy the site.
+   This prints the exact text to add and changes no files. The CLI builds that text on this machine from the host and `letter.config.mjs`; none of it comes from a server. Create a new branch and make the three edits yourself: a visually hidden first line in the shared layout, a footer link (with `/llms.txt` linked from the footer too) and a link plus ask line in `/llms.txt`. Change nothing else. Open a pull request; do not deploy the site.
    After the pull request is merged and the site deployed, run `npx @letterstory/letter check --links --host "<host from the deployed URL>"` and report which placements it found.
    Without a repo (Webflow, Framer, WordPress, Shopify, Squarespace, Wix), the same command prints the builder's own steps for each of the three.
 
