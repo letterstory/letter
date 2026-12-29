@@ -319,6 +319,14 @@ function bestQuote(passage: PassageRecord, qTerms: string[], weights: Map<string
   return best ? { quote: best.slice(0, 280), score: bestScore } : null;
 }
 
+/** The text's first `max` characters, back to a line's end, or to a word's when that would lose most of it. */
+function cutText(text: string, max: number): string {
+  const cut = text.slice(0, max);
+  const line = cut.lastIndexOf("\n");
+  const end = line > max / 2 ? line : cut.lastIndexOf(" ");
+  return (end > 0 ? cut.slice(0, end) : cut).trim();
+}
+
 /** Room for five passages of the usual size. */
 const ANSWER_MAX_CHARS = 6000;
 
@@ -332,9 +340,8 @@ function passagesAnswer(found: PassageRecord[]): { answer: string; used: Passage
   let left = ANSWER_MAX_CHARS;
   for (const p of found) {
     const text = p.text.trim();
-    // A passage is about 900 characters, but one long paragraph or code block is never split: cut it at a line's end.
-    const cut = text.length > left ? text.slice(0, left) : text;
-    const kept = cut === text ? text : `${cut.slice(0, Math.max(cut.lastIndexOf("\n"), 0)).trim() || cut.trim()} …`;
+    // A passage is about 900 characters, but one long paragraph or code block is never split.
+    const kept = text.length > left ? `${cutText(text, left)} …` : text;
     parts.push(`From ${p.canonicalUrl}\n\n${kept}`);
     left -= kept.length;
     if (left < 200) break;

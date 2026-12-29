@@ -753,6 +753,10 @@ test("/ask with no model caps its answer and says curated when any passage it re
   const capped = await answerQuestion({ question: "How do webhook retries work?", passages: [page("/a", "generated", long), page("/b", "generated", "Webhook retries stop after a day.")] });
   assert.ok(capped.answer.length < 6500, String(capped.answer.length));
   assert.match(capped.answer, /seconds\. …/); // whole lines only
+  const paragraph = `# Webhooks\nWebhook retries stop after a day. ${"More about webhook retries here. ".repeat(400)}`;
+  const one = await answerQuestion({ question: "How do webhook retries work?", passages: [page("/a", "generated", paragraph)] });
+  assert.ok(one.answer.length < 6500 && one.answer.length > 5000, String(one.answer.length));
+  assert.match(one.answer, /Webhook retries stop after a day\./);
 
   // Four generated passages outrank the curated one, which is past the three citations.
   const passages = [
