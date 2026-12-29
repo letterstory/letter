@@ -95,6 +95,17 @@ export function createAgentSiteHandler(options: RuntimeHandlerOptions): (request
       );
     }
 
+    // Every crawler may read an Agent Site, and is told where its pages are listed. Not a read: crawlers ask before a visit.
+    if (pathname === "/robots.txt" && (request.method === "GET" || request.method === "HEAD")) {
+      return new Response(`User-agent: *\nAllow: /\n\nSitemap: https://${bundle.manifest.agentHost}/sitemap.xml\n`, {
+        headers: {
+          "content-type": "text/plain; charset=utf-8",
+          "x-letter-served": "1",
+          "cache-control": "public, max-age=300",
+        },
+      });
+    }
+
     // 1. Discovery artifacts
     if (pathname in DISCOVERY_CONTENT_TYPES) {
       const fileKey = pathname.replace(/^\//, "");
