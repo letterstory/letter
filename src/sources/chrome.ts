@@ -29,6 +29,13 @@ const CHROME_ROLES = new Set([
   "tooltip",
 ]);
 
+const DIALOG_ROLES = new Set(["dialog", "alertdialog"]);
+
+/** A dialog that holds a table is where the page keeps its full price list; a cookie dialog's table lists cookies. */
+function holdsContentTable(inner: string | undefined): boolean {
+  return inner !== undefined && /<table\b(?![^>]*\brole\s*=\s*["']?(?:grid|presentation))/i.test(inner) && !/\bcookies?\b/i.test(inner);
+}
+
 /** Class or id words of banners that sit over the page. */
 const CHROME_NAMES = /(?:^|[\s_"'{.-])(?:cookie|cookies|consent|gdpr|announcement|announcement-bar|skip-link|skip-to-content)(?=$|[\s_"'}.-])/i;
 
@@ -46,17 +53,19 @@ function attr(attrs: string, name: string): string | undefined {
 
 /**
  * True when an element is interface rather than content. A `<header>` is chrome unless it holds a heading
- * and no navigation (a hero's or a card's header); pass its inner markup to tell. A button that opens a
- * disclosure (`aria-expanded`) is an accordion's question, so it stays.
+ * and no navigation (a hero's or a card's header); pass its inner markup to tell. A dialog is chrome unless it
+ * holds a content table (a full price list). A button that opens a disclosure (`aria-expanded`) is an accordion's
+ * question, so it stays.
  */
 export function isChromeElement(tag: string, attrs: string, inner?: string): boolean {
   const lower = tag.toLowerCase();
   if (lower === "button" && /(?:^|\s)aria-expanded\s*=/i.test(attrs) && !/(?:^|\s)aria-haspopup\s*=/i.test(attrs)) return false;
-  if (CHROME_TAGS.has(lower)) return true;
-  if (lower === "header") return inner === undefined ? true : /<nav\b/i.test(inner) || !/<h[1-6]\b/i.test(inner);
   const role = attr(attrs, "role")?.trim().toLowerCase();
-  if (role && CHROME_ROLES.has(role)) return true;
-  if (attr(attrs, "aria-modal") === "true") return true;
+  const isDialog = lower === "dialog" || (role !== undefined && DIALOG_ROLES.has(role)) || attr(attrs, "aria-modal") === "true";
+  if (isDialog && !holdsContentTable(inner)) return true;
+  if (!isDialog && CHROME_TAGS.has(lower)) return true;
+  if (lower === "header") return inner === undefined ? true : /<nav\b/i.test(inner) || !/<h[1-6]\b/i.test(inner);
+  if (!isDialog && role && CHROME_ROLES.has(role)) return true;
   // Hidden from assistive tech: decorative, and not what the page says.
   if (/(?:^|\s)aria-hidden\s*=\s*(?:"true"|'true'|true\b|\{\s*true\s*\})/i.test(attrs)) return true;
   const names = `${attr(attrs, "class") ?? attr(attrs, "classname") ?? ""} ${attr(attrs, "id") ?? ""}`;
