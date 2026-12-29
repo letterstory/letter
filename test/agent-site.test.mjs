@@ -746,3 +746,22 @@ test("/ask with no model hands over the matching passages, with short quotes as 
   assert.equal(written.answer, "1M requests per month cost $39 USD.");
   assert.equal((await answerQuestion({ question: "Do you sell bicycles?", passages })).answer, "Not covered in published site sources.");
 });
+
+test("/ask with no model caps its answer and says curated when any passage it returns is", async () => {
+  const page = (route, owner, text) => ({ id: `${route}#p0`, route, title: "Webhooks", canonicalUrl: `https://acme.com${route}`, owner, text });
+  const long = Array.from({ length: 2000 }, (_, i) => `Webhook retries wait ${i} seconds.`).join("\n");
+  const capped = await answerQuestion({ question: "How do webhook retries work?", passages: [page("/a", "generated", long), page("/b", "generated", "Webhook retries stop after a day.")] });
+  assert.ok(capped.answer.length < 6500, String(capped.answer.length));
+  assert.match(capped.answer, /seconds\. …/); // whole lines only
+
+  // Four generated passages outrank the curated one, which is past the three citations.
+  const passages = [
+    ...["/a", "/b", "/c", "/d"].map((route, i) => page(route, "generated", `Webhook retries for region ${i} wait five seconds and then webhook retries repeat.`)),
+    { ...page("/e", "curated", "Webhook retries stop after a day."), title: "Limits" },
+    ...["/u", "/v", "/w", "/x", "/y", "/z"].map((route) => ({ ...page(route, "generated", "Acme was founded in 2020."), title: "About" })),
+  ];
+  const r = await answerQuestion({ question: "How do webhook retries work?", passages });
+  assert.equal(r.citations.some((c) => c.owner === "curated"), false);
+  assert.match(r.answer, /Webhook retries stop after a day/);
+  assert.equal(r.answerFrom, "curated");
+});

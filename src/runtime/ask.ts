@@ -319,13 +319,27 @@ function bestQuote(passage: PassageRecord, qTerms: string[], weights: Map<string
   return best ? { quote: best.slice(0, 280), score: bestScore } : null;
 }
 
+/** Room for five passages of the usual size. */
+const ANSWER_MAX_CHARS = 6000;
+
 /**
  * The answer when no model writes one: the passages themselves, each under its page's address. The reader is an agent,
  * so it picks the line. Picking it here gave the wrong one more often than not: over 25 real questions the lines held
  * the fact for 7, the passages for 19.
  */
-function passagesAnswer(found: PassageRecord[]): string {
-  return found.map((p) => `From ${p.canonicalUrl}\n\n${p.text.trim()}`).join("\n\n---\n\n");
+function passagesAnswer(found: PassageRecord[]): { answer: string; used: PassageRecord[] } {
+  const parts: string[] = [];
+  let left = ANSWER_MAX_CHARS;
+  for (const p of found) {
+    const text = p.text.trim();
+    // A passage is about 900 characters, but one long paragraph or code block is never split: cut it at a line's end.
+    const cut = text.length > left ? text.slice(0, left) : text;
+    const kept = cut === text ? text : `${cut.slice(0, Math.max(cut.lastIndexOf("\n"), 0)).trim() || cut.trim()} …`;
+    parts.push(`From ${p.canonicalUrl}\n\n${kept}`);
+    left -= kept.length;
+    if (left < 200) break;
+  }
+  return { answer: parts.join("\n\n---\n\n"), used: found.slice(0, parts.length) };
 }
 
 /**
@@ -401,19 +415,20 @@ export async function answerQuestion(options: {
     ...(p.evidenceHash ? { evidence_hash: p.evidenceHash } : {}),
   }));
 
-  let answer = passagesAnswer(found);
+  let { answer, used } = passagesAnswer(found);
   if (options.synthesizer) {
     try {
       const synthesized = await options.synthesizer(q, hits);
       if (synthesized && synthesized.trim().length > 0 && isSynthesizedAnswerGrounded(synthesized.trim(), hits)) {
         answer = synthesized.trim();
+        used = quoted.map((c) => c.p);
       }
     } catch {
       // Fall back to the passages on provider error.
     }
   }
 
-  const hasCurated = citations.some((c) => c.owner === "curated" || c.owner === "evidence");
+  const hasCurated = used.some((p) => p.owner === "curated" || p.owner === "evidence");
   return {
     outcome: "answered",
     answer,
