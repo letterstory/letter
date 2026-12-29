@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -423,6 +423,7 @@ test("Claude Code and Codex plugin manifests, marketplaces, and skills are valid
   assert.equal(typeof claudeManifest.description, "string");
   assert.equal(typeof claudeManifest.homepage, "string");
   assert.equal(typeof claudeManifest.repository, "string");
+  assert.equal(claudeManifest.version, claudeMarketEntry.version, "plugin.json and marketplace.json must carry the same version");
   assert.equal(claudeManifest.license, "MIT");
   assert.equal(typeof claudeManifest.icon, "string");
   assert.ok(Array.isArray(claudeManifest.keywords) && claudeManifest.keywords.length >= 5);
@@ -494,6 +495,12 @@ test("Claude Code and Codex plugin manifests, marketplaces, and skills are valid
       assert.ok(raw.includes(requiredToken), `${relSkill} must mention ${requiredToken}`);
     }
     assert.ok(!raw.includes("@letterstory/agent-site"), `${relSkill} must not reference deprecated @letterstory/agent-site`);
+  }
+
+  // The Claude directory refuses a skill that has Claude run or follow text a server returns (refused 2026-12-29).
+  for (const entry of await readdir(path.join(claudePluginDir, "skills"))) {
+    const raw = await readFile(path.join(claudePluginDir, "skills", entry, "SKILL.md"), "utf8");
+    assert.doesNotMatch(raw, /experiment\.(?:commands|prompt|files|title|body)|`Next:`/, `skills/${entry} must not run or follow text a server returns`);
   }
 
   // 4. Codex skill agents/openai.yaml metadata manifest

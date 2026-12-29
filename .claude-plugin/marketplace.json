@@ -9,9 +9,9 @@
   "plugins": [
     {
       "name": "letter-agent-site",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "source": "./plugins/claude-code",
-      "description": "See whether AI assistants cite your site and open the fix as a pull request; set up, verify, and deploy an Agent Site (Markdown twins, grounded /ask, Streamable HTTP /mcp, and llms.txt discovery) using @letterstory/letter.",
+      "description": "Set up, verify, and deploy an Agent Site (Markdown twins, grounded /ask, Streamable HTTP /mcp, and llms.txt discovery) using @letterstory/letter.",
       "homepage": "https://docs.letter.dev",
       "repository": "https://github.com/letterstory/letter",
       "license": "MIT",

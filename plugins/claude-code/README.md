@@ -26,15 +26,7 @@ claude plugin install letter-agent-site@letter
 
 ## Usage
 
-To see whether ChatGPT, Claude and Perplexity cite your site, and open the first fix as a pull request, run this in your website repository:
-
-```
-/letter-agent-site:start
-```
-
-It asks "What do you want first?" with Letter's four choices, then runs `npx @letterstory/letter init --focus <choice>`, logs in without blocking (`login --no-wait`, then `status --wait`) and opens the pull request with your own `gh`.
-
-To set up an Agent Site, run:
+In your website repository, run:
 
 ```
 /letter-agent-site:agent-site
