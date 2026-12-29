@@ -31,9 +31,19 @@ const CHROME_ROLES = new Set([
 
 const DIALOG_ROLES = new Set(["dialog", "alertdialog"]);
 
-/** A dialog that holds a table is where the page keeps its full price list; a cookie dialog's table lists cookies. */
+/**
+ * A dialog that holds a table is where the page keeps its full price list. Not a cookie dialog, whose words say so up to
+ * the end of its table (a link to the cookie policy under a price list says nothing), nor a calendar's grid.
+ */
 function holdsContentTable(inner: string | undefined): boolean {
-  return inner !== undefined && /<table\b(?![^>]*\brole\s*=\s*["']?(?:grid|presentation))/i.test(inner) && !/\bcookies?\b/i.test(inner);
+  if (inner === undefined || !/<table\b(?![^>]*\brole\s*=\s*["']?(?:grid|presentation))/i.test(inner)) return false;
+  const words = inner.slice(0, inner.toLowerCase().lastIndexOf("</table")).replace(/<[^>]+>/g, " ");
+  return !/\bcookies?\b/i.test(words);
+}
+
+/** The `hidden` attribute itself, not a class of that name; `hidden={false}` shows the element. */
+function isHiddenAttr(attrs: string): boolean {
+  return /(?:^|\s)hidden(?!\s*=\s*\{\s*false)(?=[\s=/]|$)/i.test(attrs.replace(/"[^"]*"|'[^']*'/g, '""'));
 }
 
 /** Class or id words of banners that sit over the page. */
@@ -62,7 +72,7 @@ export function isChromeElement(tag: string, attrs: string, inner?: string): boo
   if (lower === "button" && /(?:^|\s)aria-expanded\s*=/i.test(attrs) && !/(?:^|\s)aria-haspopup\s*=/i.test(attrs)) return false;
   const role = attr(attrs, "role")?.trim().toLowerCase();
   const isDialog = lower === "dialog" || (role !== undefined && DIALOG_ROLES.has(role)) || attr(attrs, "aria-modal") === "true";
-  if (isDialog && !holdsContentTable(inner)) return true;
+  if (isDialog && (isHiddenAttr(attrs) || !holdsContentTable(inner))) return true;
   if (!isDialog && CHROME_TAGS.has(lower)) return true;
   if (lower === "header") return inner === undefined ? true : /<nav\b/i.test(inner) || !/<h[1-6]\b/i.test(inner);
   if (!isDialog && role && CHROME_ROLES.has(role)) return true;

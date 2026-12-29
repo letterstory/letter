@@ -127,11 +127,21 @@ function stripNonContentElements(html: string): string {
     if (o.buttons) ranges.push(...o.buttons);
   };
   // A comparison table often puts a row's name in a button that opens a tooltip. When that button is all the naming
-  // cell says, it is the name ("Data retention | 30 days"), not an action; beside other text it is an action.
+  // cell says, it is the name ("Data retention | 30 days"), not an action; beside other text it is an action. Text
+  // already dropped (the tooltip's own, hidden) doesn't count: those ranges are the last ones, as they closed in the cell.
   const settleButtons = (cell: Open, end: number) => {
     const [only, ...more] = cell.buttons ?? [];
     if (!only) return;
-    const beside = `${html.slice(cell.openEnd, only[0])} ${html.slice(only[1], end)}`.replace(/<[^>]+>|&nbsp;|\s/gi, "");
+    const inside: Array<[number, number]> = [only];
+    for (let i = ranges.length - 1; i >= 0 && ranges[i][0] >= cell.openEnd; i--) inside.push(ranges[i]);
+    inside.sort((a, b) => a[0] - b[0]);
+    let beside = "";
+    let at = cell.openEnd;
+    for (const [a, b] of inside) {
+      if (a > at) beside += html.slice(at, a);
+      at = Math.max(at, b);
+    }
+    beside = (beside + html.slice(at, end)).replace(/<[^>]+>|&nbsp;|\s/gi, "");
     if (more.length > 0 || beside) ranges.push(only, ...more);
   };
   let m: RegExpExecArray | null;

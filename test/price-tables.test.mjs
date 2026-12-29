@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { isChromeElement } from "../dist/sources/chrome.js";
 import { crawlPublicSite } from "../dist/sources/crawl.js";
 
 async function read(body) {
@@ -42,4 +43,25 @@ test("a price list in a dialog is kept, and other dialogs are dropped", async ()
   assert.match(md, /Full price list/);
   assert.match(md, /1M \| \$39/);
   assert.doesNotMatch(md, /Close|work email|_ga|Mon|Old price/);
+});
+
+test("a hidden tooltip beside a row's name leaves the name", async () => {
+  const md = await read(`<table><tr><th><button>Retention</button><span role="tooltip" hidden>Help text</span></th><td>30 days</td></tr>
+    <tr><th><span aria-hidden="true">i</span><button>Seats</button></th><td>10</td></tr></table>`);
+  assert.match(md, /Retention \| 30 days/);
+  assert.match(md, /Seats \| 10/);
+  assert.doesNotMatch(md, /Help text/);
+});
+
+test("a cookie policy link under a price list doesn't hide the prices", async () => {
+  const md = await read(`<dialog><table><tr><th>1M</th><td>$39</td></tr></table><a href="/cookies">Cookie policy</a></dialog>`);
+  assert.match(md, /1M \| \$39/);
+});
+
+test("a hidden dialog stays dropped in repo mode, which judges elements by this rule alone", () => {
+  const table = "<table><tr><td>Old price</td><td>$99</td></tr></table>";
+  assert.equal(isChromeElement("dialog", " hidden", table), true);
+  assert.equal(isChromeElement("dialog", " hidden={true}", table), true);
+  assert.equal(isChromeElement("dialog", " hidden={false}", table), false);
+  assert.equal(isChromeElement("dialog", ' className="hidden md:block"', table), false);
 });
