@@ -109,12 +109,40 @@ function stripNonContentElements(html: string): string {
     openEnd: number;
     /** Dropped whole when it closes: hidden, or chrome (a <header> is decided from its inner markup). */
     candidate: boolean;
+    /** A row: how many cells it has opened. */
+    cells?: number;
+    /** A cell that names its row or column, and the buttons in it, decided when the cell closes. */
+    names?: boolean;
+    buttons?: Array<[number, number]>;
   }
   const stack: Open[] = [];
+  const enclosing = (...tags: string[]): Open | undefined => {
+    for (let i = stack.length - 1; i >= 0; i--) if (tags.includes(stack[i].tag)) return stack[i];
+    return undefined;
+  };
   const ranges: Array<[number, number]> = [];
   // An element that never closes drops only its opening tag: nothing after it is known to be inside it.
   const dropOpenTagOnly = (o: Open) => {
     if (o.candidate) ranges.push([o.start, o.openEnd]);
+    if (o.buttons) ranges.push(...o.buttons);
+  };
+  // A comparison table often puts a row's name in a button that opens a tooltip. When that button is all the naming
+  // cell says, it is the name ("Data retention | 30 days"), not an action; beside other text it is an action. Text
+  // already dropped (the tooltip's own, hidden) doesn't count: those ranges are the last ones, as they closed in the cell.
+  const settleButtons = (cell: Open, end: number) => {
+    const [only, ...more] = cell.buttons ?? [];
+    if (!only) return;
+    const inside: Array<[number, number]> = [only];
+    for (let i = ranges.length - 1; i >= 0 && ranges[i][0] >= cell.openEnd; i--) inside.push(ranges[i]);
+    inside.sort((a, b) => a[0] - b[0]);
+    let beside = "";
+    let at = cell.openEnd;
+    for (const [a, b] of inside) {
+      if (a > at) beside += html.slice(at, a);
+      at = Math.max(at, b);
+    }
+    beside = (beside + html.slice(at, end)).replace(/<[^>]+>|&nbsp;|\s/gi, "");
+    if (more.length > 0 || beside) ranges.push(only, ...more);
   };
   let m: RegExpExecArray | null;
   while ((m = tagRe.exec(html)) !== null) {
@@ -127,8 +155,16 @@ function stripNonContentElements(html: string): string {
       for (let j = stack.length - 1; j > i; j--) dropOpenTagOnly(stack[j]);
       const o = stack[i];
       stack.length = i;
+      settleButtons(o, m.index);
       if (!o.candidate) continue;
       const hidden = o.attrs !== "" && isHiddenTag(o.attrs);
+      if (tag === "button" && !hidden && isChromeElement(o.tag, o.attrs)) {
+        const cell = enclosing("td", "th");
+        if (cell?.names) {
+          (cell.buttons ??= []).push([o.start, m.index + m[0].length]);
+          continue;
+        }
+      }
       if (hidden || isChromeElement(o.tag, o.attrs, html.slice(o.openEnd, m.index))) ranges.push([o.start, m.index + m[0].length]);
       continue;
     }
@@ -138,7 +174,13 @@ function stripNonContentElements(html: string): string {
       if (hidden || (candidate && isChromeElement(tag, attrs))) ranges.push([m.index, m.index + m[0].length]);
       continue;
     }
-    stack.push({ tag, attrs, start: m.index, openEnd: m.index + m[0].length, candidate });
+    const open: Open = { tag, attrs, start: m.index, openEnd: m.index + m[0].length, candidate };
+    if (tag === "td" || tag === "th") {
+      const row = enclosing("tr");
+      const nth = row ? (row.cells = (row.cells ?? 0) + 1) : 0;
+      open.names = tag === "th" || nth === 1;
+    }
+    stack.push(open);
   }
   for (const o of stack) dropOpenTagOnly(o);
   if (ranges.length === 0) return html;
