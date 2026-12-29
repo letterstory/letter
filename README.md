@@ -164,6 +164,7 @@ Claim it to keep it, then point `letter.acme.com` at it with one CNAME.
 | `/pricing.md` | Every page as clean Markdown, without the nav, scripts and styling. |
 | `/llms.txt` | The index agents read first. |
 | `/agents.md` | How an agent should use this site. |
+| `/robots.txt` · `/sitemap.xml` | Lets every crawler in, and lists every page for it. |
 | `/openapi.json` | The API for `/ask`, plus your own API's read-only endpoints if you have an OpenAPI file. |
 | `/.well-known/mcp.json` · `/mcp/server-card` · `/.well-known/ai-catalog.json` · `/.well-known/poppy.json` | Where agents look to find your MCP server. |
 | WebMCP | The `ask` tool, registered for agents browsing the page. |

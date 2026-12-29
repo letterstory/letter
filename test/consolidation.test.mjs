@@ -178,6 +178,10 @@ test("compileAgentSite emits sitemap.xml and handler serves it as application/xm
     const res = await handler(new Request("https://letter.acme.com/sitemap.xml"));
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("content-type"), "application/xml; charset=utf-8");
+
+    const robots = await handler(new Request("https://letter.acme.com/robots.txt"));
+    assert.equal(robots.headers.get("content-type"), "text/plain; charset=utf-8");
+    assert.equal(await robots.text(), "User-agent: *\nAllow: /\n\nSitemap: https://letter.acme.com/sitemap.xml\n");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
