@@ -146,6 +146,9 @@ test("the setup prompt runs init and deploy, handles an unclaimed preview, then 
   assert.match(prompt, /^Set up the Agent Site for acme\.com using the @letterstory\/letter CLI/);
   assert.match(prompt, /npx @letterstory\/letter init --url https:\/\/www\.acme\.com\n/);
   assert.match(prompt, /npx @letterstory\/letter deploy\n/);
+  // One address: the one deploy prints on its `Deployed:` line, with the caller's example; no second domain beside it.
+  assert.match(prompt, /prints the Agent Site's address on its `Deployed:` line \(for example https:\/\/acme\.agents\.letter\.dev\)/);
+  assert.doesNotMatch(buildSetupPrompt({ ...options, agentUrl: "https://acme.lettersites.com" }), /agents\.letter\.dev/);
   assert.match(prompt, /preview that expires in 72 hours and prints a claim link\. Give the user the claim link/);
   assert.match(prompt, /Never link the preview address\./);
   assert.match(prompt, /4\. Commit the config and your edits on a new branch \(even if you stopped at the claim link\) and open a pull request\. Don't deploy anything else\./);

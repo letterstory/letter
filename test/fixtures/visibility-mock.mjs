@@ -150,6 +150,8 @@ export async function startVisibilityMock(options = {}) {
     if (req.method === "POST" && p === "/api/visibility/quick-check") {
       if (opts.quick === "limit") return fail(res, 429, "limit", "Free check used for acme.com today", { next: "letter login" });
       if (opts.quick === "unreachable") return fail(res, 422, "unreachable", "ChatGPT blocked by Cloudflare on acme.com", { next: "allow AI crawlers, then letter init --force" });
+      // What the app's site.ts and quick-check.ts send for a site it can't read: an `init --url` hint with no --focus.
+      if (opts.quick === "private_url") return fail(res, 422, "private_url", "acme.com isn't public", { next: "letter init --url https://your-site.com" });
       if (opts.quick === "needs_production_url") return fail(res, 422, "needs_production_url", "That's a preview address");
       if (opts.quick === "check_off") return fail(res, 503, "check_off", "Checks are paused");
       if (opts.quick === "old_client") return fail(res, 426, "old_client", "Too old");
