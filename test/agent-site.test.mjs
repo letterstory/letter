@@ -724,3 +724,48 @@ test("llms.txt is summed up by the homepage's own description, and /mcp serves e
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("/ask with no model hands over the matching passages, with short quotes as citations", async () => {
+  const page = (route, title, n, text) => ({ id: `${route}#p${n}`, route, title, canonicalUrl: `https://acme.com${route}`, owner: "generated", text });
+  const passages = [
+    page("/plans", "Plans", 0, "Requests / month | EUR / month | USD / month\n\n250K | €22 | $25\n\n1M | €34 | $39"),
+    page("/security", "Security", 0, "Data is encrypted at rest and in transit."),
+    page("/about", "About", 0, "Acme was founded by two engineers in 2020."),
+  ];
+  const question = "What do 1 million requests per month cost?";
+  const r = await answerQuestion({ question, passages });
+  assert.equal(r.outcome, "answered");
+  // The row and the header that says which column is which, under the page they come from.
+  assert.match(r.answer, /^From https:\/\/acme\.com\/plans\n\nRequests \/ month \| EUR \/ month \| USD \/ month/);
+  assert.match(r.answer, /1M \| €34 \| \$39/);
+  assert.doesNotMatch(r.answer, /encrypted|founded/);
+  for (const c of r.citations) assert.ok(c.quote.length <= 280 && !c.quote.includes("\n"));
+
+  // A model's own answer is used as written.
+  const written = await answerQuestion({ question, passages, synthesizer: async () => "1M requests per month cost $39 USD." });
+  assert.equal(written.answer, "1M requests per month cost $39 USD.");
+  assert.equal((await answerQuestion({ question: "Do you sell bicycles?", passages })).answer, "Not covered in published site sources.");
+});
+
+test("/ask with no model caps its answer and says curated when any passage it returns is", async () => {
+  const page = (route, owner, text) => ({ id: `${route}#p0`, route, title: "Webhooks", canonicalUrl: `https://acme.com${route}`, owner, text });
+  const long = Array.from({ length: 2000 }, (_, i) => `Webhook retries wait ${i} seconds.`).join("\n");
+  const capped = await answerQuestion({ question: "How do webhook retries work?", passages: [page("/a", "generated", long), page("/b", "generated", "Webhook retries stop after a day.")] });
+  assert.ok(capped.answer.length < 6500, String(capped.answer.length));
+  assert.match(capped.answer, /seconds\. …/); // whole lines only
+  const paragraph = `# Webhooks\nWebhook retries stop after a day. ${"More about webhook retries here. ".repeat(400)}`;
+  const one = await answerQuestion({ question: "How do webhook retries work?", passages: [page("/a", "generated", paragraph)] });
+  assert.ok(one.answer.length < 6500 && one.answer.length > 5000, String(one.answer.length));
+  assert.match(one.answer, /Webhook retries stop after a day\./);
+
+  // Four generated passages outrank the curated one, which is past the three citations.
+  const passages = [
+    ...["/a", "/b", "/c", "/d"].map((route, i) => page(route, "generated", `Webhook retries for region ${i} wait five seconds and then webhook retries repeat.`)),
+    { ...page("/e", "curated", "Webhook retries stop after a day."), title: "Limits" },
+    ...["/u", "/v", "/w", "/x", "/y", "/z"].map((route) => ({ ...page(route, "generated", "Acme was founded in 2020."), title: "About" })),
+  ];
+  const r = await answerQuestion({ question: "How do webhook retries work?", passages });
+  assert.equal(r.citations.some((c) => c.owner === "curated"), false);
+  assert.match(r.answer, /Webhook retries stop after a day/);
+  assert.equal(r.answerFrom, "curated");
+});

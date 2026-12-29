@@ -319,8 +319,38 @@ function bestQuote(passage: PassageRecord, qTerms: string[], weights: Map<string
   return best ? { quote: best.slice(0, 280), score: bestScore } : null;
 }
 
+/** The text's first `max` characters, back to a line's end, or to a word's when that would lose most of it. */
+function cutText(text: string, max: number): string {
+  const cut = text.slice(0, max);
+  const line = cut.lastIndexOf("\n");
+  const end = line > max / 2 ? line : cut.lastIndexOf(" ");
+  return (end > 0 ? cut.slice(0, end) : cut).trim();
+}
+
+/** Room for five passages of the usual size. */
+const ANSWER_MAX_CHARS = 6000;
+
 /**
- * Grounded Q&A engine: answers strictly from retrieved passages with exact quotes.
+ * The answer when no model writes one: the passages themselves, each under its page's address. The reader is an agent,
+ * so it picks the line. Picking it here gave the wrong one more often than not: over 25 real questions the lines held
+ * the fact for 7, the passages for 19.
+ */
+function passagesAnswer(found: PassageRecord[]): { answer: string; used: PassageRecord[] } {
+  const parts: string[] = [];
+  let left = ANSWER_MAX_CHARS;
+  for (const p of found) {
+    const text = p.text.trim();
+    // A passage is about 900 characters, but one long paragraph or code block is never split.
+    const kept = text.length > left ? `${cutText(text, left)} …` : text;
+    parts.push(`From ${p.canonicalUrl}\n\n${kept}`);
+    left -= kept.length;
+    if (left < 200) break;
+  }
+  return { answer: parts.join("\n\n---\n\n"), used: found.slice(0, parts.length) };
+}
+
+/**
+ * Grounded Q&A engine: answers with the retrieved passages, and cites each page with an exact short quote.
  * Optional BYOK synthesizer may compose prose, but every citation is verified against
  * the retrieved passage text.
  */
@@ -363,7 +393,8 @@ export async function answerQuestion(options: {
   const routeRank = new Map<string, number>();
   for (const c of candidates) if (!routeRank.has(c.p.route)) routeRank.set(c.p.route, routeRank.size);
   const position = (p: PassageRecord) => Number(p.id.match(/#p(\d+)$/)?.[1] ?? 0);
-  const quoted = candidates
+  const found = candidates.map((c) => c.p); // retrieval's own order: the best match leads the answer
+  const quoted = [...candidates]
     .sort(
       (a, b) =>
         routeRank.get(a.p.route)! - routeRank.get(b.p.route)! || b.score - a.score || position(a.p) - position(b.p),
@@ -391,19 +422,20 @@ export async function answerQuestion(options: {
     ...(p.evidenceHash ? { evidence_hash: p.evidenceHash } : {}),
   }));
 
-  let answer = citations.map((c) => `${c.quote} (${c.canonicalUrl})`).join("\n\n");
+  let { answer, used } = passagesAnswer(found);
   if (options.synthesizer) {
     try {
       const synthesized = await options.synthesizer(q, hits);
       if (synthesized && synthesized.trim().length > 0 && isSynthesizedAnswerGrounded(synthesized.trim(), hits)) {
         answer = synthesized.trim();
+        used = quoted.map((c) => c.p);
       }
     } catch {
-      // Fall back to grounded extractive quotes on provider error.
+      // Fall back to the passages on provider error.
     }
   }
 
-  const hasCurated = citations.some((c) => c.owner === "curated" || c.owner === "evidence");
+  const hasCurated = used.some((p) => p.owner === "curated" || p.owner === "evidence");
   return {
     outcome: "answered",
     answer,
