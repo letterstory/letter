@@ -446,7 +446,7 @@ test("in a terminal: one question to sign in, another right before the push; no 
       assert.match(out, /Code QKMV-7243/);
       assert.match(out, /Waiting for the browser · \d+:\d\d left/);
       assert.match(out, /Push letter\/exp-vs-rival and open the pull request\? \(Y\/n\) No/);
-      assert.match(out, /Next: git push -u origin letter\/exp-vs-rival, then gh pr create --fill/);
+      assert.match(out, /Next: git push -u origin letter\/exp-vs-rival, then gh pr create --head letter\/exp-vs-rival --fill/);
       assert.doesNotMatch(out, /PR #214/);
       assert.equal((await sh("git", ["branch", "--show-current"], s.dir)).stdout.trim(), "letter/exp-vs-rival");
       assert.match((await sh("git", ["log", "-1", "--format=%s"], s.dir)).stdout, /^Add \/compare\/rival/);
@@ -1099,5 +1099,109 @@ test("a production URL that isn't one is asked again with why; arrow keys aren't
   } finally {
     await mock.close();
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Review fixes: a git subfolder, suffixed branches, the person's staging, --app in hints, checks on a reused branch
+
+test("server hints keep the --app folder as well as the focus", () => {
+  assert.equal(withFocus("letter init --url https://your-site.com", "edit", "apps/docs"), "letter init --focus edit --url https://your-site.com --app apps/docs");
+  assert.equal(withFocus("letter init --focus found --url https://x.com", "edit", "apps/docs"), "letter init --focus found --url https://x.com --app apps/docs");
+  assert.equal(withFocus("letter init --url https://x.com --app apps/web", "edit", "apps/docs"), "letter init --focus edit --url https://x.com --app apps/web");
+  const payload = { error: { code: "private_url", message: "x", next: "letter init --url https://your-site.com" } };
+  assert.equal(errorFromResponse(422, payload, { focus: "edit", appDir: "apps/docs" }).next, "letter init --focus edit --url https://your-site.com --app apps/docs");
+  assert.equal(errorFromResponse(422, { error: { code: "unreachable", message: "x" } }, { focus: "edit", appDir: "apps/docs" }).next, "letter init --focus edit --url https://your-site.com --app apps/docs");
+});
+
+test("in a git subfolder, a failed commit restores the tracked layout it patched instead of deleting it", async () => {
+  const s = await setup();
+  const outer = await mkdtemp(path.join(os.tmpdir(), "letter-outer-"));
+  try {
+    // The site lives in web/ of a bigger repo; init runs from web/.
+    const web = path.join(outer, "web");
+    await sh("cp", ["-r", s.dir, web], outer);
+    await rm(path.join(web, ".git"), { recursive: true, force: true });
+    await sh("git", ["init", "-q"], outer);
+    await sh("git", ["add", "-A"], outer);
+    await sh("git", ["commit", "-qm", "init"], outer);
+    const layoutBefore = await readFile(path.join(web, "app", "layout.tsx"), "utf8");
+    s.dir = web;
+    const r = await signInAndStart(s, "visitors", { afterInit: () => writeFile(path.join(outer, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 }) });
+    assert.notEqual(r.code, 0);
+    assert.match(r.err, /Commit stopped/);
+    assert.equal(await readFile(path.join(web, "app", "layout.tsx"), "utf8"), layoutBefore, "the layout is back as it was, not deleted");
+    assert.equal((await sh("git", ["status", "--porcelain", "--", "app"], web)).stdout.trim(), "");
+    assert.equal((await sh("git", ["branch", "--list", "letter/*"], outer)).stdout.trim(), "");
+  } finally {
+    await s.done();
+    await rm(outer, { recursive: true, force: true });
+  }
+});
+
+test("a failed commit leaves what the person had staged of .gitignore staged", async () => {
+  const s = await setup();
+  try {
+    const gi = path.join(s.dir, ".gitignore");
+    const r = await signInAndStart(s, "found", {
+      afterInit: async () => {
+        await writeFile(gi, `${await readFile(gi, "utf8")}dist/\n`);
+        await sh("git", ["add", ".gitignore"], s.dir);
+        await writeFile(gi, `${await readFile(gi, "utf8")}tmp/\n`);
+        await writeFile(path.join(s.dir, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+      },
+    });
+    assert.notEqual(r.code, 0);
+    const staged = (await sh("git", ["show", ":.gitignore"], s.dir)).stdout;
+    assert.match(staged, /dist\//, "the staged line is still staged");
+    assert.doesNotMatch(staged, /tmp\//, "the unstaged line isn't staged by this run");
+    assert.match(await readFile(gi, "utf8"), /tmp\//);
+  } finally {
+    await s.done();
+  }
+});
+
+test("a suffixed branch from an earlier run is reused, never a -3", async () => {
+  const s = await setup();
+  try {
+    // Someone's own letter/exp-vs-rival, with another last commit: the first run makes -2.
+    const first = await signInAndStart(s, "found", { afterInit: () => sh("git", ["branch", "letter/exp-vs-rival"], s.dir) });
+    assert.equal(first.code, 0, first.err);
+    assert.match(first.out, /branch letter\/exp-vs-rival-2/);
+    const again = await run(["init"], s.dir, { mock: s.mock, configDir: s.configDir });
+    assert.equal(again.code, 0, again.out + again.err);
+    assert.match(again.out, /already on branch letter\/exp-vs-rival-2/);
+    assert.match(again.out, /Next: git push -u origin letter\/exp-vs-rival-2/);
+    assert.deepEqual((await sh("git", ["for-each-ref", "--format=%(refname:short)", "refs/heads/letter"], s.dir)).stdout.trim().split("\n").sort(), ["letter/exp-vs-rival", "letter/exp-vs-rival-2"]);
+  } finally {
+    await s.done();
+  }
+});
+
+test("a reused branch opens its pull request with the checks that failed when it was made", async () => {
+  const s = await setup();
+  try {
+    const pkg = { name: "acme-web", dependencies: { next: "15.1.0" }, scripts: { typecheck: "node -e \"process.exit(2)\"" } };
+    await writeFile(path.join(s.dir, "package.json"), JSON.stringify(pkg));
+    await writeFile(path.join(s.dir, "package-lock.json"), "{}\n");
+    await sh("git", ["add", "-A"], s.dir);
+    await sh("git", ["commit", "-qm", "checks"], s.dir);
+    // No remote or gh the first time: the branch is left with the failure said in its commit.
+    const first = await signInAndStart(s, "found");
+    assert.equal(first.code, 0, first.err);
+    assert.match(first.out, /typecheck failed on this branch/);
+    const gh = await fakeGitHub(s.dir);
+    try {
+      const pr = await run(["init"], s.dir, { mock: s.mock, configDir: s.configDir, gh: undefined, env: gh.env });
+      assert.equal(pr.code, 0, pr.err);
+      assert.match(pr.out, /already on branch letter\/exp-vs-rival/);
+      const args = JSON.parse(await readFile(gh.log, "utf8"));
+      const body = args[args.indexOf("--body") + 1];
+      assert.match(body, /\*\*Checks\.\*\* .*`npm run typecheck` failed/);
+    } finally {
+      await rm(gh.bin, { recursive: true, force: true });
+    }
+  } finally {
+    await s.done();
   }
 });
