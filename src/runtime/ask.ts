@@ -320,7 +320,16 @@ function bestQuote(passage: PassageRecord, qTerms: string[], weights: Map<string
 }
 
 /**
- * Grounded Q&A engine: answers strictly from retrieved passages with exact quotes.
+ * The answer when no model writes one: the passages themselves, each under its page's address. The reader is an agent,
+ * so it picks the line. Picking it here gave the wrong one more often than not: over 25 real questions the lines held
+ * the fact for 7, the passages for 19.
+ */
+function passagesAnswer(found: PassageRecord[]): string {
+  return found.map((p) => `From ${p.canonicalUrl}\n\n${p.text.trim()}`).join("\n\n---\n\n");
+}
+
+/**
+ * Grounded Q&A engine: answers with the retrieved passages, and cites each page with an exact short quote.
  * Optional BYOK synthesizer may compose prose, but every citation is verified against
  * the retrieved passage text.
  */
@@ -363,7 +372,8 @@ export async function answerQuestion(options: {
   const routeRank = new Map<string, number>();
   for (const c of candidates) if (!routeRank.has(c.p.route)) routeRank.set(c.p.route, routeRank.size);
   const position = (p: PassageRecord) => Number(p.id.match(/#p(\d+)$/)?.[1] ?? 0);
-  const quoted = candidates
+  const found = candidates.map((c) => c.p); // retrieval's own order: the best match leads the answer
+  const quoted = [...candidates]
     .sort(
       (a, b) =>
         routeRank.get(a.p.route)! - routeRank.get(b.p.route)! || b.score - a.score || position(a.p) - position(b.p),
@@ -391,7 +401,7 @@ export async function answerQuestion(options: {
     ...(p.evidenceHash ? { evidence_hash: p.evidenceHash } : {}),
   }));
 
-  let answer = citations.map((c) => `${c.quote} (${c.canonicalUrl})`).join("\n\n");
+  let answer = passagesAnswer(found);
   if (options.synthesizer) {
     try {
       const synthesized = await options.synthesizer(q, hits);
@@ -399,7 +409,7 @@ export async function answerQuestion(options: {
         answer = synthesized.trim();
       }
     } catch {
-      // Fall back to grounded extractive quotes on provider error.
+      // Fall back to the passages on provider error.
     }
   }
 

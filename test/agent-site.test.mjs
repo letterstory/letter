@@ -724,3 +724,25 @@ test("llms.txt is summed up by the homepage's own description, and /mcp serves e
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("/ask with no model hands over the matching passages, with short quotes as citations", async () => {
+  const page = (route, title, n, text) => ({ id: `${route}#p${n}`, route, title, canonicalUrl: `https://acme.com${route}`, owner: "generated", text });
+  const passages = [
+    page("/plans", "Plans", 0, "Requests / month | EUR / month | USD / month\n\n250K | €22 | $25\n\n1M | €34 | $39"),
+    page("/security", "Security", 0, "Data is encrypted at rest and in transit."),
+    page("/about", "About", 0, "Acme was founded by two engineers in 2020."),
+  ];
+  const question = "What do 1 million requests per month cost?";
+  const r = await answerQuestion({ question, passages });
+  assert.equal(r.outcome, "answered");
+  // The row and the header that says which column is which, under the page they come from.
+  assert.match(r.answer, /^From https:\/\/acme\.com\/plans\n\nRequests \/ month \| EUR \/ month \| USD \/ month/);
+  assert.match(r.answer, /1M \| €34 \| \$39/);
+  assert.doesNotMatch(r.answer, /encrypted|founded/);
+  for (const c of r.citations) assert.ok(c.quote.length <= 280 && !c.quote.includes("\n"));
+
+  // A model's own answer is used as written.
+  const written = await answerQuestion({ question, passages, synthesizer: async () => "1M requests per month cost $39 USD." });
+  assert.equal(written.answer, "1M requests per month cost $39 USD.");
+  assert.equal((await answerQuestion({ question: "Do you sell bicycles?", passages })).answer, "Not covered in published site sources.");
+});
