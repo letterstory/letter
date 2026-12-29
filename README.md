@@ -22,7 +22,7 @@ npx @letterstory/letter init
 
 ```
 𝓛 Letter 1.0.0
-  Sends page text. Layout files only for a pull request
+  Sends page text · For a pull request, also your file list, layouts and config
 ? What do you want first? Get found on Google and AI
 ✓ acme.com · Next.js 15 · 214 pages
   Free
@@ -65,7 +65,7 @@ Inside Claude Code, Codex or Cursor (or with no terminal), `init` never waits on
 {"needs":"focus","question":"What do you want first?","choices":[{"id":"found","label":"Get found on Google and AI","flag":"--focus found"}, ...]}
 ```
 
-The agent asks you, then runs `init --focus found`. To log in it runs `letter login --no-wait`, shows you the link and code, and runs `letter status --wait` once you've confirmed. With `--json`, stdout is one JSON object and the first fix's files are handed to the agent to apply. In CI (`CI=true`) the focus defaults to `found`.
+The agent asks you, then runs `init --focus found`. To log in it runs `letter login --no-wait`, shows you the link and code, and runs `letter status --wait --json` once you've confirmed. With `--json`, stdout is one JSON object and the first fix's files are handed to the agent to apply. In CI (`CI=true`) the focus defaults to `found`.
 
 | Exit code | Meaning |
 |---|---|

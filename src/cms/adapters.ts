@@ -322,7 +322,7 @@ export function buildSetupPrompt(options: LinkPromptOptions): string {
     "",
     "2. Build and deploy the Agent Site:",
     "   npx @letterstory/letter deploy",
-    `   This prints the Agent Site's address (under *.agents.letter.dev, for example ${agentOrigin}). If you are not signed in, it publishes a preview that expires in 72 hours and prints a claim link. Give the user the claim link; once they claim it, link the address their Letter workspace shows (or the one a signed-in deploy prints). Never link the preview address. If it prints no claim link, it deployed to the user's account: link the address it printed.`,
+    `   This prints the Agent Site's address on its \`Deployed:\` line (for example ${agentOrigin}). If you are not signed in, it publishes a preview that expires in 72 hours and prints a claim link. Give the user the claim link; once they claim it, link the address their Letter workspace shows (or the one a signed-in deploy prints). Never link the preview address. If it prints no claim link, it deployed to the user's account: link the address it printed.`,
     "",
     `3. Link the Agent Site from this repository, using the address from step 2 (the examples below use ${agentOrigin}):`,
     ...steps.map((step) => `   - ${step.replaceAll("\n   ", "\n     ")}`),

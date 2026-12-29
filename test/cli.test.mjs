@@ -103,7 +103,7 @@ test("CLI deploy posts agentSiteBundleSchema payload and formats snake_case prev
     assert.match(output, /Deployed: https:\/\/acme-preview\.letteraq\.com/);
     assert.match(
       output,
-      new RegExp(`claim permanently at: http://127\\.0\\.0\\.1:${port}/agent-sites/claim\\?slug=acme-preview&token=tok_abc123`),
+      new RegExp(`Claim it permanently at: http://127\\.0\\.0\\.1:${port}/agent-sites/claim\\?slug=acme-preview&token=tok_abc123`),
     );
   } finally {
     console.log = origLog;
@@ -637,7 +637,7 @@ test("init refuses without --url and ignores .letter/ in an existing .gitignore"
     await writeFile(path.join(dir, ".gitignore"), "node_modules", "utf8");
     // No URL given and none to infer: nothing is written, so no built page or answer ever says example.com.
     assert.equal(await runCli(["init", "--name", "Acme"], dir), 1);
-    assert.match(errors.join("\n"), /No site URL found\. Pass your production URL: letter init --url https:\/\/yoursite\.com/);
+    assert.match(errors.join("\n"), /No site URL found\. Pass your production URL: letter init --url https:\/\/your-site\.com/);
     // A bare init is the onboarding door: with nobody to answer, it asks for the focus (exit 2) and writes nothing.
     const logs = [];
     const log = console.log;

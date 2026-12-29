@@ -8,6 +8,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { runCli } from "../lib/cli.mjs";
 import { PassThrough } from "node:stream";
+import { errorFromResponse, initUrlHint, withFocus } from "../lib/api.mjs";
 import { CONTENTS_MAX_BYTES, gapCounts, isLegacyInit, isPreviewUrl, layoutFilesToSend, ownCommand, productionUrlCandidates, wantsDeviceFlow } from "../lib/onboard.mjs";
 import { agentName, colorLevel, createTerm, unicodeSafe } from "../lib/term.mjs";
 import { FILE_NAME, parseFile, serializeFile } from "../lib/visibility-file.mjs";
@@ -135,7 +136,7 @@ test("CI defaults to found with one line, reads the repo, prints plain lines, an
     // No terminal: no colour, no cursor movement, lines only ever added.
     assert.doesNotMatch(r.out + r.err, ANSI);
     // Trust lines, once each.
-    for (const line of ["Sends page text. Layout files only for a pull request", "Counts anonymous runs. LETTER_TELEMETRY=0 stops it."]) {
+    for (const line of ["Sends page text · For a pull request, also your file list, layouts and config", "Counts anonymous runs. LETTER_TELEMETRY=0 stops it."]) {
       assert.equal(r.out.split(line).length - 1, 1, line);
     }
     assert.equal(r.out.split("\n  Free\n").length - 1, 1, "Free");
@@ -244,7 +245,7 @@ test("exit codes: limit 3, unreachable 4, offline 5, old client 1, needs URL 2, 
   try {
     const r = await run(["init", "--focus", "found"], needsUrl.dir, { mock: needsUrl.mock, configDir: needsUrl.configDir });
     assert.equal(r.code, 2);
-    assert.deepEqual(JSON.parse(r.out.trim().split("\n").at(-1)), { needs: "url", question: "Production URL?", choices: [], hint: "letter init --url https://yoursite.com", ifNone: "https://app.letterstory.com/start" });
+    assert.deepEqual(JSON.parse(r.out.trim().split("\n").at(-1)), { needs: "url", question: "Production URL?", choices: [], hint: "letter init --focus found --url https://your-site.com", ifNone: "https://app.letterstory.com/start" });
   } finally {
     await needsUrl.done();
   }
@@ -408,7 +409,10 @@ function promptedTty(answers) {
   const queue = [...answers];
   stdout.write = (s) => {
     write(s);
-    if (queue.length && stdout.text().includes(queue[0][0])) setTimeout(() => stdin.write(queue.shift()[1]), 5);
+    if (queue.length && stdout.text().includes(queue[0][0])) {
+      const [, key] = queue.shift();
+      setTimeout(() => stdin.write(key), 5);
+    }
     return true;
   };
   return { stdin, stdout };
@@ -442,7 +446,7 @@ test("in a terminal: one question to sign in, another right before the push; no 
       assert.match(out, /Code QKMV-7243/);
       assert.match(out, /Waiting for the browser · \d+:\d\d left/);
       assert.match(out, /Push letter\/exp-vs-rival and open the pull request\? \(Y\/n\) No/);
-      assert.match(out, /Next: git push -u origin letter\/exp-vs-rival, then gh pr create --fill/);
+      assert.match(out, /Next: git push -u origin letter\/exp-vs-rival, then gh pr create --head letter\/exp-vs-rival --fill/);
       assert.doesNotMatch(out, /PR #214/);
       assert.equal((await sh("git", ["branch", "--show-current"], s.dir)).stdout.trim(), "letter/exp-vs-rival");
       assert.match((await sh("git", ["log", "-1", "--format=%s"], s.dir)).stdout, /^Add \/compare\/rival/);
@@ -627,7 +631,11 @@ test("device flow is chosen by environment; agents are recognised", () => {
   assert.equal(wantsDeviceFlow({}, "darwin", true), false);
   assert.equal(wantsDeviceFlow({}, "win32", true), false);
   assert.equal(agentName({ CLAUDECODE: "1" }), "claude-code");
-  assert.equal(agentName({ CODEX_HOME: "/x" }), "codex");
+  assert.equal(agentName({ CODEX_SANDBOX: "seatbelt" }), "codex");
+  assert.equal(agentName({ CODEX_SANDBOX_NETWORK_DISABLED: "1" }), "codex");
+  // CODEX_HOME is a setting people export in their own shell profile: not an agent on its own.
+  assert.equal(agentName({ CODEX_HOME: "/x" }), null);
+  assert.equal(agentName({ CODEX_HOME: "/x", CODEX_API_KEY: "k" }), null);
   assert.equal(agentName({ CURSOR_AGENT: "1" }), "cursor");
   assert.equal(agentName({ CURSOR_TRACE_ID: "abc" }), null, "Cursor's own terminal, for people");
   assert.equal(agentName({}), null);
@@ -877,6 +885,322 @@ test("the Agent Site experiment is our own commands: listed with no terminal and
     assert.equal(tty.code, 0, tty.err);
     assert.deepEqual(ran, ["build", "deploy", "install"]);
     assert.match(tty.out, /Run them now\? \(Y\/n\) Yes/);
+  } finally {
+    await s.done();
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// The audit fixes: hints that keep --focus, the experiment's commit and branch, the folder git works in, agents
+
+test("every `init --url` hint carries --focus, so following it never runs 0.9's Agent Site init", async () => {
+  assert.equal(initUrlHint("visitors"), "letter init --focus visitors --url https://your-site.com");
+  assert.equal(initUrlHint(null), "letter init --focus found --url https://your-site.com");
+  assert.equal(initUrlHint("edit", "apps/web"), "letter init --focus edit --url https://your-site.com --app apps/web");
+  // An older server's hint gets the focus in play; anything else is left alone.
+  assert.equal(withFocus("letter init --url https://your-site.com", "edit"), "letter init --focus edit --url https://your-site.com");
+  assert.equal(withFocus("npx @letterstory/letter init --url https://x.com", "agents"), "npx @letterstory/letter init --focus agents --url https://x.com");
+  assert.equal(withFocus("letter init --focus found --url https://x.com", "edit"), "letter init --focus found --url https://x.com");
+  assert.equal(withFocus("allow AI crawlers, then letter init --force", "edit"), "allow AI crawlers, then letter init --force");
+  assert.equal(withFocus("letter login", "edit"), "letter login");
+  for (const [code, payload] of [
+    [422, { error: { code: "private_url", message: "x", next: "letter init --url https://your-site.com" } }],
+    [422, { error: { code: "unreachable", message: "x" } }],
+    [422, { error: { code: "needs_production_url", message: "x" } }],
+  ]) {
+    const next = errorFromResponse(code, payload, { focus: "visitors" }).next;
+    assert.equal(next, "letter init --focus visitors --url https://your-site.com");
+    assert.ok(isLegacyInit([], { focus: "visitors", url: "https://your-site.com" }) === false);
+  }
+
+  const s = await setup({ quick: "private_url" });
+  try {
+    const r = await run(["init", "--focus", "visitors"], s.dir, { mock: s.mock, configDir: s.configDir });
+    assert.equal(r.code, 4, r.err);
+    assert.match(r.err, /Next: letter init --focus visitors --url https:\/\/your-site\.com$/m);
+    const j = await run(["init", "--focus", "visitors", "--json"], s.dir, { mock: s.mock, configDir: s.configDir });
+    assert.equal(JSON.parse(j.out.trim().split("\n").at(-1)).error.next, "letter init --focus visitors --url https://your-site.com");
+  } finally {
+    await s.done();
+  }
+
+  // A repo with no production URL: the needs:"url" hint keeps the focus that was passed.
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-nourl-"));
+  const configDir = path.join(dir, "home", ".letter");
+  const mock = await startVisibilityMock();
+  try {
+    await writeFile(path.join(dir, "package.json"), JSON.stringify({ name: "x", dependencies: { next: "15.1.0" } }));
+    await mkdir(path.join(dir, "app"));
+    await writeFile(path.join(dir, "app", "page.tsx"), "export default function P() { return <main>Hi</main>; }\n");
+    const r = await run(["init", "--focus", "edit"], dir, { mock, configDir });
+    assert.equal(r.code, 2, r.err);
+    assert.equal(JSON.parse(r.out.trim().split("\n").at(-1)).hint, "letter init --focus edit --url https://your-site.com");
+  } finally {
+    await mock.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the experiment's commit holds only its own files: what the person had staged stays staged", async () => {
+  const s = await setup();
+  try {
+    const r = await signInAndStart(s, "found", {
+      afterInit: async () => {
+        await writeFile(path.join(s.dir, "notes.txt"), "mine\n");
+        await sh("git", ["add", "notes.txt"], s.dir);
+      },
+    });
+    assert.equal(r.code, 0, r.err);
+    const committed = (await sh("git", ["show", "--name-only", "--format=", "HEAD"], s.dir)).stdout.trim().split("\n");
+    assert.ok(committed.includes("app/compare/rival/page.tsx"), committed.join(","));
+    assert.ok(!committed.includes("notes.txt"), "the staged file isn't in the experiment's commit");
+    assert.match((await sh("git", ["status", "--porcelain"], s.dir)).stdout, /^A {2}notes\.txt$/m);
+  } finally {
+    await s.done();
+  }
+});
+
+test("rerunning after a branch that couldn't be pushed reuses it and says what's left; never a -2 branch", async () => {
+  const s = await setup();
+  try {
+    const first = await signInAndStart(s, "found");
+    assert.equal(first.code, 0, first.err);
+    assert.match(first.out, /Next: git push -u origin letter\/exp-vs-rival \(after adding a remote\)/);
+    const head = (await sh("git", ["rev-parse", "letter/exp-vs-rival"], s.dir)).stdout.trim();
+
+    // On the branch, then back on the default branch (where the file isn't committed yet): both reuse it.
+    for (const back of [null, "-"]) {
+      if (back) await sh("git", ["checkout", "-q", back], s.dir);
+      const again = await run(["init", "--focus", "found"], s.dir, { mock: s.mock, configDir: s.configDir });
+      assert.equal(again.code, 0, again.out + again.err);
+      assert.match(again.out, /Add \/compare\/rival · already on branch letter\/exp-vs-rival/);
+      assert.match(again.out, /Next: git push -u origin letter\/exp-vs-rival \(after adding a remote\), then open a pull request/);
+      assert.doesNotMatch(again.out + again.err, /exp-vs-rival-2|Commit stopped/);
+      assert.equal((await sh("git", ["branch", "--list", "letter/*"], s.dir)).stdout.trim().split("\n").length, 1);
+      assert.equal((await sh("git", ["rev-parse", "letter/exp-vs-rival"], s.dir)).stdout.trim(), head, "no new commit");
+    }
+
+    // With a remote and gh: the same branch is pushed and its pull request opened.
+    const gh = await fakeGitHub(s.dir);
+    try {
+      const pr = await run(["init"], s.dir, { mock: s.mock, configDir: s.configDir, gh: undefined, env: gh.env });
+      assert.equal(pr.code, 0, pr.err);
+      assert.match(pr.out, /PR #214 {2}Add \/compare\/rival/);
+      assert.ok(JSON.parse(await readFile(gh.log, "utf8")).includes("letter/exp-vs-rival"));
+      assert.equal(s.mock.experiments.get("exp_vs-rival").state, "pr_open");
+    } finally {
+      await rm(gh.bin, { recursive: true, force: true });
+    }
+  } finally {
+    await s.done();
+  }
+});
+
+test("a commit that fails leaves the person where they were: no new branch, no stray files", async () => {
+  const s = await setup();
+  try {
+    const before = (await sh("git", ["branch", "--show-current"], s.dir)).stdout.trim();
+    const hook = path.join(s.dir, ".git", "hooks", "pre-commit");
+    const r = await signInAndStart(s, "found", { afterInit: () => writeFile(hook, "#!/bin/sh\necho 'lint-staged failed' >&2\nexit 1\n", { mode: 0o755 }) });
+    assert.notEqual(r.code, 0);
+    assert.match(r.err, /Commit stopped: lint-staged failed/);
+    assert.match(r.err, /Next: fix it, then letter init/);
+    assert.equal((await sh("git", ["branch", "--show-current"], s.dir)).stdout.trim(), before);
+    assert.equal((await sh("git", ["branch", "--list", "letter/*"], s.dir)).stdout.trim(), "");
+    await assert.rejects(stat(path.join(s.dir, "app", "compare", "rival", "page.tsx")));
+    assert.ok(await stat(path.join(s.dir, FILE_NAME)), "the file is kept");
+  } finally {
+    await s.done();
+  }
+});
+
+test("a login finished from another folder writes the experiment into the repo the file is in", async () => {
+  const s = await setup();
+  const other = await nextRepo();
+  try {
+    assert.equal((await run(["init", "--focus", "found"], s.dir, { mock: s.mock, configDir: s.configDir })).code, 0);
+    assert.equal((await run(["login", "--no-wait"], s.dir, { mock: s.mock, configDir: s.configDir })).code, 0);
+    const r = await run(["status", "--wait"], other, { mock: s.mock, configDir: s.configDir });
+    assert.equal(r.code, 0, r.err);
+    assert.equal((await sh("git", ["branch", "--show-current"], s.dir)).stdout.trim(), "letter/exp-vs-rival");
+    assert.match((await sh("git", ["log", "-1", "--format=%s"], s.dir)).stdout, /^Add \/compare\/rival/);
+    assert.ok(await stat(path.join(s.dir, "app", "compare", "rival", "page.tsx")));
+    assert.equal((await sh("git", ["branch", "--list", "letter/*"], other)).stdout.trim(), "", "the other repo is untouched");
+    await assert.rejects(stat(path.join(other, "app", "compare", "rival", "page.tsx")));
+    assert.equal((await sh("git", ["status", "--porcelain"], other)).stdout.trim(), "");
+  } finally {
+    await s.done();
+    await rm(other, { recursive: true, force: true });
+  }
+});
+
+/** In-process run on a fake terminal that answers its prompts (see promptedTty). */
+async function ttyRun(argv, cwd, { mock, configDir, answers, env = {} }) {
+  const { stdin, stdout } = promptedTty(answers);
+  const code = await runCli(argv, cwd, {
+    env: { PATH: process.env.PATH, HOME: path.dirname(configDir), ...GIT_ENV, LETTER_API_URL: mock.base, NO_COLOR: "1", ...env },
+    tty: true,
+    stdin,
+    stdout,
+    stderr: stdout,
+    configDir,
+    pollMs: 5,
+    pollIntervalMs: 5,
+    sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5))),
+    openBrowser: false,
+    gh: false,
+  });
+  return { code, out: stdout.text() };
+}
+
+test("a person's terminal with CODEX_HOME set still gets the menu, not JSON", async () => {
+  const s = await setup();
+  try {
+    const r = await ttyRun(["init"], s.dir, { mock: s.mock, configDir: s.configDir, env: { CODEX_HOME: "/home/dana/.codex" }, answers: [["What do you want first?", "\u0003"]] });
+    assert.equal(r.code, 130, r.out);
+    assert.match(r.out, /What do you want first\?/);
+    assert.doesNotMatch(r.out, /"needs"/);
+  } finally {
+    await s.done();
+  }
+});
+
+test("Ctrl-C at the sign-in question says what was kept, on its own line", async () => {
+  const s = await setup();
+  try {
+    const r = await ttyRun(["init", "--focus", "found"], s.dir, { mock: s.mock, configDir: s.configDir, answers: [["Sign in to check all 12 questions?", "\u0003"]] });
+    assert.equal(r.code, 130, r.out);
+    assert.match(r.out, /\(Y\/n\) \n(\x1b\[\?25h)?Stopped\. Kept letter\.visibility\.json\n/);
+    assert.doesNotMatch(r.out, /Nothing written/);
+    assert.ok(await stat(path.join(s.dir, FILE_NAME)));
+  } finally {
+    await s.done();
+  }
+});
+
+test("a production URL that isn't one is asked again with why; arrow keys aren't typed", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "letter-askurl-"));
+  const configDir = path.join(dir, "home", ".letter");
+  const mock = await startVisibilityMock();
+  try {
+    const r = await ttyRun(["init", "--focus", "found"], dir, {
+      mock,
+      configDir,
+      answers: [
+        ["Production URL?", "acme\r"],
+        ["isn't a web address", "\u001b[A\u001b[B\r"],
+      ],
+    });
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /acme isn't a web address, like acme\.com/);
+    assert.equal(r.out.split("Production URL?").length - 1, 2, "asked twice");
+    assert.doesNotMatch(r.out, /\[A|\[B/);
+    assert.match(r.out, /No website yet/);
+  } finally {
+    await mock.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Review fixes: a git subfolder, suffixed branches, the person's staging, --app in hints, checks on a reused branch
+
+test("server hints keep the --app folder as well as the focus", () => {
+  assert.equal(withFocus("letter init --url https://your-site.com", "edit", "apps/docs"), "letter init --focus edit --url https://your-site.com --app apps/docs");
+  assert.equal(withFocus("letter init --focus found --url https://x.com", "edit", "apps/docs"), "letter init --focus found --url https://x.com --app apps/docs");
+  assert.equal(withFocus("letter init --url https://x.com --app apps/web", "edit", "apps/docs"), "letter init --focus edit --url https://x.com --app apps/web");
+  const payload = { error: { code: "private_url", message: "x", next: "letter init --url https://your-site.com" } };
+  assert.equal(errorFromResponse(422, payload, { focus: "edit", appDir: "apps/docs" }).next, "letter init --focus edit --url https://your-site.com --app apps/docs");
+  assert.equal(errorFromResponse(422, { error: { code: "unreachable", message: "x" } }, { focus: "edit", appDir: "apps/docs" }).next, "letter init --focus edit --url https://your-site.com --app apps/docs");
+});
+
+test("in a git subfolder, a failed commit restores the tracked layout it patched instead of deleting it", async () => {
+  const s = await setup();
+  const outer = await mkdtemp(path.join(os.tmpdir(), "letter-outer-"));
+  try {
+    // The site lives in web/ of a bigger repo; init runs from web/.
+    const web = path.join(outer, "web");
+    await sh("cp", ["-r", s.dir, web], outer);
+    await rm(path.join(web, ".git"), { recursive: true, force: true });
+    await sh("git", ["init", "-q"], outer);
+    await sh("git", ["add", "-A"], outer);
+    await sh("git", ["commit", "-qm", "init"], outer);
+    const layoutBefore = await readFile(path.join(web, "app", "layout.tsx"), "utf8");
+    s.dir = web;
+    const r = await signInAndStart(s, "visitors", { afterInit: () => writeFile(path.join(outer, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 }) });
+    assert.notEqual(r.code, 0);
+    assert.match(r.err, /Commit stopped/);
+    assert.equal(await readFile(path.join(web, "app", "layout.tsx"), "utf8"), layoutBefore, "the layout is back as it was, not deleted");
+    assert.equal((await sh("git", ["status", "--porcelain", "--", "app"], web)).stdout.trim(), "");
+    assert.equal((await sh("git", ["branch", "--list", "letter/*"], outer)).stdout.trim(), "");
+  } finally {
+    await s.done();
+    await rm(outer, { recursive: true, force: true });
+  }
+});
+
+test("a failed commit leaves what the person had staged of .gitignore staged", async () => {
+  const s = await setup();
+  try {
+    const gi = path.join(s.dir, ".gitignore");
+    const r = await signInAndStart(s, "found", {
+      afterInit: async () => {
+        await writeFile(gi, `${await readFile(gi, "utf8")}dist/\n`);
+        await sh("git", ["add", ".gitignore"], s.dir);
+        await writeFile(gi, `${await readFile(gi, "utf8")}tmp/\n`);
+        await writeFile(path.join(s.dir, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+      },
+    });
+    assert.notEqual(r.code, 0);
+    const staged = (await sh("git", ["show", ":.gitignore"], s.dir)).stdout;
+    assert.match(staged, /dist\//, "the staged line is still staged");
+    assert.doesNotMatch(staged, /tmp\//, "the unstaged line isn't staged by this run");
+    assert.match(await readFile(gi, "utf8"), /tmp\//);
+  } finally {
+    await s.done();
+  }
+});
+
+test("a suffixed branch from an earlier run is reused, never a -3", async () => {
+  const s = await setup();
+  try {
+    // Someone's own letter/exp-vs-rival, with another last commit: the first run makes -2.
+    const first = await signInAndStart(s, "found", { afterInit: () => sh("git", ["branch", "letter/exp-vs-rival"], s.dir) });
+    assert.equal(first.code, 0, first.err);
+    assert.match(first.out, /branch letter\/exp-vs-rival-2/);
+    const again = await run(["init"], s.dir, { mock: s.mock, configDir: s.configDir });
+    assert.equal(again.code, 0, again.out + again.err);
+    assert.match(again.out, /already on branch letter\/exp-vs-rival-2/);
+    assert.match(again.out, /Next: git push -u origin letter\/exp-vs-rival-2/);
+    assert.deepEqual((await sh("git", ["for-each-ref", "--format=%(refname:short)", "refs/heads/letter"], s.dir)).stdout.trim().split("\n").sort(), ["letter/exp-vs-rival", "letter/exp-vs-rival-2"]);
+  } finally {
+    await s.done();
+  }
+});
+
+test("a reused branch opens its pull request with the checks that failed when it was made", async () => {
+  const s = await setup();
+  try {
+    const pkg = { name: "acme-web", dependencies: { next: "15.1.0" }, scripts: { typecheck: "node -e \"process.exit(2)\"" } };
+    await writeFile(path.join(s.dir, "package.json"), JSON.stringify(pkg));
+    await writeFile(path.join(s.dir, "package-lock.json"), "{}\n");
+    await sh("git", ["add", "-A"], s.dir);
+    await sh("git", ["commit", "-qm", "checks"], s.dir);
+    // No remote or gh the first time: the branch is left with the failure said in its commit.
+    const first = await signInAndStart(s, "found");
+    assert.equal(first.code, 0, first.err);
+    assert.match(first.out, /typecheck failed on this branch/);
+    const gh = await fakeGitHub(s.dir);
+    try {
+      const pr = await run(["init"], s.dir, { mock: s.mock, configDir: s.configDir, gh: undefined, env: gh.env });
+      assert.equal(pr.code, 0, pr.err);
+      assert.match(pr.out, /already on branch letter\/exp-vs-rival/);
+      const args = JSON.parse(await readFile(gh.log, "utf8"));
+      const body = args[args.indexOf("--body") + 1];
+      assert.match(body, /\*\*Checks\.\*\* .*`npm run typecheck` failed/);
+    } finally {
+      await rm(gh.bin, { recursive: true, force: true });
+    }
   } finally {
     await s.done();
   }
