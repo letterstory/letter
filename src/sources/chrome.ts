@@ -32,12 +32,12 @@ const CHROME_ROLES = new Set([
 const DIALOG_ROLES = new Set(["dialog", "alertdialog"]);
 
 /**
- * A dialog that holds a table is where the page keeps its full price list. Not a cookie dialog, whose words say so up to
- * the end of its table (a link to the cookie policy under a price list says nothing), nor a calendar's grid.
+ * A dialog that holds a table is where the page keeps its full price list. Not a cookie dialog, whose own words say so
+ * (a link to the cookie policy under a price list says nothing), nor a calendar's grid.
  */
 function holdsContentTable(inner: string | undefined): boolean {
   if (inner === undefined || !/<table\b(?![^>]*\brole\s*=\s*["']?(?:grid|presentation))/i.test(inner)) return false;
-  const words = inner.slice(0, inner.toLowerCase().lastIndexOf("</table")).replace(/<[^>]+>/g, " ");
+  const words = inner.replace(/<a\b[^>]*>[\s\S]*?<\/a\s*>/gi, " ").replace(/<[^>]+>/g, " ");
   return !/\bcookies?\b/i.test(words);
 }
 

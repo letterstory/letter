@@ -58,6 +58,11 @@ test("a cookie policy link under a price list doesn't hide the prices", async ()
   assert.match(md, /1M \| \$39/);
 });
 
+test("a dialog that says it is about cookies under its table is dropped", async () => {
+  const md = await read(`<p>Plans start at $25.</p><div role="dialog"><table><tr><td>_ga</td><td>2 years</td></tr></table><p>We use cookies. <a href="/privacy">Read more</a></p></div>`);
+  assert.doesNotMatch(md, /_ga|We use cookies/);
+});
+
 test("a hidden dialog stays dropped in repo mode, which judges elements by this rule alone", () => {
   const table = "<table><tr><td>Old price</td><td>$99</td></tr></table>";
   assert.equal(isChromeElement("dialog", " hidden", table), true);
