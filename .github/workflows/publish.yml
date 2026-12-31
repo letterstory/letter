@@ -69,6 +69,28 @@ jobs:
           last_head="$(npm view "$canonical@$pub_new" gitHead 2>/dev/null || true)"
           echo "canonical=$canonical floor=$floor published=$published ($canonical=$pub_new, @letterstory/letter=$pub_old) last_head=${last_head:-none}"
 
+          publish_pkg() {
+            local pkg="$1"
+            local ver="$2"
+            local cur
+            cur="$(npm view "$pkg" version 2>/dev/null || echo none)"
+            if [ "$cur" = "$ver" ]; then
+              echo "$pkg@$ver is already on npm — skipping."
+              return 0
+            fi
+            PKG="$pkg" VER="$ver" node -e '
+              const fs = require("node:fs");
+              const p = JSON.parse(fs.readFileSync("package.json", "utf8"));
+              p.name = process.env.PKG;
+              p.version = process.env.VER;
+              fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");
+            '
+            npm publish --access public
+            echo "Published $pkg@$ver"
+          }
+
+          trap 'git checkout -- package.json' EXIT
+
           pathspecs=(package.json package-lock.json tsconfig.json README.md bin lib src)
           # No recorded commit, or one this checkout lacks: publish rather than let npm fall behind.
           if [ -n "$last_head" ] && git cat-file -e "$last_head^{commit}" 2>/dev/null; then
@@ -78,6 +100,11 @@ jobs:
               exit 0
             fi
             if git diff --quiet "$last_head" HEAD -- "${pathspecs[@]}"; then
+              if [ "$pub_old" != "$pub_new" ]; then
+                echo "Retrying missing @letterstory/letter@$pub_new publish."
+                publish_pkg "@letterstory/letter" "$pub_new"
+                exit 0
+              fi
               echo "Nothing shipped changed since $canonical@$pub_new ($last_head)."
               exit 0
             fi
@@ -95,19 +122,5 @@ jobs:
             process.stdout.write((cmp(floor, bumped) > 0 ? floor : bumped).join("."));
           ')"
 
-          publish_pkg() {
-            local pkg="$1"
-            PKG="$pkg" VER="$next" node -e '
-              const fs = require("node:fs");
-              const p = JSON.parse(fs.readFileSync("package.json", "utf8"));
-              p.name = process.env.PKG;
-              p.version = process.env.VER;
-              fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");
-            '
-            npm publish --access public
-            echo "Published $pkg@$next"
-          }
-
-          trap 'git checkout -- package.json' EXIT
-          publish_pkg "$canonical"
-          publish_pkg "@letterstory/letter"
+          publish_pkg "$canonical" "$next"
+          publish_pkg "@letterstory/letter" "$next"
