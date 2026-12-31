@@ -1,5 +1,5 @@
 {
-  "name": "@letterstory/letter",
+  "name": "@letter-dev/letter",
   "version": "1.0.0",
   "description": "Open-source Agent Site CLI, compiler, grounded /ask + /mcp runtime, and edge adapters.",
   "type": "module",
@@ -75,9 +75,9 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/letterstory/letter.git"
+    "url": "https://github.com/thelettercompany/letter.git"
   },
-  "homepage": "https://github.com/letterstory/letter",
+  "homepage": "https://github.com/thelettercompany/letter",
   "publishConfig": {
     "access": "public"
   },
