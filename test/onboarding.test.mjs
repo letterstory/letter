@@ -223,7 +223,7 @@ test("exit codes: limit 3, unreachable 4, offline 5, old client 1, needs URL 2, 
   const cases = [
     ["limit", 3, /Free check used for acme\.com today · run qc_|Free check used for acme\.com today · run lr_/, /Next: letter login/],
     ["unreachable", 4, /ChatGPT blocked by Cloudflare/, /Next: allow AI crawlers/],
-    ["old_client", 1, /Update: npx @letterstory\/letter@latest/, /Next: /],
+    ["old_client", 1, /Update: npx @letter-dev\/letter@latest/, /Next: /],
   ];
   for (const [quick, exit, line, next] of cases) {
     const s = await setup({ quick });

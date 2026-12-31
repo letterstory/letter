@@ -1,14 +1,14 @@
 name: Publish Package
 
-# Publishes @letterstory/letter via npm Trusted Publishing (OIDC) whenever a
-# shipped file changes on main. PRs don't bump the version: the workflow
-# publishes the higher of npm's latest + one patch and package.json's version,
-# so a minor or major release is still a hand edit and two PRs never race for
-# the same number. The chosen version goes into the tarball only, never
-# committed back, so package.json's version is a floor.
-# One-time setup on npmjs.com:
+# Publishes @letter-dev/letter (and compatibility alias @letterstory/letter) via
+# npm Trusted Publishing (OIDC) whenever a shipped file changes on main. PRs don't
+# bump the version: the workflow publishes the higher of npm's latest + one patch
+# and package.json's version, so a minor or major release is still a hand edit and
+# two PRs never race for the same number. The chosen version goes into the tarball
+# only, never committed back, so package.json's version is a floor.
+# One-time setup on npmjs.com (on both @letter-dev/letter and @letterstory/letter):
 #   Package -> Settings -> Trusted Publisher -> GitHub Actions:
-#     Organization: letterstory
+#     Organization: thelettercompany
 #     Repository:   letter
 #     Workflow:     publish.yml
 
@@ -54,25 +54,58 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
-      - name: Publish @letterstory/letter if shipped files changed
+      - name: Publish @letter-dev/letter (and @letterstory/letter alias) if shipped files changed
         run: |
           set -euo pipefail
-          name="$(node -p "require('./package.json').name")"
+          canonical="$(node -p "require('./package.json').name")"
           floor="$(node -p "require('./package.json').version")"
-          published="$(npm view "$name" version 2>/dev/null || echo 0.0.0)"
-          last_head="$(npm view "$name@$published" gitHead 2>/dev/null || true)"
-          echo "name=$name floor=$floor published=$published last_head=${last_head:-none}"
+          pub_new="$(npm view "$canonical" version 2>/dev/null || echo 0.0.0)"
+          pub_old="$(npm view "@letterstory/letter" version 2>/dev/null || echo 0.0.0)"
+          published="$(PUB_NEW="$pub_new" PUB_OLD="$pub_old" node -e '
+            const p = (v) => v.split(".").map((n) => parseInt(n, 10));
+            const cmp = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+            process.stdout.write(cmp(p(process.env.PUB_NEW), p(process.env.PUB_OLD)) >= 0 ? process.env.PUB_NEW : process.env.PUB_OLD);
+          ')"
+          last_head="$(npm view "$canonical@$pub_new" gitHead 2>/dev/null || true)"
+          echo "canonical=$canonical floor=$floor published=$published ($canonical=$pub_new, @letterstory/letter=$pub_old) last_head=${last_head:-none}"
+
+          publish_pkg() {
+            local pkg="$1"
+            local ver="$2"
+            local cur
+            cur="$(npm view "$pkg" version 2>/dev/null || echo none)"
+            if [ "$cur" = "$ver" ]; then
+              echo "$pkg@$ver is already on npm — skipping."
+              return 0
+            fi
+            PKG="$pkg" VER="$ver" node -e '
+              const fs = require("node:fs");
+              const p = JSON.parse(fs.readFileSync("package.json", "utf8"));
+              p.name = process.env.PKG;
+              p.version = process.env.VER;
+              fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");
+            '
+            npm publish --access public
+            echo "Published $pkg@$ver"
+          }
+
+          trap 'git checkout -- package.json' EXIT
 
           pathspecs=(package.json package-lock.json tsconfig.json README.md bin lib src)
           # No recorded commit, or one this checkout lacks: publish rather than let npm fall behind.
           if [ -n "$last_head" ] && git cat-file -e "$last_head^{commit}" 2>/dev/null; then
             # A rerun of an older commit must not republish older code as a newer version.
             if ! git merge-base --is-ancestor "$last_head" HEAD; then
-              echo "HEAD does not contain $name@$published ($last_head); nothing to publish."
+              echo "HEAD does not contain $canonical@$pub_new ($last_head); nothing to publish."
               exit 0
             fi
             if git diff --quiet "$last_head" HEAD -- "${pathspecs[@]}"; then
-              echo "Nothing shipped changed since $name@$published ($last_head)."
+              if [ "$pub_old" != "$pub_new" ]; then
+                echo "Retrying missing @letterstory/letter@$pub_new publish."
+                publish_pkg "@letterstory/letter" "$pub_new"
+                exit 0
+              fi
+              echo "Nothing shipped changed since $canonical@$pub_new ($last_head)."
               exit 0
             fi
             git diff --name-only "$last_head" HEAD -- "${pathspecs[@]}" | sed 's/^/  /'
@@ -88,6 +121,6 @@ jobs:
             const floor = p(process.env.FLOOR);
             process.stdout.write((cmp(floor, bumped) > 0 ? floor : bumped).join("."));
           ')"
-          npm version --no-git-tag-version --allow-same-version "$next" >/dev/null
-          npm publish --access public
-          echo "Published $name@$next"
+
+          publish_pkg "$canonical" "$next"
+          publish_pkg "@letterstory/letter" "$next"

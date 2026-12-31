@@ -28,8 +28,8 @@ test("CLI init -> build -> check -> test -> connect end to end", async () => {
     const serverJs = await readFile(path.join(dir, ".letter", "docker", "server.mjs"), "utf8");
     assert.match(dockerfile, /ENV PORT=4321/);
     assert.match(dockerfile, /\/healthz/);
-    assert.match(serverJs, /@letterstory\/letter\/node/);
-    assert.match(dockerfile, /npm install --omit=dev @letterstory\/letter/);
+    assert.match(serverJs, /@letter-dev\/letter\/node/);
+    assert.match(dockerfile, /npm install --omit=dev @letter-dev\/letter/);
     assert.equal(await runCli(["test", "Is Letter hosting free?"], dir), 0);
     assert.equal(await runCli(["connect", "letter.acme.com"], dir), 0);
   } finally {
@@ -1292,7 +1292,7 @@ test("deploy --target node writes a server once, never over the person's file, a
     logs.length = 0;
     assert.equal(await runCli(["deploy", "--target", "node"], dir), 0);
     assert.ok(logs.includes("Bundle ready at .letter/dist. Wrote letter-server.mjs to serve it."), logs.join("\n"));
-    assert.match(logs.at(-1), /^Start it: (npm install @letterstory\/letter && )?node letter-server\.mjs/);
+    assert.match(logs.at(-1), /^Start it: (npm install @letter-dev\/letter && )?node letter-server\.mjs/);
 
     const port = await new Promise((resolve) => {
       const probe = http.createServer().listen(0, "127.0.0.1", () => {
