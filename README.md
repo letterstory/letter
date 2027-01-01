@@ -325,7 +325,7 @@ This repository is **`@letter-dev/letter`**, the open-source Agent Site package.
 | Package / CLI | MCP endpoint | What it does | Docs |
 |---|---|---|---|
 | **`@letter-dev/letter`** (`letter`, this repo) | `https://letter.<yourdomain>/mcp` (public, per-site) | Open-source Agent Site compiler, CLI, runtime, and edge adapters. | [docs.letter.dev](https://docs.letter.dev) |
-| **`@letter-dev/letterpress`** (`letterpress`) | `https://app.letter.dev/api/letterpress/mcp` (authenticated) | Letterpress terminal agent that plans site changes, builds in a cloud sandbox, and opens PRs. | [Letterpress docs](https://app.letter.dev/docs/letterpress) |
+| **`@letterstory/letterpress`** (`letterpress`) | `https://app.letter.dev/api/letterpress/mcp` (authenticated) | Letterpress terminal agent that plans site changes, builds in a cloud sandbox, and opens PRs. | [Letterpress docs](https://app.letter.dev/docs/letterpress) |
 | **`@letterstory/cli`** (`letterstory`, `phantom`) | `https://app.letter.dev/api/mcp` (authenticated) | Authenticated platform CLI and MCP for managing your Letterstory account, sites, Visitors, Evidence, and Phantom blogs. | [Platform docs](https://app.letter.dev/docs) |
 
 ## Development
