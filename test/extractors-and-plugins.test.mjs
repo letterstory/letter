@@ -98,7 +98,7 @@ export const metadata = {
 
 # Getting Started
 
-Run \`npx @letterstory/letter init\` in your repo.
+Run \`npx @letter-dev/letter init\` in your repo.
 `,
       "utf8",
     );
@@ -480,14 +480,14 @@ test("Claude Code and Codex plugin manifests, marketplaces, and skills are valid
     assert.equal(typeof fm.description, "string", `${relSkill} frontmatter must define description`);
 
     for (const requiredToken of [
-      "npx @letterstory/letter init",
-      "npx @letterstory/letter build",
-      "npx @letterstory/letter test",
-      "npx @letterstory/letter check",
-      "npx @letterstory/letter deploy",
+      "npx @letter-dev/letter init",
+      "npx @letter-dev/letter build",
+      "npx @letter-dev/letter test",
+      "npx @letter-dev/letter check",
+      "npx @letter-dev/letter deploy",
       "agents.letter.dev",
       "createNextAgentSiteProxy",
-      "@letterstory/letter/next",
+      "@letter-dev/letter/next",
       "/api",
       "/auth",
       "/dashboard",

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-`@letterstory/letter` is two things. `letter init` is the onboarding door: it checks whether AI assistants cite a site, writes `letter.visibility.json` and opens the first fix as a pull request (the contract with the app is in `lib/api.mjs` and `test/fixtures/visibility-mock.mjs`). And it builds an **Agent Site** from a repo or a public URL: every page as Markdown, a grounded `/ask`, a Streamable HTTP `/mcp` server and the discovery files agents read (`llms.txt`, `agents.md`, `openapi.json`, `.well-known/*`). Docs: <https://docs.letter.dev>. Product: <https://letter.dev>.
+`@letter-dev/letter` is two things. `letter init` is the onboarding door: it checks whether AI assistants cite a site, writes `letter.visibility.json` and opens the first fix as a pull request (the contract with the app is in `lib/api.mjs` and `test/fixtures/visibility-mock.mjs`). And it builds an **Agent Site** from a repo or a public URL: every page as Markdown, a grounded `/ask`, a Streamable HTTP `/mcp` server and the discovery files agents read (`llms.txt`, `agents.md`, `openapi.json`, `.well-known/*`). Docs: <https://docs.letter.dev>. Product: <https://letter.dev>.
 
 ## Install and run checks
 
@@ -58,5 +58,5 @@ node bin/letter.mjs test "How much does it cost?"
 
 If you are here to set Letter up on a different site rather than change this repo, install a plugin instead of reading the source:
 
-- Claude Code: `/plugin install letter-agent-site --marketplace letterstory/letter`
-- Codex: `codex plugin marketplace add letterstory/letter`, then `codex plugin add letter-agent-site@letter`
+- Claude Code: `/plugin install letter-agent-site --marketplace thelettercompany/letter`
+- Codex: `codex plugin marketplace add thelettercompany/letter`, then `codex plugin add letter-agent-site@letter`

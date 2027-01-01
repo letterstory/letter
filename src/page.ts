@@ -363,7 +363,7 @@ ${claimable ? `<div class="claim" id="claim" role="region" aria-label="Claim thi
   ${answers}
 </main>
 
-<footer><div class="wrap"><span>The Agent Site for ${escapeHtml(host)}.</span><a href="https://github.com/letterstory/letter">Built with Letter</a><a href="https://letter.dev/agentsite">Make one for your site</a><a href="${VIEW_LINKS.bot.href}" rel="alternate">${VIEW_LINKS.bot.text}</a></div></footer>
+<footer><div class="wrap"><span>The Agent Site for ${escapeHtml(host)}.</span><a href="https://github.com/thelettercompany/letter">Built with Letter</a><a href="https://letter.dev/agentsite">Make one for your site</a><a href="${VIEW_LINKS.bot.href}" rel="alternate">${VIEW_LINKS.bot.text}</a></div></footer>
 
 <dialog id="dlg" aria-labelledby="dT"><div class="dh"><h3 id="dT"></h3><a id="dU" href="#">Open page</a><button class="btn" id="dX" type="button">Close</button></div><div class="db"><pre id="dB"></pre></div></dialog>
 
@@ -540,7 +540,7 @@ fromPath();
   const token = p.get("claim") || "", exp = Number(p.get("exp") || 0);
   if (!/^[A-Za-z0-9_-]{16,200}$/.test(token)) return;
   // The claim page is Letter's app; another origin is allowed only when this page itself runs locally.
-  let app = "https://app.letterstory.com";
+  let app = "https://app.letter.dev";
   const local = /^(localhost|127\.0\.0\.1)$/;
   try { const a = new URL(p.get("app") || app); if (local.test(location.hostname) && local.test(a.hostname)) app = a.origin; } catch (e) {}
   const q = new URLSearchParams({ slug: location.hostname.split(".")[0], token: token, domain: D.host });

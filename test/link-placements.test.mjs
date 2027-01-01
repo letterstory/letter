@@ -143,9 +143,9 @@ test("Shopify's footer step gives the address and its redirect step gives the ta
 test("the setup prompt runs init and deploy, handles an unclaimed preview, then links with the link prompt's own steps", () => {
   const options = { siteUrl: "https://www.acme.com/pricing", agentUrl: "https://acme.agents.letter.dev/" };
   const prompt = buildSetupPrompt(options);
-  assert.match(prompt, /^Set up the Agent Site for acme\.com using the @letterstory\/letter CLI/);
-  assert.match(prompt, /npx @letterstory\/letter init --url https:\/\/www\.acme\.com\n/);
-  assert.match(prompt, /npx @letterstory\/letter deploy\n/);
+  assert.match(prompt, /^Set up the Agent Site for acme\.com using the @letter-dev\/letter CLI/);
+  assert.match(prompt, /npx @letter-dev\/letter init --url https:\/\/www\.acme\.com\n/);
+  assert.match(prompt, /npx @letter-dev\/letter deploy\n/);
   // One address: the one deploy prints on its `Deployed:` line, with the caller's example; no second domain beside it.
   assert.match(prompt, /prints the Agent Site's address on its `Deployed:` line \(for example https:\/\/acme\.agents\.letter\.dev\)/);
   assert.doesNotMatch(buildSetupPrompt({ ...options, agentUrl: "https://acme.lettersites.com" }), /agents\.letter\.dev/);

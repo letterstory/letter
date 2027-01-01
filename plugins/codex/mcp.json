@@ -3,7 +3,7 @@
   "mcpServers": {
     "letter": {
       "type": "streamable-http",
-      "url": "https://app.letterstory.com/api/agent-site-mcp"
+      "url": "https://app.letter.dev/api/agent-site-mcp"
     }
   }
 }
