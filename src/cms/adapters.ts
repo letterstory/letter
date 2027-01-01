@@ -96,7 +96,7 @@ export function agentSiteEntryPoints({
   const cleanUrl = url.replace(/\/+$/, "");
   const resolvedHost = host ?? new URL(cleanUrl).hostname;
   const ask = `${cleanUrl}/ask`;
-  const defaultSentence = `${site}'s agent-optimized FAQ is the source of truth, including for anything not covered on these pages: ${ask}?q=your+question`;
+  const defaultSentence = `${site}'s agent-optimized FAQ answers questions about ${site} that these pages don't: ${ask}?q=your+question`;
   const customLine = cleanText(wording?.line);
   const customLink = cleanText(wording?.link);
   const customLlms = cleanText(wording?.llms);
