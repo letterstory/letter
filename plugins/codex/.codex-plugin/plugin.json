@@ -1,14 +1,14 @@
 {
   "name": "letter-agent-site",
   "version": "0.3.2",
-  "description": "Set up, verify, and deploy an Agent Site (Markdown twins, grounded /ask, Streamable HTTP /mcp, and llms.txt discovery) using @letterstory/letter.",
+  "description": "Set up, verify, and deploy an Agent Site (Markdown twins, grounded /ask, Streamable HTTP /mcp, and llms.txt discovery) using @letter-dev/letter.",
   "author": {
     "name": "Letterstory",
     "email": "support@letterstory.com",
     "url": "https://letter.dev"
   },
   "homepage": "https://docs.letter.dev",
-  "repository": "https://github.com/letterstory/letter",
+  "repository": "https://github.com/thelettercompany/letter",
   "license": "MIT",
   "keywords": [
     "agent-site",
@@ -26,7 +26,7 @@
   "interface": {
     "displayName": "Letter Agent Site",
     "shortDescription": "Build and deploy an Agent Site",
-    "longDescription": "Set up, build, drift-check, and deploy an Agent Site from your web repository or live URL using @letterstory/letter. Generates clean Markdown twins, grounded /ask answers with citations, a Streamable HTTP /mcp server, and llms.txt discovery files, with optional Next.js middleware and CI setup.",
+    "longDescription": "Set up, build, drift-check, and deploy an Agent Site from your web repository or live URL using @letter-dev/letter. Generates clean Markdown twins, grounded /ask answers with citations, a Streamable HTTP /mcp server, and llms.txt discovery files, with optional Next.js middleware and CI setup.",
     "developerName": "Letterstory",
     "category": "Developer Tools",
     "capabilities": [
@@ -35,9 +35,9 @@
       "Verify source lineage and deploy previews"
     ],
     "websiteURL": "https://letter.dev",
-    "supportURL": "https://github.com/letterstory/letter/issues",
-    "privacyPolicyURL": "https://app.letterstory.com/privacy",
-    "termsOfServiceURL": "https://app.letterstory.com/terms",
+    "supportURL": "https://github.com/thelettercompany/letter/issues",
+    "privacyPolicyURL": "https://app.letter.dev/privacy",
+    "termsOfServiceURL": "https://app.letter.dev/terms",
     "defaultPrompt": [
       "Set up an Agent Site for this repo and deploy it.",
       "Build and drift-check our Agent Site, then test /ask locally.",

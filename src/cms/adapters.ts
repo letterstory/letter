@@ -145,7 +145,7 @@ function quoteShellArg(value: string): string {
 }
 
 function formatWordPressEmitCommand(placements?: LinkPlacementConfig, wording?: LinkWordingConfig): string {
-  const args = ["npx @letterstory/letter install --builder wordpress --emit"];
+  const args = ["npx @letter-dev/letter install --builder wordpress --emit"];
   if (placements?.line === false) args.push("--no-line");
   if (placements?.link === false) args.push("--no-link");
   if (placements?.llms === false) args.push("--no-llms");
@@ -315,13 +315,13 @@ export function buildSetupPrompt(options: LinkPromptOptions): string {
   const siteUrl = !given ? "https://<your site>" : given.includes("://") ? new URL(given).origin : `https://${given}`;
   const { bare, agentOrigin, steps, verify } = linkSection({ ...options, siteUrl: given ? siteUrl : "this website" });
   return [
-    `Set up the Agent Site for ${bare} using the @letterstory/letter CLI (no GitHub integration required):`,
+    `Set up the Agent Site for ${bare} using the @letter-dev/letter CLI (no GitHub integration required):`,
     "",
-    `1. In the repository for ${bare}, initialize @letterstory/letter:`,
-    `   npx @letterstory/letter init --url ${siteUrl}`,
+    `1. In the repository for ${bare}, initialize @letter-dev/letter:`,
+    `   npx @letter-dev/letter init --url ${siteUrl}`,
     "",
     "2. Build and deploy the Agent Site:",
-    "   npx @letterstory/letter deploy",
+    "   npx @letter-dev/letter deploy",
     `   This prints the Agent Site's address on its \`Deployed:\` line (for example ${agentOrigin}). If you are not signed in, it publishes a preview that expires in 72 hours and prints a claim link. Give the user the claim link; once they claim it, link the address their Letter workspace shows (or the one a signed-in deploy prints). Never link the preview address. If it prints no claim link, it deployed to the user's account: link the address it printed.`,
     "",
     `3. Link the Agent Site from this repository, using the address from step 2 (the examples below use ${agentOrigin}):`,
@@ -409,7 +409,7 @@ export function getCmsInstallGuide(options: {
             }
           : {}),
         proxyNote:
-          "Optional first-party proxy: put Cloudflare Orange-to-Orange (O2O) in front of Webflow and deploy @letterstory/letter/worker on your domain route.",
+          "Optional first-party proxy: put Cloudflare Orange-to-Orange (O2O) in front of Webflow and deploy @letter-dev/letter/worker on your domain route.",
       };
 
     case "framer":
@@ -446,7 +446,7 @@ export function getCmsInstallGuide(options: {
             }
           : {}),
         proxyNote:
-          "Optional first-party /llms.txt & /mcp on your root domain: configure Framer's Cloudflare reverse proxy and attach @letterstory/letter/worker.",
+          "Optional first-party /llms.txt & /mcp on your root domain: configure Framer's Cloudflare reverse proxy and attach @letter-dev/letter/worker.",
       };
 
     case "wordpress": {

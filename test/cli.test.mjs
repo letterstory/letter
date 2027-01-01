@@ -57,7 +57,7 @@ test("CLI deploy posts agentSiteBundleSchema payload and formats snake_case prev
             preview: true,
             slug: "acme-preview",
             claim_token: "tok_abc123",
-            claim_url: "https://app.letterstory.com/api/agent-sites/claim",
+            claim_url: "https://app.letter.dev/api/agent-sites/claim",
             expires_at: "2026-12-17T00:00:00Z",
           }),
         );
@@ -205,7 +205,7 @@ test("CLI login --key saves credentials with 0600 permissions without logging se
   console.log = (...args) => logs.push(args.join(" "));
   try {
     const code = await runCli(
-      ["login", "--key", "ls_test_secret_12345", "--url", "https://app.letterstory.com"],
+      ["login", "--key", "ls_test_secret_12345", "--url", "https://app.letter.dev"],
       configDir,
       { configDir },
     );
@@ -213,7 +213,7 @@ test("CLI login --key saves credentials with 0600 permissions without logging se
     const configPath = path.join(configDir, "config.json");
     const saved = JSON.parse(await readFile(configPath, "utf8"));
     assert.equal(saved.apiKey, "ls_test_secret_12345");
-    assert.equal(saved.apiUrl, "https://app.letterstory.com");
+    assert.equal(saved.apiUrl, "https://app.letter.dev");
     const mode = (await stat(configPath)).mode & 0o777;
     assert.equal(mode, 0o600);
     assert.doesNotMatch(logs.join("\n"), /ls_test_secret_12345/);
@@ -1279,7 +1279,7 @@ test("init for a crawl writes no contentDirs; a client-rendered page is warned a
 });
 
 test("deploy --target node writes a server once, never over the person's file, and it serves /, /llms.txt and /mcp", async () => {
-  // Inside the package, so the server's `@letterstory/letter/node` import resolves to this build.
+  // Inside the package, so the server's `@letter-dev/letter/node` import resolves to this build.
   const dir = await mkdtemp(path.join(path.dirname(new URL(import.meta.url).pathname), ".tmp-node-"));
   const logs = [];
   const origLog = console.log;

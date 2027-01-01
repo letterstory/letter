@@ -390,7 +390,7 @@ test("compile writes brand.json and themes index.html, with brand: from the conf
 test("letter deploy links the preview with its claim token and expiry in the hash", () => {
   const link = previewClaimLink(
     { url: "https://preview-ab12cd.letteraq.com", claim_token: "lsc_abcdefghijklmnopqrstuvwx", expires_at: "2026-12-17T19:00:00.000Z" },
-    "https://app.letterstory.com",
+    "https://app.letter.dev",
   );
   assert.equal(link, `https://preview-ab12cd.letteraq.com/#claim=lsc_abcdefghijklmnopqrstuvwx&exp=${Date.parse("2026-12-17T19:00:00.000Z") / 1000}`);
   assert.match(previewClaimLink({ url: "https://p.letteraq.com", claim_token: "lsc_abcdefghijklmnopqrstuvwx" }, "http://localhost:3000"), /&app=http%3A%2F%2Flocalhost%3A3000$/);

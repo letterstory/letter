@@ -1,6 +1,6 @@
 # Letter Agent Site (Claude Code Plugin)
 
-Set up, verify, and deploy an Agent Site for any web repository or live URL using [`@letterstory/letter`](https://github.com/letterstory/letter).
+Set up, verify, and deploy an Agent Site for any web repository or live URL using [`@letter-dev/letter`](https://github.com/thelettercompany/letter).
 
 ## What it builds
 
@@ -14,13 +14,13 @@ Set up, verify, and deploy an Agent Site for any web repository or live URL usin
 In Claude Code (v2.1.275+):
 
 ```
-/plugin install letter-agent-site --marketplace letterstory/letter
+/plugin install letter-agent-site --marketplace thelettercompany/letter
 ```
 
 Or from your shell:
 
 ```bash
-claude plugin marketplace add letterstory/letter
+claude plugin marketplace add thelettercompany/letter
 claude plugin install letter-agent-site@letter
 ```
 
@@ -52,17 +52,17 @@ Only public pages are sent; `noindex` pages and private routes (`/api`, `/auth`,
 
 ## Credentials
 
-- **Your Letter key** (`letter login`, or `LETTER_API_KEY` in CI) is sent only to Letter's API at `app.letterstory.com`.
+- **Your Letter key** (`letter login`, or `LETTER_API_KEY` in CI) is sent only to Letter's API at `app.letter.dev`.
 - **An Evidence key**, only if you set `evidence.apiKeyEnv` in `letter.config.mjs`: sent only to your Evidence URL (`evidence.letter.dev` by default), over HTTPS.
-- **A model key** (OpenAI, Anthropic, OpenRouter or Typesafe), only if you run `letter keys set`: Letter receives it at `app.letterstory.com` and keeps it for your org so your Agent Site answers on it. It is read from the prompt, stdin, `--key`, or with `--from-env` from Letter's own variable (`LETTER_OPENAI_API_KEY`, `LETTER_ANTHROPIC_API_KEY`, `LETTER_OPENROUTER_API_KEY`, `LETTER_TYPESAFE_API_KEY`). The plugin never reads `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or any other tool's key.
+- **A model key** (OpenAI, Anthropic, OpenRouter or Typesafe), only if you run `letter keys set`: Letter receives it at `app.letter.dev` and keeps it for your org so your Agent Site answers on it. It is read from the prompt, stdin, `--key`, or with `--from-env` from Letter's own variable (`LETTER_OPENAI_API_KEY`, `LETTER_ANTHROPIC_API_KEY`, `LETTER_OPENROUTER_API_KEY`, `LETTER_TYPESAFE_API_KEY`). The plugin never reads `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or any other tool's key.
 
 ## Requirements
 
-- Node.js 20+ (runs `npx @letterstory/letter`)
+- Node.js 20+ (runs `npx @letter-dev/letter`)
 
 ## Links
 
 - Documentation: https://docs.letter.dev
-- Source & issues: https://github.com/letterstory/letter
-- Privacy policy: https://app.letterstory.com/privacy
+- Source & issues: https://github.com/thelettercompany/letter
+- Privacy policy: https://app.letter.dev/privacy
 - License: MIT

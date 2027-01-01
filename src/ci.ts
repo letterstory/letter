@@ -186,13 +186,13 @@ export function renderGithubActionWorkflow(options: GithubActionWorkflowOptions 
   const envLines = [`          LETTER_API_KEY: \${{ secrets.LETTER_API_KEY }}`];
 
   if (packageManager === "pnpm") {
-    runLine = "pnpm dlx @letterstory/letter build && pnpm dlx @letterstory/letter deploy";
+    runLine = "pnpm dlx @letter-dev/letter build && pnpm dlx @letter-dev/letter deploy";
   } else if (packageManager === "bun") {
-    runLine = "bunx @letterstory/letter build && bunx @letterstory/letter deploy";
+    runLine = "bunx @letter-dev/letter build && bunx @letter-dev/letter deploy";
   } else {
     // Both npm and yarn (v1 Classic lacks `yarn dlx`) run cleanly via npx with Node.js.
     envLines.push(`          npm_config_yes: "true"`);
-    runLine = "npx @letterstory/letter build && npx @letterstory/letter deploy";
+    runLine = "npx @letter-dev/letter build && npx @letter-dev/letter deploy";
   }
 
   setupSteps.push(

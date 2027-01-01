@@ -2,14 +2,14 @@
   "name": "letter-agent-site",
   "displayName": "Letter Agent Site",
   "version": "0.3.1",
-  "description": "Set up, verify, and deploy an Agent Site (Markdown twins, grounded /ask, Streamable HTTP /mcp, and llms.txt discovery) using @letterstory/letter.",
+  "description": "Set up, verify, and deploy an Agent Site (Markdown twins, grounded /ask, Streamable HTTP /mcp, and llms.txt discovery) using @letter-dev/letter.",
   "author": {
     "name": "Letterstory",
     "email": "support@letterstory.com",
     "url": "https://letter.dev"
   },
   "homepage": "https://docs.letter.dev",
-  "repository": "https://github.com/letterstory/letter",
+  "repository": "https://github.com/thelettercompany/letter",
   "license": "MIT",
   "icon": "./.claude-plugin/icon.png",
   "keywords": [

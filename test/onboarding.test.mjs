@@ -245,7 +245,7 @@ test("exit codes: limit 3, unreachable 4, offline 5, old client 1, needs URL 2, 
   try {
     const r = await run(["init", "--focus", "found"], needsUrl.dir, { mock: needsUrl.mock, configDir: needsUrl.configDir });
     assert.equal(r.code, 2);
-    assert.deepEqual(JSON.parse(r.out.trim().split("\n").at(-1)), { needs: "url", question: "Production URL?", choices: [], hint: "letter init --focus found --url https://your-site.com", ifNone: "https://app.letterstory.com/start" });
+    assert.deepEqual(JSON.parse(r.out.trim().split("\n").at(-1)), { needs: "url", question: "Production URL?", choices: [], hint: "letter init --focus found --url https://your-site.com", ifNone: "https://app.letter.dev/start" });
   } finally {
     await needsUrl.done();
   }
@@ -768,7 +768,7 @@ test("layout files to send: layouts first, per package folder, nothing from node
   assert.deepEqual(sent.slice(0, 3), ["app/layout.tsx", "apps/web/pages/_app.tsx", "apps/web/pages/_document.tsx"]);
   for (const p of ["package.json", "middleware.ts", "next.config.mjs", "apps/docs/src/layouts/Base.astro", "public/index.html"]) assert.ok(sent.includes(p), p);
   for (const p of ["README.md", "app/page.tsx", "examples/demo/app/layout.tsx", "node_modules/x/index.html"]) assert.ok(!sent.includes(p), p);
-  assert.deepEqual(ownCommand("npx @letterstory/letter deploy"), { name: "deploy", rest: "" });
+  assert.deepEqual(ownCommand("npx @letter-dev/letter deploy"), { name: "deploy", rest: "" });
   assert.deepEqual(ownCommand("letter install --host agents.acme.com"), { name: "install", rest: "--host agents.acme.com" });
   assert.equal(ownCommand("npm run build"), null);
 });
@@ -854,7 +854,7 @@ test("the Agent Site experiment is our own commands: listed with no terminal and
     assert.equal(plain.code, 0, plain.err);
     assert.match(plain.out, /Add an Agent Site\. Run these from the repo root:/);
     for (const c of AGENT_SITE_COMMANDS) assert.ok(plain.out.includes(`$ ${c}`), c);
-    assert.match(plain.out, /Next: npx @letterstory\/letter build/);
+    assert.match(plain.out, /Next: npx @letter-dev\/letter build/);
     assert.doesNotMatch(plain.out, /Paste this/);
     assert.equal((await sh("git", ["branch", "--show-current"], s.dir)).stdout.trim().startsWith("letter/"), false);
 
@@ -899,7 +899,7 @@ test("every `init --url` hint carries --focus, so following it never runs 0.9's 
   assert.equal(initUrlHint("edit", "apps/web"), "letter init --focus edit --url https://your-site.com --app apps/web");
   // An older server's hint gets the focus in play; anything else is left alone.
   assert.equal(withFocus("letter init --url https://your-site.com", "edit"), "letter init --focus edit --url https://your-site.com");
-  assert.equal(withFocus("npx @letterstory/letter init --url https://x.com", "agents"), "npx @letterstory/letter init --focus agents --url https://x.com");
+  assert.equal(withFocus("npx @letter-dev/letter init --url https://x.com", "agents"), "npx @letter-dev/letter init --focus agents --url https://x.com");
   assert.equal(withFocus("letter init --focus found --url https://x.com", "edit"), "letter init --focus found --url https://x.com");
   assert.equal(withFocus("allow AI crawlers, then letter init --force", "edit"), "allow AI crawlers, then letter init --force");
   assert.equal(withFocus("letter login", "edit"), "letter login");

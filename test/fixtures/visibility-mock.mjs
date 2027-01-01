@@ -19,7 +19,7 @@ const QUESTIONS = [
   "Invoice API that works with QuickBooks",
 ].map((text) => ({ id: `q_${text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60)}`, text }));
 
-export const AGENT_SITE_COMMANDS = ["npx @letterstory/letter build", "npx @letterstory/letter deploy", "npx @letterstory/letter install"];
+export const AGENT_SITE_COMMANDS = ["npx @letter-dev/letter build", "npx @letter-dev/letter deploy", "npx @letter-dev/letter install"];
 export const SCRIPT_TAG = '// <script src="https://lettervisit.com/v.js" data-key="pk_demo" async></script>';
 
 const EXPERIMENTS = {
@@ -262,7 +262,7 @@ export async function startVisibilityMock(options = {}) {
       const branch = `letter/${exp.id.replace(/^exp_/, "exp-")}`;
       if (exp.kind === "agent_site") {
         // As the app answers: no files, our own commands, and a prompt for an agent.
-        return send(res, 200, { kind: "agent_site", files: [], branch, title: "Add an Agent Site", body: "Experiment body", commands: AGENT_SITE_COMMANDS, prompt: "Set up the Agent Site for acme.com: run npx @letterstory/letter build, deploy, then install." });
+        return send(res, 200, { kind: "agent_site", files: [], branch, title: "Add an Agent Site", body: "Experiment body", commands: AGENT_SITE_COMMANDS, prompt: "Set up the Agent Site for acme.com: run npx @letter-dev/letter build, deploy, then install." });
       }
       // The script: exact files when the layout's text came with the start, otherwise a prompt for their agent.
       const layout = body.repo?.contents?.["app/layout.tsx"];

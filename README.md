@@ -3,12 +3,12 @@
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/@letterstory/letter"><img alt="npm" src="https://img.shields.io/npm/v/@letterstory/letter?color=ff4a1c&label=npm"></a>
+  <a href="https://www.npmjs.com/package/@letter-dev/letter"><img alt="npm" src="https://img.shields.io/npm/v/@letter-dev/letter?color=ff4a1c&label=npm"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-111111"></a>
   <a href="https://docs.letter.dev/"><img alt="Docs" src="https://img.shields.io/badge/docs-docs.letter.dev-111111"></a>
 </p>
 
-AI assistants answer your buyers' questions, and cite someone. `npx @letterstory/letter init` shows whether it's you, then opens the fix as a pull request.
+AI assistants answer your buyers' questions, and cite someone. `npx @letter-dev/letter init` shows whether it's you, then opens the fix as a pull request.
 
 AI agents read your website before they recommend you. Letter also gives them a version built for them: every page as clean Markdown, an `/ask` endpoint that answers with quotes from your own pages, an MCP server, and the discovery files agents look for.
 
@@ -17,7 +17,7 @@ It builds from your repo or from your public URL, and it runs anywhere. Host it 
 ## Start here: do AI assistants cite you?
 
 ```bash
-npx @letterstory/letter init
+npx @letter-dev/letter init
 ```
 
 ```
@@ -120,9 +120,9 @@ Needs Node 20 or later, and runs from `npx`, `pnpm dlx`, `bunx` or `yarn dlx`. B
 ## Agent Site quickstart
 
 ```bash
-npx @letterstory/letter init https://acme.com
-npx @letterstory/letter build
-npx @letterstory/letter deploy
+npx @letter-dev/letter init https://acme.com
+npx @letter-dev/letter build
+npx @letter-dev/letter deploy
 ```
 
 Inside your site's repo, run `init --url https://acme.com` instead. It reads your pages from the code (Markdown, MDX, Next.js, Astro, Blood Web, OpenAPI) and doesn't miss any that a crawl can't reach. If the repo has no public pages (a Shopify theme, a Worker, a login-only or browser-rendered app), `build` reads the live site instead. A live page whose HTML has almost no text (an app that renders in the browser) is read as a browser renders it when you're signed in with `letter login`; signed out, `build` warns about it instead.
@@ -130,8 +130,8 @@ Inside your site's repo, run `init --url https://acme.com` instead. It reads you
 Then link the Agent Site from your site, so agents find it. `install` prints what to add, for a repo or a site builder alike: a visually hidden first line in the layout, a footer link (with `/llms.txt` linked too) and a link plus ask line in `/llms.txt`, all in one prompt for your coding agent:
 
 ```bash
-npx @letterstory/letter install --host <host from the deployed URL>
-npx @letterstory/letter check --links --host <host from the deployed URL>   # which of the four placements your site carries
+npx @letter-dev/letter install --host <host from the deployed URL>
+npx @letter-dev/letter check --links --host <host from the deployed URL>   # which of the four placements your site carries
 ```
 
 ### Site builders and CMSs (no repo)
@@ -139,18 +139,18 @@ npx @letterstory/letter check --links --host <host from the deployed URL>   # wh
 For Webflow, Framer, WordPress, Shopify, Squarespace, or Wix sites, `init https://acme.com` detects the builder (or asks how the site is built) and crawls your public site including `/sitemap.xml`:
 
 ```bash
-npx @letterstory/letter init https://acme.com            # auto-detects builder, or pass --builder webflow
-npx @letterstory/letter build
-npx @letterstory/letter deploy
-npx @letterstory/letter install                          # prints builder-specific install steps
-npx @letterstory/letter install --builder wordpress --emit  # also writes .letter/wordpress/letter-agent-site.php
+npx @letter-dev/letter init https://acme.com            # auto-detects builder, or pass --builder webflow
+npx @letter-dev/letter build
+npx @letter-dev/letter deploy
+npx @letter-dev/letter install                          # prints builder-specific install steps
+npx @letter-dev/letter install --builder wordpress --emit  # also writes .letter/wordpress/letter-agent-site.php
 ```
 
 `deploy` gives you a live preview right away, with no account needed:
 
 ```
 Deployed: https://preview-f6775c1d27.letteraq.com
-Claim it to keep it: https://app.letterstory.com/agent-sites/claim?...
+Claim it to keep it: https://app.letter.dev/agent-sites/claim?...
 ```
 
 Claim it to keep it, then point `letter.acme.com` at it with one CNAME.
@@ -176,15 +176,15 @@ Every Agent Site has two formats. **Bot**, the default on a live address, is a p
 **Claude Code**
 
 ```
-/plugin install letter-agent-site --marketplace letterstory/letter
+/plugin install letter-agent-site --marketplace thelettercompany/letter
 ```
 
-Then run `/letter-agent-site:agent-site` in your site's repo. On older versions, run `/plugin marketplace add letterstory/letter` first, then `/plugin install letter-agent-site@letter`.
+Then run `/letter-agent-site:agent-site` in your site's repo. On older versions, run `/plugin marketplace add thelettercompany/letter` first, then `/plugin install letter-agent-site@letter`.
 
 **Codex**
 
 ```bash
-codex plugin marketplace add letterstory/letter
+codex plugin marketplace add thelettercompany/letter
 codex plugin add letter-agent-site@letter
 ```
 
@@ -204,7 +204,7 @@ Level 2 in Next.js:
 
 ```ts
 // middleware.ts
-import { createNextAgentSiteProxy } from "@letterstory/letter/next";
+import { createNextAgentSiteProxy } from "@letter-dev/letter/next";
 
 const agentSite = createNextAgentSiteProxy({ agentOrigin: "https://letter.acme.com" });
 
@@ -217,7 +217,7 @@ Level 2 in a Cloudflare Worker (including [`blood-web`](https://github.com/anoma
 
 ```ts
 // worker.js
-import { createWorkerAgentSiteProxy } from "@letterstory/letter/worker";
+import { createWorkerAgentSiteProxy } from "@letter-dev/letter/worker";
 
 const agentSite = createWorkerAgentSiteProxy({ agentOrigin: "https://letter.acme.com" });
 
@@ -233,7 +233,7 @@ Level 2 serves `/llms.txt` from the Agent Site instead of your own file, so your
 Level 3 in CI:
 
 ```bash
-npx @letterstory/letter ci   # writes .github/workflows/letter-agent-site.yml (or pass --ci to `letter init`)
+npx @letter-dev/letter ci   # writes .github/workflows/letter-agent-site.yml (or pass --ci to `letter init`)
 ```
 
 Set `LETTER_API_KEY` in your GitHub Actions secrets so every push rebuilds and deploys automatically.
@@ -243,19 +243,19 @@ Set `LETTER_API_KEY` in your GitHub Actions secrets so every push rebuilds and d
 ## Host it yourself
 
 ```bash
-npx @letterstory/letter deploy --target node     # or docker, worker (Cloudflare), vercel
+npx @letter-dev/letter deploy --target node     # or docker, worker (Cloudflare), vercel
 ```
 
 `--target node` builds `.letter/dist` and writes `letter-server.mjs` beside your config (once: a file already there is kept). Start it:
 
 ```bash
-npm install @letterstory/letter
+npm install @letter-dev/letter
 PORT=4321 node letter-server.mjs   # serves /, /llms.txt, /ask and /mcp
 ```
 
 `--target docker` writes the same server into `.letter/docker/` with a Dockerfile.
 
-Adapters ship in the package: `@letterstory/letter/node`, `/worker`, `/vercel` and `/next`. Events (what agents read and ask) go to the store you pick: `/stores/jsonl`, `/stores/sqlite`, `/stores/postgres` or `/stores/clickhouse`. Hosted on Letter, you see them in the Letter app for free.
+Adapters ship in the package: `@letter-dev/letter/node`, `/worker`, `/vercel` and `/next`. Events (what agents read and ask) go to the store you pick: `/stores/jsonl`, `/stores/sqlite`, `/stores/postgres` or `/stores/clickhouse`. Hosted on Letter, you see them in the Letter app for free.
 
 ## How it stays accurate
 
@@ -320,13 +320,13 @@ closest Google Font after your own family name.
 
 ## Which Letter package do I need?
 
-This repository is **`@letterstory/letter`**, the open-source Agent Site package. Letterstory also maintains separate packages and MCP servers for the hosted platform:
+This repository is **`@letter-dev/letter`**, the open-source Agent Site package. Letterstory also maintains separate packages and MCP servers for the hosted platform:
 
 | Package / CLI | MCP endpoint | What it does | Docs |
 |---|---|---|---|
-| **`@letterstory/letter`** (`letter`, this repo) | `https://letter.<yourdomain>/mcp` (public, per-site) | Open-source Agent Site compiler, CLI, runtime, and edge adapters. | [docs.letter.dev](https://docs.letter.dev) |
-| **`@letterstory/letterpress`** (`letterpress`) | `https://app.letterstory.com/api/letterpress/mcp` (authenticated) | Letterpress terminal agent that plans site changes, builds in a cloud sandbox, and opens PRs. | [Letterpress docs](https://app.letterstory.com/docs/letterpress) |
-| **`@letterstory/cli`** (`letterstory`, `phantom`) | `https://app.letterstory.com/api/mcp` (authenticated) | Authenticated platform CLI and MCP for managing your Letterstory account, sites, Visitors, Evidence, and Phantom blogs. | [Platform docs](https://app.letterstory.com/docs) |
+| **`@letter-dev/letter`** (`letter`, this repo) | `https://letter.<yourdomain>/mcp` (public, per-site) | Open-source Agent Site compiler, CLI, runtime, and edge adapters. | [docs.letter.dev](https://docs.letter.dev) |
+| **`@letterstory/letterpress`** (`letterpress`) | `https://app.letter.dev/api/letterpress/mcp` (authenticated) | Letterpress terminal agent that plans site changes, builds in a cloud sandbox, and opens PRs. | [Letterpress docs](https://app.letter.dev/docs/letterpress) |
+| **`@letterstory/cli`** (`letterstory`, `phantom`) | `https://app.letter.dev/api/mcp` (authenticated) | Authenticated platform CLI and MCP for managing your Letterstory account, sites, Visitors, Evidence, and Phantom blogs. | [Platform docs](https://app.letter.dev/docs) |
 
 ## Development
 
